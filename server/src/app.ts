@@ -19,6 +19,9 @@ import type { SheetsDeps } from './sheets/client.js';
 import { researchTools, type ResearchDeps } from './tools/research.js';
 import { formTools, type FormsDeps } from './tools/formTools.js';
 import { bundleTool } from './approvals/bundle.js';
+import { reminderTools, type RemindersDeps } from './tools/reminders.js';
+import { ReminderScheduler } from './reminders/scheduler.js';
+import { parseQuiet } from './reminders/schedule.js';
 import { PHASE1_TOOLS } from './tools/phase1.js';
 import { PROFILE_TOOLS } from './tools/phase2.js';
 import { Dispatcher, type Tool } from './tools/registry.js';
@@ -85,7 +88,11 @@ export const formsDeps = (env: Env, google: GoogleDeps | null, sheets: SheetsDep
   sheets, key: google?.cfg.key ?? null, log,
 });
 
-export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null };
+export const remindersDeps = (env: Env, sheets: SheetsDeps | null, now: () => Date = () => new Date()): RemindersDeps => ({
+  sheets, leads: env.reminderLeads, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), maxActive: env.REMINDERS_PER_STUDENT_MAX, readMaxRows: env.SHEETS_READ_MAX_ROWS, now,
+});
+
+export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date };
 export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
   const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
   const tools: Tool[] = [
@@ -93,6 +100,7 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
     ...sheetTools(sheets, sheetsCfg(env)),
     ...researchTools(x.research ?? researchDeps(env)),
     ...formTools(x.forms !== undefined ? x.forms : formsDeps(env, google, sheets)),
+    ...reminderTools(remindersDeps(env, sheets, x.clock)),
   ];
   tools.push(bundleTool((name) => tools.find((t) => t.name === name)));
   return tools;
@@ -102,15 +110,17 @@ export function buildRuntime(
   env: Env,
   store: Store,
   log: Log,
-  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean } = {},
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date } = {},
 ) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
   const router = new ModelRouter(providers.primary, providers.fallback, store, log);
   const google = o.google !== undefined ? o.google : makeGoogle(env, store);
-  const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log), forms: formsDeps(env, google, sheetsDeps(env, google, log), log) }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
+  const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log), forms: formsDeps(env, google, sheetsDeps(env, google, log), log), clock: o.clock }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
   const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS };
   const worker = new Worker(store, env, { runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
   const outbox = new OutboxSender(store, sender, log);
-  return { worker, outbox, sender, router, dispatcher, providers };
+  // built always, started only by index.ts when REMINDERS_ENABLED=true
+  const scheduler = new ReminderScheduler(store, { pollSeconds: env.REMINDER_POLL_SECONDS, dailyCap: env.REMINDER_DAILY_SEND_CAP, templateName: env.REMINDER_TEMPLATE_NAME ?? null, now: o.clock ?? (() => new Date()) }, log);
+  return { worker, outbox, sender, router, dispatcher, providers, scheduler };
 }

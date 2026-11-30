@@ -90,6 +90,15 @@ const schema = z
     GOOGLE_FORMS_BASE_URL: z.string().url().default('https://docs.google.com'),
     FORMS_DIRECT_SUBMIT: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     FORMS_DIRECT_SUBMIT_ALLOWLIST: opt,
+
+    // Phase 5: deadlines and reminders (the scheduler starts only when REMINDERS_ENABLED=true)
+    REMINDERS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    REMINDER_POLL_SECONDS: int(30),
+    REMINDER_LEADS_MIN: z.string().default('1440,120'),
+    REMINDER_QUIET_HOURS: z.string().default('23-07'),
+    REMINDER_DAILY_SEND_CAP: int(20),
+    REMINDERS_PER_STUDENT_MAX: int(30),
+    REMINDER_TEMPLATE_NAME: opt,
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -114,10 +123,13 @@ const schema = z
     }
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
     need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
+    need(csv(e.REMINDER_LEADS_MIN).length > 0 && csv(e.REMINDER_LEADS_MIN).every((x) => /^\d{1,5}$/.test(x) && Number(x) > 0), 'REMINDER_LEADS_MIN', 'comma-separated minutes before the deadline, e.g. 1440,120');
+    need(/^(off|\d{1,2}-\d{1,2})$/i.test(e.REMINDER_QUIET_HOURS.trim()), 'REMINDER_QUIET_HOURS', 'must be "HH-HH" in IST (e.g. 23-07) or "off"');
+    need(!e.REMINDER_TEMPLATE_NAME || /^[a-z0-9_]{1,512}$/.test(e.REMINDER_TEMPLATE_NAME), 'REMINDER_TEMPLATE_NAME', 'a Meta template name: lower-case letters, digits and _');
     for (const id of csv(e.FORMS_DIRECT_SUBMIT_ALLOWLIST)) need(/^[A-Za-z0-9_-]{20,}$/.test(id), 'FORMS_DIRECT_SUBMIT_ALLOWLIST', 'every entry must be a form public id (the part after /forms/d/e/)');
   });
 
-export type Env = z.infer<typeof schema> & { allowedPhones: string[]; googleOn: boolean; formsAllowlist: string[] };
+export type Env = z.infer<typeof schema> & { allowedPhones: string[]; googleOn: boolean; formsAllowlist: string[]; reminderLeads: number[] };
 
 /** Throws with variable NAMES only, never values. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -128,7 +140,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   const e = r.data;
   // The Coarena variables are still parsed so old .env files boot, but nothing reads them: Claude is the only model.
-  return { ...e, allowedPhones: csv(e.ALLOWED_PHONES), formsAllowlist: csv(e.FORMS_DIRECT_SUBMIT_ALLOWLIST), googleOn: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REDIRECT_URI) };
+  return { ...e, allowedPhones: csv(e.ALLOWED_PHONES), formsAllowlist: csv(e.FORMS_DIRECT_SUBMIT_ALLOWLIST), reminderLeads: csv(e.REMINDER_LEADS_MIN).map(Number), googleOn: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REDIRECT_URI) };
 }
 
 export function configSummary(e: Env): Record<string, string | number | boolean> {
@@ -145,6 +157,7 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     SEARCH_PROVIDER: e.SEARCH_PROVIDER,
     FORMS_DIRECT_SUBMIT: e.FORMS_DIRECT_SUBMIT ? `on for ${e.formsAllowlist.length} form(s)` : 'off (prefilled links only)',
     WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
+    REMINDERS: e.REMINDERS_ENABLED ? `on (quiet ${e.REMINDER_QUIET_HOURS}, template ${e.REMINDER_TEMPLATE_NAME ? 'set' : 'none'})` : 'off',
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),
     ANTHROPIC_API_KEY_set: set(e.ANTHROPIC_API_KEY),

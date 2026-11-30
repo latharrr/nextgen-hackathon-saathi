@@ -17,7 +17,7 @@ export type SheetsDeps = {
   requestTimeoutMs?: number;
   log?: Log;
 };
-export type Meta = { title: string; sheets: { title: string; rowCount: number; columnCount: number }[] };
+export type Meta = { title: string; timeZone: string | null; sheets: { title: string; rowCount: number; columnCount: number }[] };
 export type ValueRange = { range: string; values: string[][] };
 
 const BACKOFF = [1000, 4000];
@@ -98,14 +98,15 @@ async function call<T>(d: SheetsDeps, studentId: string, r: Req): Promise<Sheets
 const enc = encodeURIComponent;
 
 export async function getMeta(d: SheetsDeps, studentId: string, id: string, signal?: AbortSignal): Promise<SheetsResult<Meta>> {
-  const r = await call<{ properties?: { title?: string }; sheets?: { properties?: { title?: string; gridProperties?: { rowCount?: number; columnCount?: number } } }[] }>(d, studentId, {
-    method: 'GET', path: enc(id), query: { fields: 'spreadsheetId,properties.title,sheets.properties.title,sheets.properties.gridProperties' }, signal, retryUnknown: true,
+  const r = await call<{ properties?: { title?: string; timeZone?: string }; sheets?: { properties?: { title?: string; gridProperties?: { rowCount?: number; columnCount?: number } } }[] }>(d, studentId, {
+    method: 'GET', path: enc(id), query: { fields: 'spreadsheetId,properties.title,properties.timeZone,sheets.properties.title,sheets.properties.gridProperties' }, signal, retryUnknown: true,
   });
   if (!r.ok) return r;
   return {
     ok: true,
     data: {
       title: r.data.properties?.title ?? '(untitled)',
+      timeZone: r.data.properties?.timeZone ?? null,
       sheets: (r.data.sheets ?? []).map((s) => ({ title: s.properties?.title ?? '', rowCount: s.properties?.gridProperties?.rowCount ?? 0, columnCount: s.properties?.gridProperties?.columnCount ?? 0 })),
     },
   };
@@ -116,6 +117,20 @@ const asStrings = (rows: unknown): string[][] => (Array.isArray(rows) ? rows.map
 export async function getValues(d: SheetsDeps, studentId: string, id: string, range: string, signal?: AbortSignal): Promise<SheetsResult<ValueRange>> {
   const r = await call<{ range?: string; values?: unknown }>(d, studentId, { method: 'GET', path: `${enc(id)}/values/${enc(range)}`, query: { majorDimension: 'ROWS' }, signal, retryUnknown: true });
   return r.ok ? { ok: true, data: { range: r.data.range ?? range, values: asStrings(r.data.values) } } : r;
+}
+
+/**
+ * Cells as typed values: numbers stay numbers and date cells come back as serial numbers (days since 1899-12-30 in the
+ * spreadsheet's time zone), so a locale-formatted "12/3/2026" is never re-parsed as text.
+ * https://developers.google.com/workspace/sheets/api/reference/rest/v4/ValueRenderOption and …/DateTimeRenderOption
+ */
+export async function getRawValues(d: SheetsDeps, studentId: string, id: string, range: string, signal?: AbortSignal): Promise<SheetsResult<{ range: string; values: unknown[][] }>> {
+  const r = await call<{ range?: string; values?: unknown }>(d, studentId, {
+    method: 'GET', path: `${enc(id)}/values/${enc(range)}`, query: { majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' }, signal, retryUnknown: true,
+  });
+  if (!r.ok) return r;
+  const rows = Array.isArray(r.data.values) ? r.data.values.map((row) => (Array.isArray(row) ? (row as unknown[]) : [])) : [];
+  return { ok: true, data: { range: r.data.range ?? range, values: rows } };
 }
 
 /** No automatic retry on an unknown outcome: append has no idempotency, the caller verifies by reading back. */

@@ -46,6 +46,10 @@ async function main() {
   log.info({ host: env.HOST, port: env.PORT }, 'saathi server listening');
   rt.worker.start();
   rt.outbox.start();
+  if (env.REMINDERS_ENABLED) {
+    rt.scheduler.start();
+    log.info({ pollSeconds: env.REMINDER_POLL_SECONDS, quiet: env.REMINDER_QUIET_HOURS }, 'reminder scheduler started');
+  } else log.info('reminder scheduler off (REMINDERS_ENABLED=false)');
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
@@ -53,6 +57,7 @@ async function main() {
     shuttingDown = true;
     log.info({ signal }, 'shutting down');
     await http.close().catch(() => {});
+    await rt.scheduler.stop();
     await rt.worker.stop(12_000);
     await rt.outbox.stop();
     process.exit(0);

@@ -5,9 +5,10 @@
  */
 import { createServer, type Server } from 'node:http';
 
-type Grid = string[][];
+/** Cells are strings, or numbers (a number above 20000 is treated as a date serial, like a real date cell). */
+type Grid = (string | number)[][];
 type Sheet = { title: string; grid: Grid };
-type Book = { title: string; sheets: Sheet[] };
+type Book = { title: string; timeZone: string; sheets: Sheet[] };
 
 const colNum = (l: string) => [...l].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
 const colLetters = (n: number): string => (n <= 0 ? '' : colLetters(Math.floor((n - 1) / 26)) + String.fromCharCode(65 + ((n - 1) % 26)));
@@ -25,6 +26,11 @@ function parseRange(range: string): { sheet: string | null; c1: number; r1: numb
   return { sheet, c1: colNum(m1[1]!), r1: Number(m1[2] || 1), c2: colNum(m2[1]!), r2: m2[2] ? Number(m2[2]) : b === undefined ? Number(m1[2] || 1) : null };
 }
 
+const usDate = (serial: number) => {
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86_400_000);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()}`;
+};
+
 export class FakeSheets {
   books = new Map<string, Book>();
   calls: string[] = [];
@@ -37,8 +43,8 @@ export class FakeSheets {
   liveFormulas = 0;
   tokensSeen: string[] = [];
 
-  addBook(id: string, title: string, sheets: Record<string, Grid>) {
-    this.books.set(id, { title, sheets: Object.entries(sheets).map(([t, grid]) => ({ title: t, grid: grid.map((r) => [...r]) })) });
+  addBook(id: string, title: string, sheets: Record<string, Grid>, timeZone = 'Asia/Kolkata') {
+    this.books.set(id, { title, timeZone, sheets: Object.entries(sheets).map(([t, grid]) => ({ title: t, grid: grid.map((r) => [...r]) })) });
   }
   grid(id: string, sheet: string): Grid {
     return this.books.get(id)?.sheets.find((s) => s.title === sheet)?.grid ?? [];
@@ -50,6 +56,7 @@ export class FakeSheets {
     return v;
   }
   private trimmed(rows: Grid): Grid {
+    // (string | number) cells: empty strings at the end of a row are not data
     const out = rows.map((r) => {
       const c = [...r];
       while (c.length && c[c.length - 1] === '') c.pop();
@@ -74,7 +81,7 @@ export class FakeSheets {
     const book = this.books.get(decodeURIComponent(m[1]!));
     if (!book) return json(404, { error: { code: 404, message: 'Requested entity was not found.' } });
     if (!m[2]) {
-      return json(200, { spreadsheetId: m[1], properties: { title: book.title }, sheets: book.sheets.map((s) => ({ properties: { title: s.title, gridProperties: { rowCount: 1000, columnCount: 26 } } })) });
+      return json(200, { spreadsheetId: m[1], properties: { title: book.title, timeZone: book.timeZone }, sheets: book.sheets.map((s) => ({ properties: { title: s.title, gridProperties: { rowCount: 1000, columnCount: 26 } } })) });
     }
     let r: ReturnType<typeof parseRange>;
     try {
@@ -85,7 +92,7 @@ export class FakeSheets {
     const sheet = r.sheet ? book.sheets.find((s) => s.title === r.sheet) : book.sheets[0];
     if (!sheet) return json(400, { error: { code: 400, message: `Unable to parse range: ${r.sheet}` } });
     const name = /^[A-Za-z0-9_]+$/.test(sheet.title) ? sheet.title : `'${sheet.title.replace(/'/g, "''")}'`;
-    const body = init?.body ? (JSON.parse(String(init.body)) as { values: Grid }) : { values: [] };
+    const body = init?.body ? (JSON.parse(String(init.body)) as { values: string[][] }) : { values: [] };
 
     if (method === 'POST' && m[3]) {
       if (this.appendHang && this.appendHangTimes > 0) {
@@ -116,7 +123,10 @@ export class FakeSheets {
     // GET values
     const lastRow = r.r2 ?? Math.max(this.trimmed(sheet.grid).length, r.r1);
     const lastCol = r.c2 ?? 26;
-    const rows = this.trimmed(sheet.grid.slice(r.r1 - 1, lastRow).map((row) => row.slice(r.c1 - 1, lastCol)));
+    // FORMATTED_VALUE (the default) shows a date serial the way a US-locale sheet does: M/D/YYYY
+    const raw = url.searchParams.get('valueRenderOption') === 'UNFORMATTED_VALUE';
+    const show = (v: string | number) => (raw || typeof v === 'string' ? v : v > 20000 ? usDate(v) : String(v));
+    const rows = this.trimmed(sheet.grid.slice(r.r1 - 1, lastRow).map((row) => row.slice(r.c1 - 1, lastCol).map(show)));
     return json(200, { range: `${name}!${colLetters(r.c1)}${r.r1}:${colLetters(lastCol)}${lastRow}`, majorDimension: 'ROWS', ...(rows.length ? { values: rows } : {}) });
   }) as typeof fetch;
 

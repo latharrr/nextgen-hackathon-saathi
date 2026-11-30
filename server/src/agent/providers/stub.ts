@@ -85,6 +85,15 @@ export class StubProvider implements Provider {
       const urls = [...research[1]!.matchAll(/https?:\/\/\S+/g)].map((m) => m[0]).slice(0, 4);
       return urls.length ? calls(urls.map((url) => ({ name: 'fetch_page', input: { url } }))) : call('web_search', { query: research[1]!.trim().slice(0, 200) });
     }
+    // reminders (Phase 5)
+    if (/^deadlines$/i.test(said.trim())) return call('scan_tracker_deadlines', {});
+    if (/^yes,?\s+remind me[.!]?$/i.test(said.trim())) return call('create_reminders', {});
+    const rem = /^remind:\s*(.+?)\s*\|\s*(.+)$/i.exec(said.trim());
+    if (rem) return call('create_reminder', { title: rem[1]!, when_text: rem[2]! });
+    if (/^reminders$/i.test(said.trim())) return call('list_reminders', {});
+    const cancelRem = /^cancel reminder\s+(.+)$/i.exec(said.trim());
+    if (cancelRem) return call('cancel_reminder', { id_or_title: cancelRem[1]! });
+    if (/^(stop|start) reminders$/i.test(said.trim())) return call('set_reminders_paused', { paused: /^stop/i.test(said.trim()) });
     const keep = /^sheets:\s*remember\s+(.+?)\s+(\S+)$/i.exec(said.trim());
     if (keep) return call('remember_sheet', { alias: keep[1]!, url: keep[2]! });
     if (/^sheets:\s*list$/i.test(said.trim())) return call('list_sheets', {});
