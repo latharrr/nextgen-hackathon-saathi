@@ -2,7 +2,11 @@
 
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
 
-**This repo is Phase 1a: the core.** It covers the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, open signup with one-time access codes, the approval schema and the fail-closed commit guard. Sheets, Gmail, Forms, research and the approval UI are not built yet.
+**This repo covers Phase 1a (the core) and Phase 2.**
+- **Phase 1a:** the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, signup with one-time access codes, the approval schema and the fail-closed commit guard.
+- **Phase 2:** WhatsApp **approval cards** (Yes / Edit / No), a **confirmed-facts profile**, and a **Google connect** page.
+
+Sheets, Gmail, Forms, research and placement tools are not built yet (Phase 3). They plug into the approval cards and the Google token helper built here.
 
 All demo data is **MOCK**. By default nothing talks to WhatsApp or a model provider: `WA_SEND_MODE=mock` and `LLM_MODE=stub`.
 
@@ -26,6 +30,29 @@ Meta webhook ──POST /webhook──▶ verify HMAC over raw bytes ──▶ i
                     statuses webhook ──▶ outbox delivery state (sent / delivered / read / failed)
 ```
 
+Approval card path (no model involved after the card is created):
+
+```
+model calls request_approval / propose_fact / forget_fact / disconnect_google  (draft tools; commit tools are never offered to the model)
+   └─▶ server builds canonical_payload {tool, action, target, payload}, hash = sha256(canonicalJson) ─▶ approvals (pending)
+   └─▶ loop stops; the card is rendered by code FROM canonical_payload ─▶ outbox (interactive: [Yes] [Edit] [No])
+student taps a button (or types yes / edit / no when exactly one card is open)
+   └─▶ worker, before any model call: load approval by id AND student ─▶ recompute hash (must match stored hash and button)
+   └─▶ decide_approval (atomic, retry-safe)
+         yes  ─▶ dispatcher runs canonical_payload through the commit guard (consume_approval) ─▶ "Done. <proof>"
+         no   ─▶ "Okay, I won't do that."
+         edit ─▶ "What should I change?" ─▶ next text (30 min window) ─▶ model proposes a NEW card (supersedes the old one)
+```
+
+Google connect path (all secrets and token handling in the server; `/web` only renders pages):
+
+```
+"connect google" ─▶ connect_google tool ─▶ single-use link  https://…/connect?t=<random 32 bytes, stored hashed, 15 min>
+/connect (web) ─▶ button ─▶ /api/oauth/google/start (server: redeem link, state + PKCE verifier stored hashed/encrypted) ─▶ Google
+Google ─▶ /api/oauth/google/callback (server: redeem state, exchange code with verifier, check id_token + scopes,
+          store tokens AES-256-GCM encrypted, bound to the student) ─▶ /connect/done ─▶ WhatsApp "Google is connected."
+```
+
 Each step can be repeated safely:
 - Duplicate `wa_message_id` values collapse into one job.
 - `turn_state` stores the generated reply, so a retry never runs the model or tools again.
@@ -33,13 +60,16 @@ Each step can be repeated safely:
 - `save_note` uses the idempotency key `job_id:seq`.
 - Outbox rows are unique per `(job_id, chunk_index)`.
 - A send whose acceptance is unknown is marked `unknown` and is never resent automatically.
+- A button press is applied once:
+  - A replayed press (same `wa_message_id`) returns `replayed` from `decide_approval`, and the job continues.
+  - The approved tool runs at a fixed `seq`, so a retry replays its recorded result instead of running it again.
 
 ## Layout
 
 ```
-server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db}, test/, scripts/
-supabase/migrations/0001_init.sql
-web/      Next.js App Router shell (/, /log, /oauth/callback stub)
+server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth}, test/, scripts/
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql
+web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
 docs/ai-log.md
@@ -64,6 +94,18 @@ These are required in every mode:
 
 If `SUPABASE_URL` is empty, the server uses an in-memory store and warns about it. It refuses to boot that way in `NODE_ENV=production`.
 
+Approval cards:
+- `APPROVAL_TTL_MINUTES` (default 30) is how long a card stays answerable.
+- `MAX_PENDING_APPROVALS` (default 5) caps open cards per student.
+
+Google connect is optional. It stays off, with a log line, unless `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. When it is on:
+- `GOOGLE_REDIRECT_URI` and `PUBLIC_BASE_URL` are needed.
+- `TOKEN_ENC_KEY` must decode to exactly 32 bytes: `openssl rand -base64 32`. Never put it in chat or git.
+- `GOOGLE_SCOPES` defaults to `openid email profile`.
+- `CONNECT_LINK_TTL_MINUTES` defaults to 15.
+
+When Google is off, its tools answer "not configured" and `/api/oauth/*` returns 404.
+
 Safety switches:
 - `WA_SEND_MODE=live` needs `WA_LIVE_CONFIRM=I_UNDERSTAND_THIS_SENDS_REAL_MESSAGES` and `WA_TOKEN`.
 - `LLM_MODE=live` needs `LLM_LIVE_CONFIRM=I_UNDERSTAND_THIS_SPENDS_MONEY` and `ANTHROPIC_API_KEY`.
@@ -71,7 +113,7 @@ Safety switches:
 
 ### Migration
 
-Apply `supabase/migrations/0001_init.sql` to a **dev** Supabase project first. Use the SQL editor or `supabase db push`. Never apply it to an existing production project without reviewing the diff.
+Apply the files in `supabase/migrations/` in order (`0001`, `0002`, `0003`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
 
 The migration also locks the database down:
 - RLS is enabled and forced on every table.
@@ -93,7 +135,10 @@ The check applies any migrations not yet applied. It then runs these against rea
 - lease expiry and fencing (a reclaim works; the old worker can no longer finish or extend)
 - dead-job sweep
 - `redeem_signup_code` and `register_with_code` races (no over-redeem; an existing phone never burns a code)
-- `anon` / `authenticated` denied on tables and functions
+- `decide_approval` with 8 concurrent presses (one wins; the same message replays; a late press is refused), and a wrong hash or another student refused
+- edit windows (one awaiting per student, retry-safe capture, 30-minute lapse)
+- single-use connect tokens and expired OAuth states
+- `anon` / `authenticated` denied on tables and functions, including the new OAuth tables
 - a service-role positive control
 
 It prints PASS / FAIL / NOT RUN for each check and deletes its test rows afterwards. If real jobs are queued, the claim checks report NOT RUN rather than risk claiming them.
@@ -123,11 +168,30 @@ npm run simulate -- "+919822222222" --code ABCD-EFGH-JK "what time is it"    # s
 
 The simulator signs a realistic Cloud API payload with `WA_APP_SECRET` and POSTs it to a server it boots in-process on a free local port. It does this because `MockSender` keeps replies in memory. It then prints the replies. It refuses to run unless `WA_SEND_MODE=mock` and `LLM_MODE=stub`. The `--live-model` flag needs live mode plus the confirmation phrase, and prints a cost warning. The simulator never calls Graph.
 
+Approval cards, facts and Google in the simulator. Steps run in order. `--button` presses Yes / Edit / No on the newest card, or on the card with `--approval <ref>` (the ref is printed on the card):
+
+```bash
+npm run simulate -- "+919800000001" "request: email the TPO my resume" --button yes
+npm run simulate -- "+919800000001" "request: email the TPO my resume" --button no
+npm run simulate -- "+919800000001" "request: email the TPO my resume" --button edit --text "send it to the HOD instead" --button yes --approval d5513d --button yes
+npm run simulate -- "+919800000001" "remember: cgpa=8.4" --button yes --text profile
+npm run simulate -- "+919800000001" "connect google"          # link built from PUBLIC_BASE_URL; never calls Google
+npm run simulate:oauth [-- --web http://127.0.0.1:3141]       # full connect/disconnect against a fake Google started in the script
+```
+
 The stub model is deterministic:
 - `time` → `get_time`
 - `note: …` → `save_note`
 - `pending` → `list_tasks`
+- `request: …` → `request_approval` for the MOCK test-only `fake_commit_with_card`
+- `remember: key=value` → `propose_fact`
+- `forget <key>` → `forget_fact`
+- `profile` → `get_profile`
+- `connect google` / `disconnect google` → the Google tools
+- after an Edit → a new request with the change
 - anything else → a fixed echo
+
+`npm run check:web-secrets` (after `npm run build` in `/web`) fails if a server secret name or a `NEXT_PUBLIC_` variable appears in the web source or build output.
 
 ## Inspecting `unknown` outbox rows
 
@@ -164,8 +228,17 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
   - Subscribe to `messages` only.
   - **Demo constraint:** the free test number only delivers to about 5 verified recipients. Add the judge's phone as a recipient before the demo, or demo from a team phone. Decide this now.
   - Open signup only demos with verified numbers. For anyone else, Graph returns 131030, which is recorded as `failed` / `recipient_not_allowed` and not retried.
-  - **Phase 2 note:** this route covers only `/webhook` and `/healthz`. The web app's `/oauth/callback` will 404 until an nginx route is added for it.
+  - This route covers only `/webhook` and `/healthz`. (The Phase 1a note about `/oauth/callback` returning 404 is resolved by Gate F: Google redirects to `/api/oauth/google/callback` on the server, and the web stub is gone.)
 - **Gate E (needs explicit approval and a spend limit):** first `WA_SEND_MODE=live` to the allowlisted test phones. Then `LLM_MODE=live` with a low `GLOBAL_DAILY_TURN_CAP`.
+- **Gate F (needs explicit approval): Google OAuth.**
+  1. In Google Cloud, create an OAuth client of type **Web application**. Add exactly this redirect URI: `https://saathi.143.lat/api/oauth/google/callback`.
+  2. Keep the consent screen in **Testing** and add the team's and the judge's Google accounts as test users.
+     - Testing-mode refresh tokens normally expire after 7 days. Google exempts apps whose only scopes are openid / email / profile, which is this phase's default.
+     - Re-check the test-user limit in the Google Cloud console; I didn't verify it.
+  3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_ENC_KEY` and `PUBLIC_BASE_URL` in the VPS `.env` only.
+  4. Build `/web`, then `pm2 start ecosystem.config.cjs --only saathi-web` (127.0.0.1:3141).
+  5. Apply the `/api/oauth/`, `/connect` and `/_next/` routes from `deploy/nginx-saathi.conf.example`, with separate approval.
+  6. Test with one team account. Check the ports first with `ss -ltnp | grep -E ':314[01]'`.
 
 Graceful shutdown on SIGTERM/SIGINT:
 1. Stop accepting webhooks.
@@ -175,17 +248,13 @@ Graceful shutdown on SIGTERM/SIGINT:
 
 The pm2 `kill_timeout` is 15 s.
 
-## Model and fallback
+## Model
 
-The model id, the Graph version and the fallback are configuration only.
+The model id and the Graph version are configuration only.
 - `ANTHROPIC_MODEL` defaults to `claude-sonnet-5-5`.
 - `WA_GRAPH_VERSION` defaults to `v26.0`.
 
-The optional Coarena fallback is **off by default** (`COARENA_ENABLED=false`). To enable it:
-1. Run `curl https://coarena.ai/api/v1/models` and put a free-tier id in `COARENA_MODEL`.
-2. Make one live tool-use call by hand and confirm it returns proper `tool_use` blocks.
-
-**Privacy caveat:** Coarena's terms say it stores every prompt and reply and may use them in datasets. Keep it off unless the primary fails near the demo, and never send real student secrets through it.
+There is **one model provider and no fallback**. Old `COARENA_*` settings are ignored, and no env value can turn a fallback on (a test covers this).
 
 ## Declarations
 
@@ -193,9 +262,9 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 
 | Item | Use | Version |
 |---|---|---|
-| WhatsApp Business Cloud API (Meta Graph API) | Chat interface (webhook in, messages out) | Graph `v26.0` |
+| WhatsApp Business Cloud API (Meta Graph API) | Chat interface (webhook in, messages out, interactive reply-button cards) | Graph `v26.0`; limits checked 2026-11-30 at developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-reply-buttons-messages (3 buttons, title ≤20, id ≤256, body ≤1024) |
+| Google OAuth 2.0 / OpenID Connect (plain `fetch`, no Google SDK) | "Connect Google": web-server flow with PKCE S256; identity scopes only in Phase 2 | Endpoints checked 2026-11-30: developers.google.com/identity/protocols/oauth2/web-server, developers.google.com/identity/openid-connect/openid-connect, accounts.google.com/.well-known/openid-configuration |
 | Claude API (`@anthropic-ai/sdk`) | Agent reasoning and tool calling; model `claude-sonnet-5-5` | SDK 1.14.0 |
-| Coarena API (optional, off by default) | Fallback through the same Messages-compatible SDK | — |
 | Supabase (`@supabase/supabase-js`) | Postgres for all state | 2.119.2 |
 | Fastify | HTTP server | 5.12.8 |
 | zod | Env validation and tool schemas (`z.toJSONSchema`) | 4.6.7 |
