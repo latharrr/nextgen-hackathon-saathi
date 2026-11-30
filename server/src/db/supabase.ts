@@ -3,7 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  OAuthTokens, OutboxInsert, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
@@ -239,5 +239,23 @@ export class SupabaseStore implements Store {
   }
   async deleteOAuthTokens(studentId: string, provider: 'google') {
     return (must(await this.db.from('oauth_tokens').delete().eq('student_id', studentId).eq('provider', provider).select('id'), 'deleteOAuthTokens') as unknown[]).length > 0;
+  }
+
+  async saveSheet(studentId: string, alias: string, spreadsheetId: string, title: string | null) {
+    const before = await this.getSheetByAlias(studentId, alias);
+    must(
+      await this.db.from('student_sheets').upsert({ student_id: studentId, alias, spreadsheet_id: spreadsheetId, title, updated_at: new Date().toISOString() }, { onConflict: 'student_id,alias' }),
+      'saveSheet',
+    );
+    return { replaced: !!before };
+  }
+  async getSheetByAlias(studentId: string, alias: string) {
+    return must(await this.db.from('student_sheets').select('alias, spreadsheet_id, title, updated_at').eq('student_id', studentId).eq('alias', alias).maybeSingle(), 'getSheetByAlias') as SheetRow | null;
+  }
+  async listSheets(studentId: string) {
+    return must(await this.db.from('student_sheets').select('alias, spreadsheet_id, title, updated_at').eq('student_id', studentId).order('alias'), 'listSheets') as SheetRow[];
+  }
+  async deleteSheet(studentId: string, alias: string) {
+    return (must(await this.db.from('student_sheets').delete().eq('student_id', studentId).eq('alias', alias).select('id'), 'deleteSheet') as unknown[]).length > 0;
   }
 }

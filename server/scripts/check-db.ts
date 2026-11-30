@@ -29,6 +29,7 @@ const MARKERS: Record<string, string> = {
   '0001_init.sql': "select to_regclass('public.students') is not null as ok",
   '0002_register_with_code.sql': "select to_regprocedure('public.register_with_code(text,text,text,text)') is not null as ok",
   '0003_phase2.sql': "select to_regprocedure('public.decide_approval(uuid,uuid,text,text,text)') is not null as ok",
+  '0004_phase3.sql': "select to_regclass('public.student_sheets') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -206,6 +207,7 @@ async function checkRls(c: pg.Client) {
       ['call register_with_code', `select * from public.register_with_code('x', '+99900000001', null, 'x')`],
       ['select oauth_tokens', 'select count(*) from public.oauth_tokens'],
       ['select connect_tokens', 'select count(*) from public.connect_tokens'],
+      ['select student_sheets', 'select count(*) from public.student_sheets'],
       ['call decide_approval', `select * from public.decide_approval('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', 'x', 'yes', 'x')`],
     ];
     const outcomes: string[] = [];
@@ -234,6 +236,27 @@ async function checkRls(c: pg.Client) {
   } finally {
     await c.query('reset role');
   }
+}
+
+async function checkPhase3(c: pg.Client) {
+  if (!(await c.query(MARKERS['0004_phase3.sql']!)).rows[0].ok) return record('0004 checks', 'NOT RUN', '0004_phase3.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const id = 'chk1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms';
+  const ins = (alias: string, sheetId = id) => c.query(`insert into student_sheets (student_id, alias, spreadsheet_id) values ($1, $2, $3)`, [sid, alias, sheetId]);
+  const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
+  await ins('internship tracker');
+  const dup = await rejects(ins('internship tracker'), '23505');
+  const upper = await rejects(ins('Tracker'), '23514');
+  const badId = await rejects(ins('other', 'short'), '23514');
+  const badIdChars = await rejects(ins('other2', `${id}!`), '23514');
+  record('student_sheets: unique alias, alias and id checks', dup && upper && badId && badIdChars ? 'PASS' : 'FAIL', `dup=${dup} upper=${upper} shortId=${badId} badChars=${badIdChars}`);
+  await c.query('delete from students where id = $1', [sid]);
+  const left = Number((await c.query('select count(*) from student_sheets where student_id = $1', [sid])).rows[0].count);
+  record('student_sheets: cascade on student delete', left === 0 ? 'PASS' : 'FAIL', `${left} rows left`);
+  const rls = (await c.query(`select relrowsecurity and relforcerowsecurity as ok from pg_class where oid = 'public.student_sheets'::regclass`)).rows[0].ok;
+  record('student_sheets: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
 }
 
 async function checkPhase2(c: pg.Client) {
@@ -334,6 +357,7 @@ try {
     ['lease expiry', checkLeaseExpiry],
     ['redeem', checkRedeem],
     ['phase 2 (0003)', checkPhase2],
+    ['phase 3 (0004)', checkPhase3],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {

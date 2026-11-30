@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  OAuthTokens, OutboxInsert, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -39,6 +39,7 @@ export class MemoryStore implements Store {
   oauthStates = new Map<string, { student_id: string; code_verifier_enc: Buffer; expires_at: number; used_at: number | null }>();
   oauthTokens: OAuthTokens[] = [];
   outbox: OutRow[] = [];
+  sheets: (SheetRow & { student_id: string })[] = [];
   /** Test hook: throw from enqueueInbound to simulate a DB outage. */
   failInbound = false;
   private nextJobId = 1;
@@ -360,6 +361,27 @@ export class MemoryStore implements Store {
     const i = this.oauthTokens.findIndex((x) => x.student_id === studentId && x.provider === provider);
     if (i < 0) return false;
     this.oauthTokens.splice(i, 1);
+    return true;
+  }
+
+  async saveSheet(studentId: string, alias: string, spreadsheetId: string, title: string | null) {
+    const row = this.sheets.find((x) => x.student_id === studentId && x.alias === alias);
+    const updated_at = new Date().toISOString();
+    if (row) Object.assign(row, { spreadsheet_id: spreadsheetId, title, updated_at });
+    else this.sheets.push({ student_id: studentId, alias, spreadsheet_id: spreadsheetId, title, updated_at });
+    return { replaced: !!row };
+  }
+  async getSheetByAlias(studentId: string, alias: string) {
+    const r = this.sheets.find((x) => x.student_id === studentId && x.alias === alias);
+    return r ? { alias: r.alias, spreadsheet_id: r.spreadsheet_id, title: r.title, updated_at: r.updated_at } : null;
+  }
+  async listSheets(studentId: string) {
+    return this.sheets.filter((x) => x.student_id === studentId).map(({ student_id: _s, ...r }) => r).sort((a, b) => a.alias.localeCompare(b.alias));
+  }
+  async deleteSheet(studentId: string, alias: string) {
+    const i = this.sheets.findIndex((x) => x.student_id === studentId && x.alias === alias);
+    if (i < 0) return false;
+    this.sheets.splice(i, 1);
     return true;
   }
 }

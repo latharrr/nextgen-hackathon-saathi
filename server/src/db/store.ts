@@ -102,6 +102,7 @@ export type OAuthTokens = {
   google_sub: string | null;
   google_email: string | null;
 };
+export type SheetRow = { alias: string; spreadsheet_id: string; title: string | null; updated_at: string };
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
 export interface Store {
@@ -177,4 +178,11 @@ export interface Store {
   getOAuthTokens(studentId: string, provider: 'google'): Promise<OAuthTokens | null>;
   updateOAuthAccess(studentId: string, provider: 'google', encAccess: Buffer, accessExpiresAt: string): Promise<void>;
   deleteOAuthTokens(studentId: string, provider: 'google'): Promise<boolean>;
+
+  // remembered sheets (alias is normalised by the caller: trimmed, lower-case)
+  /** Upsert on (student_id, alias). Returns whether an existing alias was overwritten. */
+  saveSheet(studentId: string, alias: string, spreadsheetId: string, title: string | null): Promise<{ replaced: boolean }>;
+  getSheetByAlias(studentId: string, alias: string): Promise<SheetRow | null>;
+  listSheets(studentId: string): Promise<SheetRow[]>;
+  deleteSheet(studentId: string, alias: string): Promise<boolean>;
 }
