@@ -17,7 +17,8 @@ export type Job = {
 };
 export type Student = { id: string; wa_phone: string; name: string | null; status: 'active' | 'disabled'; signup_wa_message_id?: string | null };
 
-export type OutboxKind = 'text' | 'template' | 'signup';
+export type OutboxKind = 'text' | 'template' | 'signup' | 'interactive';
+export type CardButtons = { approvalId: string; buttons: { id: string; title: string }[] };
 export type OutboxStatus = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'unknown' | 'blocked_window';
 export type OutboxInsert = {
   student_id: string | null;
@@ -27,7 +28,7 @@ export type OutboxInsert = {
   kind: OutboxKind;
   body?: string | null;
   template_name?: string | null;
-  template_params?: string[] | null;
+  template_params?: string[] | CardButtons | null; // interactive cards reuse this jsonb column
 };
 export type OutboxRow = OutboxInsert & { id: string; status: OutboxStatus; attempts: number; wa_message_id: string | null };
 export type OutboxPatch = Partial<Pick<OutboxRow, 'status' | 'wa_message_id'>> & { last_error?: string | null; retry_in_seconds?: number };
@@ -57,15 +58,49 @@ export type AuditInsert = {
 export type ToolExecution = { seq: number; tool: string; input_hash: string; level: string; result: unknown; ok: boolean };
 export type Task = { id: string; title: string; status: 'running' | 'waiting' | 'done' | 'failed'; due_at: string | null; created_at: string };
 export type Approval = { id: string; student_id: string; tool: string; status: string; payload_hash: string };
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'consumed' | 'superseded';
+export type CanonicalPayload = { tool: string; action: string; target: string | null; payload: unknown };
 export type ApprovalInsert = {
   student_id: string;
   tool: string;
   action: string;
   target: string | null;
-  canonical_payload: unknown;
+  canonical_payload: CanonicalPayload;
   payload_hash: string;
   status: 'pending' | 'approved' | 'rejected' | 'expired';
   expires_at: string;
+  kind?: 'action' | 'fact';
+  idempotency_key?: string | null;
+  supersedes_id?: string | null;
+};
+export type ApprovalRow = {
+  id: string;
+  student_id: string;
+  tool: string;
+  action: string;
+  target: string | null;
+  canonical_payload: CanonicalPayload;
+  payload_hash: string;
+  status: ApprovalStatus;
+  kind: 'action' | 'fact';
+  expires_at: string;
+  created_at: string;
+  supersedes_id: string | null;
+  decision: 'yes' | 'no' | 'edit' | null;
+  edit_state: 'awaiting' | 'captured' | 'lapsed' | 'cancelled' | null;
+  edit_text: string | null;
+};
+export type Decision = 'yes' | 'no' | 'edit';
+export type Fact = { key: string; value: string; status: 'confirmed' | 'suggested'; source: string | null };
+export type OAuthTokens = {
+  student_id: string;
+  provider: 'google';
+  scopes: string[];
+  enc_refresh_token: Buffer;
+  enc_access_token: Buffer | null;
+  access_expires_at: string | null;
+  google_sub: string | null;
+  google_email: string | null;
 };
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
@@ -93,8 +128,8 @@ export interface Store {
   recentMessages(studentId: string, excludeWaMessageId: string, limit: number): Promise<HistoryMessage[]>;
 
   // turn state and replay caches
-  getTurnState(jobId: number): Promise<{ reply_text: string; model_used: string } | null>;
-  saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string): Promise<void>;
+  getTurnState(jobId: number): Promise<{ reply_text: string; model_used: string; card_approval_ids: string[] } | null>;
+  saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string, cardApprovalIds?: string[]): Promise<void>;
   getToolExecution(jobId: number, seq: number): Promise<ToolExecution | null>;
   saveToolExecution(jobId: number, studentId: string, ex: ToolExecution): Promise<void>;
   insertAudit(a: AuditInsert): Promise<void>;
@@ -105,8 +140,23 @@ export interface Store {
   listTasks(studentId: string, limit: number): Promise<Task[]>;
   confirmedFacts(studentId: string): Promise<{ key: string; value: string }[]>;
 
+  getStudent(studentId: string): Promise<Student | null>;
+  listFacts(studentId: string): Promise<Fact[]>;
+  /** Writes a 'suggested' row only when the key has no confirmed value (a confirmed value is never overwritten by a suggestion). */
+  suggestFact(studentId: string, key: string, value: string, source: string): Promise<void>;
+  confirmFact(studentId: string, key: string, value: string, source: string): Promise<void>;
+  deleteFact(studentId: string, key: string, onlySuggested: boolean): Promise<boolean>;
+
   // approvals
+  /** Idempotent on (student_id, idempotency_key): a retried tool call gets the existing id back. */
   createApproval(a: ApprovalInsert): Promise<string>;
+  getApproval(id: string, studentId: string): Promise<ApprovalRow | null>;
+  listPendingApprovals(studentId: string): Promise<ApprovalRow[]>; // pending and unexpired, newest first
+  decideApproval(id: string, studentId: string, hash: string, decision: Decision, waMessageId: string): Promise<{ status: string; kind: string; replayed: boolean } | null>;
+  markCardShown(approvalId: string, studentId: string, waMessageId: string): Promise<void>;
+  lapseStaleEdits(): Promise<number>;
+  /** Next text after an Edit: 'captured' (or 'cancelled' for "cancel"). Retry-safe on the same wa_message_id. */
+  captureEdit(studentId: string, text: string, waMessageId: string): Promise<ApprovalRow | null>;
   consumeApproval(id: string, studentId: string, tool: string, payloadHash: string): Promise<Approval | null>;
   setApprovalResult(id: string, studentId: string, result: unknown): Promise<void>;
 
@@ -117,4 +167,14 @@ export interface Store {
   expireStuckSending(): Promise<OutboxRow[]>; // sending past lease -> unknown
   applyDeliveryStatus(waMessageId: string, status: 'sent' | 'delivered' | 'read' | 'failed'): Promise<boolean>;
   isActiveStudentPhone(phone: string): Promise<boolean>;
+
+  // google connect (tokens only ever stored encrypted)
+  insertConnectToken(tokenHash: string, studentId: string, expiresAt: string): Promise<void>;
+  redeemConnectToken(tokenHash: string): Promise<{ student_id: string } | null>;
+  insertOAuthState(stateHash: string, studentId: string, verifierEnc: Buffer, expiresAt: string): Promise<void>;
+  redeemOAuthState(stateHash: string): Promise<{ student_id: string; code_verifier_enc: Buffer } | null>;
+  upsertOAuthTokens(t: OAuthTokens): Promise<void>;
+  getOAuthTokens(studentId: string, provider: 'google'): Promise<OAuthTokens | null>;
+  updateOAuthAccess(studentId: string, provider: 'google', encAccess: Buffer, accessExpiresAt: string): Promise<void>;
+  deleteOAuthTokens(studentId: string, provider: 'google'): Promise<boolean>;
 }

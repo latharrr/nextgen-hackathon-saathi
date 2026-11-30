@@ -9,15 +9,35 @@ import type { Store } from './db/store.js';
 import type { Log } from './log.js';
 import { OutboxSender } from './queue/outbox.js';
 import { Worker } from './queue/worker.js';
+import { applyDecision } from './approvals/decide.js';
+import type { GoogleDeps } from './oauth/google.js';
+import { oauthRoutes } from './oauth/routes.js';
+import { parseKey } from './oauth/tokenCrypto.js';
+import { googleTools } from './tools/googleTools.js';
 import { PHASE1_TOOLS } from './tools/phase1.js';
+import { PROFILE_TOOLS } from './tools/phase2.js';
 import { Dispatcher, type Tool } from './tools/registry.js';
 import { LiveSender, MockSender, type WhatsAppSender } from './whatsapp/send.js';
 import { webhookRoutes } from './whatsapp/webhook.js';
 
-export function buildHttp(env: Env, store: Store, log: Log) {
-  const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 }); // no request logging: never log webhook headers/bodies
+/** null when GOOGLE_* is not configured. */
+export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
+  if (!env.googleOn) return null;
+  return {
+    db: store,
+    cfg: {
+      clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!, redirectUri: env.GOOGLE_REDIRECT_URI!,
+      scopes: env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
+      connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES,
+    },
+  };
+}
+
+export function buildHttp(env: Env, store: Store, log: Log, google: GoogleDeps | null = makeGoogle(env, store)) {
+  const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 }); // no request logging: never log webhook headers/bodies or OAuth query strings
   app.get('/healthz', async () => ({ ok: true }));
   app.register(webhookRoutes, { store, log, appSecret: env.WA_APP_SECRET, verifyToken: env.WA_VERIFY_TOKEN, phoneId: env.WA_PHONE_ID });
+  if (google) app.register(oauthRoutes, { google, log }); // absent -> /api/oauth/* is a 404
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     log.error({ err: err.message }, 'request error');
     reply.code(err.statusCode && err.statusCode < 500 ? err.statusCode : 500).send({ error: 'request failed' });
@@ -25,12 +45,12 @@ export function buildHttp(env: Env, store: Store, log: Log) {
   return app;
 }
 
-export function makeProviders(env: Env): { primary: Provider; fallback: Provider | null } {
+/** Claude only. No env value can turn on a fallback provider (owner decision, Phase 2). */
+export function makeProviders(env: Env): { primary: Provider; fallback: null } {
   if (env.LLM_MODE === 'stub') return { primary: new StubProvider(), fallback: null };
-  const common = { timeoutMs: env.LLM_TIMEOUT_MS, maxOutputTokens: env.LLM_MAX_OUTPUT_TOKENS };
   return {
-    primary: makeMessagesProvider({ ...common, name: 'anthropic', apiKey: env.ANTHROPIC_API_KEY!, model: env.ANTHROPIC_MODEL }),
-    fallback: env.coarenaOn ? makeMessagesProvider({ ...common, name: 'coarena', apiKey: env.COARENA_API_KEY!, model: env.COARENA_MODEL!, baseURL: env.COARENA_BASE_URL }) : null,
+    primary: makeMessagesProvider({ timeoutMs: env.LLM_TIMEOUT_MS, maxOutputTokens: env.LLM_MAX_OUTPUT_TOKENS, name: 'anthropic', apiKey: env.ANTHROPIC_API_KEY!, model: env.ANTHROPIC_MODEL }),
+    fallback: null,
   };
 }
 
@@ -39,13 +59,21 @@ export function makeSender(env: Env, store: Store): WhatsAppSender {
   return new LiveSender({ token: env.WA_TOKEN!, phoneId: env.WA_PHONE_ID, graphVersion: env.WA_GRAPH_VERSION, timeoutMs: env.WA_FETCH_TIMEOUT_MS, store });
 }
 
-export function buildRuntime(env: Env, store: Store, log: Log, o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[] } = {}) {
+export const defaultTools = (google: GoogleDeps | null): Tool[] => [...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google)];
+
+export function buildRuntime(
+  env: Env,
+  store: Store,
+  log: Log,
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null } = {},
+) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
   const router = new ModelRouter(providers.primary, providers.fallback, store, log);
-  const dispatcher = new Dispatcher(o.tools ?? PHASE1_TOOLS, store, env.TOOL_TIMEOUT_MS);
+  const google = o.google !== undefined ? o.google : makeGoogle(env, store);
+  const dispatcher = new Dispatcher(o.tools ?? defaultTools(google), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
   const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS };
-  const worker = new Worker(store, env, (ctx, text) => runTurn(loopDeps, ctx, text), log);
+  const worker = new Worker(store, env, { runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p) }, log);
   const outbox = new OutboxSender(store, sender, log);
   return { worker, outbox, sender, router, dispatcher, providers };
 }

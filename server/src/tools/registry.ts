@@ -2,11 +2,27 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Store } from '../db/store.js';
 import { redactText, summarize } from '../redact.js';
+import { createApprovalRequest } from '../approvals/create.js';
 import { canonicalJson, payloadHash, type CommitInput } from './approvalGuard.js';
 
 export type Level = 'read' | 'draft' | 'commit';
-export type ToolCtx = { studentId: string; jobId: number; seq: number; signal: AbortSignal; idempotencyKey: string; db: Store };
-export type ToolResult = { ok: boolean; data: unknown; proof?: unknown; error?: string; deduplicated?: boolean; replayed?: boolean };
+/** 'model' = emitted by the model in the loop; 'approval' = the deterministic Yes path after a card was approved. */
+export type Origin = 'model' | 'approval';
+export type ApprovalRequest = { tool: string; action: string; target: string | null; payload: unknown; kind: 'action' | 'fact'; viaRequestTool?: boolean };
+export type ToolCtx = {
+  studentId: string;
+  jobId: number;
+  seq: number;
+  signal: AbortSignal;
+  idempotencyKey: string;
+  db: Store;
+  waMessageId: string;
+  /** Creates a pending approval (server computes the hash). Bound to this call's job_id:seq and the edit being answered, if any. */
+  requestApproval(r: ApprovalRequest): Promise<{ ok: true; approvalId: string; ref: string } | { ok: false; error: string }>;
+};
+/** approvalId set = this call produced a card; the loop stops and the card is sent. */
+export type ToolResult = { ok: boolean; data: unknown; proof?: unknown; error?: string; deduplicated?: boolean; replayed?: boolean; approvalId?: string };
+export type RunBase = { studentId: string; signal: AbortSignal; origin?: Origin; waMessageId?: string; editOf?: string | null };
 
 export interface Tool<I = unknown> {
   name: string;
@@ -14,8 +30,13 @@ export interface Tool<I = unknown> {
   level: Level;
   input: z.ZodType<I>;
   idempotent: boolean;
-  run(ctx: ToolCtx, input: I): Promise<{ ok: boolean; data: unknown; proof?: unknown }>;
+  /** Commit tools only: may the model ask for it through request_approval? Internal ones (facts, disconnect) are reached only via their draft tools. */
+  requestable?: boolean;
+  /** Deterministic proof line for the student after an approved run. */
+  describe?(result: ToolResult): string;
+  run(ctx: ToolCtx, input: I): Promise<{ ok: boolean; data: unknown; proof?: unknown; error?: string; approvalId?: string }>;
 }
+export type ApprovalCfg = { ttlMinutes: number; maxPending: number };
 export type ToolDef = { name: string; description: string; input_schema: { type: 'object'; [k: string]: unknown } };
 export type ToolCall = { id: string; name: string; input: unknown };
 
@@ -35,15 +56,19 @@ export function toolDef(t: Tool): ToolDef {
 
 export class Dispatcher {
   private tools = new Map<string, Tool>();
-  constructor(tools: Tool[], private db: Store, private timeoutMs: number) {
+  constructor(tools: Tool[], private db: Store, private timeoutMs: number, private approvals: ApprovalCfg = { ttlMinutes: 30, maxPending: 5 }) {
     for (const t of tools) this.tools.set(t.name, t);
   }
+  get(name: string) {
+    return this.tools.get(name);
+  }
+  /** Tool definitions sent to the model. Commit tools are never offered: the model can only ask via request_approval. */
   defs(): ToolDef[] {
-    return [...this.tools.values()].map(toolDef);
+    return [...this.tools.values()].filter((t) => t.level !== 'commit').map(toolDef);
   }
 
   /** Returns the result and the seq actually used (the loop continues from seq + 1). */
-  async run(base: { studentId: string; signal: AbortSignal }, call: ToolCall, at: { jobId: number; seq: number }): Promise<{ result: ToolResult; seq: number }> {
+  async run(base: RunBase, call: ToolCall, at: { jobId: number; seq: number }): Promise<{ result: ToolResult; seq: number }> {
     const { jobId } = at;
     let seq = at.seq;
     // Replay cache: a retried job gets the recorded result. If the model took a different path on retry,
@@ -60,6 +85,9 @@ export class Dispatcher {
     if (!tool) {
       result = { ok: false, data: null, error: `unknown tool: ${call.name}` };
       errorCode = 'unknown_tool';
+    } else if (tool.level === 'commit' && base.origin !== 'approval') {
+      result = { ok: false, data: null, error: 'approval_required' }; // only the deterministic Yes path may call a commit tool
+      errorCode = 'commit_from_model';
     } else {
       const parsed = tool.input.safeParse(call.input);
       if (!parsed.success) {
@@ -71,7 +99,11 @@ export class Dispatcher {
           result = { ok: false, data: null, error: 'approval_required' };
           errorCode = 'approval_required';
         } else {
-          result = await this.execute(tool, parsed.data, { ...base, jobId, seq, idempotencyKey: `${jobId}:${seq}`, db: this.db });
+          const ctx: ToolCtx = {
+            studentId: base.studentId, jobId, seq, signal: base.signal, idempotencyKey: `${jobId}:${seq}`, db: this.db, waMessageId: base.waMessageId ?? '',
+            requestApproval: (r) => createApprovalRequest(this.db, this.approvals, this.tools, { ...r, studentId: base.studentId, idempotencyKey: `${jobId}:${seq}`, supersedesId: base.editOf ?? null }),
+          };
+          result = await this.execute(tool, parsed.data, ctx);
           if (!result.ok) errorCode = result.error ?? 'tool_failed';
           if (tool.level === 'commit') await this.db.setApprovalResult((parsed.data as CommitInput).approvalId, base.studentId, { ok: result.ok, error: result.error ?? null }).catch(() => {});
         }
@@ -99,7 +131,7 @@ export class Dispatcher {
     }
   }
 
-  private async execute(tool: Tool, input: unknown, ctx: Omit<ToolCtx, 'signal'> & { signal: AbortSignal }): Promise<ToolResult> {
+  private async execute(tool: Tool, input: unknown, ctx: ToolCtx): Promise<ToolResult> {
     const ac = new AbortController();
     const onAbort = () => ac.abort();
     ctx.signal.addEventListener('abort', onAbort, { once: true });

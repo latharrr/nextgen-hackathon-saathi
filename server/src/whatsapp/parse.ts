@@ -4,8 +4,12 @@ export type InboundEvent = {
   waTimestamp: string; // ISO; kept as string so the queued JSON payload round-trips
   profileName?: string;
   phoneNumberId: string;
-  kind: 'text' | 'unsupported' | 'ignored';
+  kind: 'text' | 'unsupported' | 'ignored' | 'button';
   text?: string;
+  /** kind 'button': reply-button (or list) id and title, and the card message it answers (context.id). */
+  buttonId?: string;
+  buttonTitle?: string;
+  contextId?: string;
   truncated?: boolean;
   unsupportedType?: string;
   mediaId?: string;
@@ -56,6 +60,13 @@ export function parseWebhook(payload: unknown): { messages: InboundEvent[]; stat
             ev.kind = 'text';
             ev.text = body.slice(0, MAX_TEXT);
             if (body.length > MAX_TEXT) ev.truncated = true;
+          } else if (type === 'interactive' && ['button_reply', 'list_reply'].includes(str(obj(m.interactive).type) ?? '')) {
+            const it = obj(m.interactive);
+            const reply = obj(it[str(it.type)!]);
+            ev.kind = 'button';
+            ev.buttonId = (str(reply.id) ?? '').slice(0, 256);
+            ev.buttonTitle = (str(reply.title) ?? '').slice(0, 100);
+            ev.contextId = str(obj(m.context).id);
           } else if (IGNORED.has(type)) {
             ev.kind = 'ignored';
             ev.unsupportedType = type;

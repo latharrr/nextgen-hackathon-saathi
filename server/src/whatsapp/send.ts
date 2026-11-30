@@ -10,8 +10,12 @@ export type SendResult =
 
 export type SendCtx = { outboxId: string; kind: 'text' | 'signup' };
 
+export type Button = { id: string; title: string };
+
 export interface WhatsAppSender {
   sendText(to: string, body: string, ctx: SendCtx): Promise<SendResult>;
+  /** Reply-buttons message: max 3 buttons, title <= 20 chars, id <= 256, body <= 1024 (Cloud API limits). */
+  sendInteractive(to: string, body: string, buttons: Button[], ctx: { outboxId: string }): Promise<SendResult>;
   sendTemplate(to: string, name: string, lang: string, params: string[], ctx: { outboxId: string }): Promise<SendResult>;
 }
 
@@ -22,7 +26,7 @@ export class RecipientRefused extends Error {}
 
 /** Default sender: records to memory, never touches the network. */
 export class MockSender implements WhatsAppSender {
-  sent: { to: string; body: string; kind: string; template?: string }[] = [];
+  sent: { to: string; body: string; kind: string; template?: string; buttons?: Button[] }[] = [];
   /** Tests can queue canned results; otherwise every send succeeds. */
   next: SendResult[] = [];
   constructor(private print = false) {}
@@ -33,6 +37,12 @@ export class MockSender implements WhatsAppSender {
     const r = this.result();
     if (r.kind === 'sent') this.sent.push({ to, body, kind: ctx.kind });
     if (this.print) console.log(`[MockSender -> ${to}] ${body}`);
+    return r;
+  }
+  async sendInteractive(to: string, body: string, buttons: Button[], _ctx?: { outboxId: string }) {
+    const r = this.result();
+    if (r.kind === 'sent') this.sent.push({ to, body, kind: 'interactive', buttons });
+    if (this.print) console.log(`[MockSender -> ${to}] ${body}\n  ${buttons.map((b) => `[${b.title}]`).join(' ')}`);
     return r;
   }
   async sendTemplate(to: string, name: string, _lang: string, params: string[], _ctx?: { outboxId: string }) {
@@ -48,7 +58,7 @@ export class LiveSender implements WhatsAppSender {
   constructor(private o: LiveOpts) {}
 
   /** Hard recipient check before any HTTP call: a registered student, or a fixed signup line. */
-  private async assertAllowed(to: string, body: string, kind: 'text' | 'signup' | 'template') {
+  private async assertAllowed(to: string, body: string, kind: 'text' | 'signup' | 'template' | 'interactive') {
     if (kind === 'signup' && SIGNUP_LINES.includes(body)) return;
     if (await this.o.store.isActiveStudentPhone(to)) return;
     throw new RecipientRefused('recipient is not an active student');
@@ -57,6 +67,20 @@ export class LiveSender implements WhatsAppSender {
   async sendText(to: string, body: string, ctx: SendCtx) {
     await this.assertAllowed(to, body, ctx.kind);
     return this.post({ messaging_product: 'whatsapp', to: to.replace(/^\+/, ''), type: 'text', text: { body, preview_url: false } });
+  }
+
+  async sendInteractive(to: string, body: string, buttons: Button[]) {
+    await this.assertAllowed(to, body, 'interactive');
+    if (buttons.length < 1 || buttons.length > 3 || buttons.some((b) => b.title.length > 20 || b.id.length > 256) || body.length > 1024) {
+      return { kind: 'rejected' as const, message: 'interactive message exceeds Cloud API limits', windowClosed: false };
+    }
+    return this.post({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: to.replace(/^\+/, ''),
+      type: 'interactive',
+      interactive: { type: 'button', body: { text: body }, action: { buttons: buttons.map((b) => ({ type: 'reply', reply: { id: b.id, title: b.title } })) } },
+    });
   }
 
   async sendTemplate(to: string, name: string, lang: string, params: string[]) {

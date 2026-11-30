@@ -1,4 +1,4 @@
-import type { OutboxRow, Store } from '../db/store.js';
+import type { CardButtons, OutboxRow, Store } from '../db/store.js';
 import type { Log } from '../log.js';
 import { maskPhone, redactText } from '../redact.js';
 import { GRAPH, RecipientRefused, type SendResult, type WhatsAppSender } from '../whatsapp/send.js';
@@ -49,9 +49,9 @@ export class OutboxSender {
   private async deliver(row: OutboxRow) {
     let r: SendResult;
     try {
-      r = row.kind === 'template'
-        ? await this.sender.sendTemplate(row.to_phone, row.template_name ?? '', 'en', row.template_params ?? [], { outboxId: row.id })
-        : await this.sender.sendText(row.to_phone, row.body ?? '', { outboxId: row.id, kind: row.kind === 'signup' ? 'signup' : 'text' });
+      if (row.kind === 'template') r = await this.sender.sendTemplate(row.to_phone, row.template_name ?? '', 'en', (row.template_params as string[] | null) ?? [], { outboxId: row.id });
+      else if (row.kind === 'interactive') r = await this.sender.sendInteractive(row.to_phone, row.body ?? '', (row.template_params as CardButtons).buttons, { outboxId: row.id });
+      else r = await this.sender.sendText(row.to_phone, row.body ?? '', { outboxId: row.id, kind: row.kind === 'signup' ? 'signup' : 'text' });
     } catch (e) {
       const refused = e instanceof RecipientRefused;
       this.log.error({ outbox: row.id, to: maskPhone(row.to_phone), refused }, 'send threw before HTTP');
@@ -62,6 +62,7 @@ export class OutboxSender {
       case 'sent':
         await this.store.updateOutbox(row.id, { status: 'sent', wa_message_id: r.waMessageId, last_error: null });
         await this.store.insertMessage({ student_id: row.student_id, direction: 'out', wa_message_id: r.waMessageId, kind: row.kind, body: row.body ?? null });
+        if (row.kind === 'interactive' && row.student_id) await this.store.markCardShown((row.template_params as CardButtons).approvalId, row.student_id, r.waMessageId);
         return;
       case 'rejected':
         if (r.windowClosed) return this.store.updateOutbox(row.id, { status: 'blocked_window', last_error: 'template required (131047)' });

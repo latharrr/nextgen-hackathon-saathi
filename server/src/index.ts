@@ -35,7 +35,7 @@ async function main() {
   if (env.NODE_ENV === 'production' && (env.WA_SEND_MODE === 'mock' || env.LLM_MODE === 'stub')) {
     log.warn({ WA_SEND_MODE: env.WA_SEND_MODE, LLM_MODE: env.LLM_MODE }, '!!! PRODUCTION WITH MOCK MODES: no real replies will be sent or generated !!!');
   }
-  if (!env.coarenaOn) log.info('Coarena fallback disabled');
+  if (!env.googleOn) log.info('Google connect disabled (GOOGLE_* not set): Google tools answer "not configured" and /api/oauth/* returns 404');
 
   const store = makeStore(env);
   for (const phone of env.allowedPhones) await store.createStudent(phone, null);

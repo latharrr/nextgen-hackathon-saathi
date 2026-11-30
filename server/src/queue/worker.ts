@@ -8,13 +8,19 @@ import { hashCode, hashPhone, looksLikeCode, maskPhone, normalizeCode, redactTex
 import type { InboundEvent } from '../whatsapp/parse.js';
 import { splitForWhatsApp } from '../whatsapp/limits.js';
 import { AbortedError, PermanentError } from '../agent/types.js';
-import type { TurnCtx } from '../agent/loop.js';
+import type { EditContext, TurnCtx, TurnOut } from '../agent/loop.js';
+import { cardRefLine, renderCard } from '../approvals/card.js';
+import { parseButtonId, typedDecision } from '../approvals/inbound.js';
+import type { Decision } from '../db/store.js';
 
 export const FAILURE_CHUNK = 9999;
 const RETRY_DELAYS = [5, 30, 120];
 export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
 
-export type RunTurn = (ctx: TurnCtx, text: string) => Promise<{ text: string; modelUsed: string }>;
+export const CARD_CHUNK_BASE = 100; // outbox chunk_index for cards: text chunks are 0-3, the failure line 9999
+export type RunTurn = (ctx: TurnCtx, text: string) => Promise<TurnOut>;
+export type Decide = (p: { studentId: string; jobId: number; approvalId: string; hash12: string | null; choice: Decision; waMessageId: string; signal: AbortSignal }) => Promise<string>;
+export type WorkerDeps = { runTurn: RunTurn; decide: Decide };
 type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
@@ -24,7 +30,7 @@ export class Worker {
   private inFlight: Promise<void> | null = null;
   private current: { job: Job; abort: AbortController } | null = null;
 
-  constructor(private store: Store, private cfg: Cfg, private runTurn: RunTurn, private log: Log, id?: string) {
+  constructor(private store: Store, private cfg: Cfg, private deps: WorkerDeps, private log: Log, id?: string) {
     if (id) this.id = id;
   }
 
@@ -86,35 +92,85 @@ export class Worker {
       const studentId = student.id;
       if (ev.profileName) await this.store.setStudentNameIfNull(studentId, ev.profileName);
       await this.store.insertMessage({
-        student_id: studentId, direction: 'in', wa_message_id: ev.waMessageId, kind: ev.kind === 'text' ? 'text' : ev.unsupportedType ?? 'unsupported',
-        body: ev.kind === 'text' ? ev.text ?? '' : null, meta: ev.kind === 'text' ? { truncated: !!ev.truncated } : { mediaId: ev.mediaId ?? null }, at: ev.waTimestamp,
+        student_id: studentId, direction: 'in', wa_message_id: ev.waMessageId, kind: ev.kind === 'text' || ev.kind === 'button' ? ev.kind : ev.unsupportedType ?? 'unsupported',
+        body: ev.kind === 'text' ? ev.text ?? '' : null,
+        meta: ev.kind === 'text' ? { truncated: !!ev.truncated } : ev.kind === 'button' ? { title: ev.buttonTitle ?? null, context: ev.contextId ?? null } : { mediaId: ev.mediaId ?? null },
+        at: ev.waTimestamp,
       });
 
       const ageMin = (Date.now() - Date.parse(ev.waTimestamp)) / 60_000;
       if (ageMin > this.cfg.MAX_INBOUND_AGE_MINUTES || ev.kind === 'ignored') return void (await this.finish(job, 'done', null));
 
-      let reply = (await this.store.getTurnState(job.id))?.reply_text;
-      if (reply === undefined) {
-        const day = istDay();
-        const studentOk = await this.store.bumpDailyCounter(day, 'turn', studentId, this.cfg.STUDENT_DAILY_TURN_CAP);
-        const globalOk = studentOk && (await this.store.bumpDailyCounter(day, 'turn', 'global', this.cfg.GLOBAL_DAILY_TURN_CAP));
-        if (!studentOk || !globalOk) {
-          if (await this.store.bumpDailyCounter(day, 'cap_notice', studentId, 1)) await this.enqueue(job, studentId, [LINES.dailyCap]);
-          return void (await this.finish(job, 'done', 'daily cap'));
-        }
-        const out = ev.kind === 'unsupported'
-          ? { text: LINES.unsupported, modelUsed: 'none' } // TODO(phase-later): media handling
-          : await this.runTurn({ studentId, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal }, ev.text ?? '');
+      let state = await this.store.getTurnState(job.id); // a reply already generated is reused: never re-decide or re-run the model
+      if (!state) {
+        const out = await this.respond(job, student, ev, signal);
+        if (!out) return; // daily cap: job already finished
         if (signal.aborted) throw new AbortedError('lease lost');
-        await this.store.saveTurnState(job.id, studentId, out.text, out.modelUsed);
-        reply = (await this.store.getTurnState(job.id))!.reply_text;
+        await this.store.saveTurnState(job.id, studentId, out.text, out.modelUsed, out.cards);
+        state = (await this.store.getTurnState(job.id))!;
       }
       if (signal.aborted) throw new AbortedError('lease lost');
-      await this.enqueue(job, studentId, splitForWhatsApp(reply));
+      if (state.reply_text) await this.enqueue(job, studentId, splitForWhatsApp(state.reply_text));
+      await this.enqueueCards(job, studentId, state.card_approval_ids ?? []);
       await this.finish(job, 'done', null);
     } catch (e) {
       await this.fail(job, student, e as Error, signal);
     }
+  }
+
+  /**
+   * Order for a registered student: button press -> live edit capture -> typed yes/edit/no -> model.
+   * The first three are deterministic and never call the model.
+   */
+  private async respond(job: Job, student: Student, ev: InboundEvent, signal: AbortSignal): Promise<TurnOut | null> {
+    const fixed = (text: string): TurnOut => ({ text, modelUsed: 'none', cards: [] });
+    const press = (approvalId: string, hash12: string | null, choice: Decision) =>
+      this.deps.decide({ studentId: student.id, jobId: job.id, approvalId, hash12, choice, waMessageId: ev.waMessageId, signal }).then(fixed);
+
+    if (ev.kind === 'button') {
+      const b = parseButtonId(ev.buttonId ?? '');
+      return b ? press(b.approvalId, b.hash12, b.choice) : fixed(LINES.alreadyHandled);
+    }
+
+    let edit: EditContext | null = null;
+    if (ev.kind === 'text') {
+      const text = ev.text ?? '';
+      await this.store.lapseStaleEdits();
+      const captured = await this.store.captureEdit(student.id, text, ev.waMessageId);
+      if (captured?.edit_state === 'cancelled') return fixed(LINES.declined);
+      if (captured?.edit_state === 'captured') {
+        edit = { approvalId: captured.id, canonical: captured.canonical_payload, text: captured.edit_text ?? text };
+      } else {
+        const choice = typedDecision(text);
+        if (choice) {
+          const pending = await this.store.listPendingApprovals(student.id);
+          if (pending.length === 1) return press(pending[0]!.id, null, choice);
+          if (pending.length > 1) return fixed([LINES.whichCard, ...pending.map(cardRefLine)].join('\n'));
+        }
+      }
+    }
+
+    const day = istDay();
+    const studentOk = await this.store.bumpDailyCounter(day, 'turn', student.id, this.cfg.STUDENT_DAILY_TURN_CAP);
+    const globalOk = studentOk && (await this.store.bumpDailyCounter(day, 'turn', 'global', this.cfg.GLOBAL_DAILY_TURN_CAP));
+    if (!studentOk || !globalOk) {
+      if (await this.store.bumpDailyCounter(day, 'cap_notice', student.id, 1)) await this.enqueue(job, student.id, [LINES.dailyCap]);
+      await this.finish(job, 'done', 'daily cap');
+      return null;
+    }
+    if (ev.kind === 'unsupported') return fixed(LINES.unsupported); // TODO(phase-later): media handling
+    return this.deps.runTurn({ studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit }, ev.text ?? '');
+  }
+
+  private async enqueueCards(job: Job, studentId: string, approvalIds: string[]) {
+    const rows = [];
+    for (const [i, id] of approvalIds.entries()) {
+      const a = await this.store.getApproval(id, studentId);
+      if (!a) continue;
+      const card = renderCard(a);
+      rows.push({ student_id: studentId, job_id: job.id, chunk_index: CARD_CHUNK_BASE + i, to_phone: job.wa_phone, kind: 'interactive' as const, body: card.body, template_params: card.buttons });
+    }
+    if (rows.length) await this.store.enqueueOutbox(rows);
   }
 
   private async handleUnregistered(job: Job, ev: InboundEvent) {

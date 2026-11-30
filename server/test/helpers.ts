@@ -1,12 +1,13 @@
 import { pino } from 'pino';
-import { buildHttp, buildRuntime } from '../src/app.js';
+import { buildHttp, buildRuntime, defaultTools } from '../src/app.js';
+import type { GoogleDeps } from '../src/oauth/google.js';
+import { fakeCommitWithCard } from '../scripts/fake-tools.js';
 import { StubProvider } from '../src/agent/providers/stub.js';
 import type { Provider } from '../src/agent/types.js';
 import { MemoryStore } from '../src/db/memory.js';
 import { loadEnv } from '../src/env.js';
 import { hashCode } from '../src/redact.js';
 import type { Tool } from '../src/tools/registry.js';
-import { PHASE1_TOOLS } from '../src/tools/phase1.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { MockSender } from '../src/whatsapp/send.js';
 
@@ -27,13 +28,14 @@ export const baseEnv = {
 export const testEnv = (over: Record<string, string> = {}) => loadEnv({ ...baseEnv, ...over });
 export const silent = pino({ level: 'silent' });
 
-export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string> } = {}) {
+export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps } = {}) {
   const env = testEnv(o.env);
   const store = new MemoryStore();
   const sender = new MockSender(false);
   const stub = (o.provider ?? new StubProvider()) as StubProvider;
-  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? PHASE1_TOOLS });
-  const http = buildHttp(env, store, silent);
+  const google = o.google ? o.google(store) : null;
+  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(google), fakeCommitWithCard], google });
+  const http = buildHttp(env, store, silent, google);
   await http.ready();
   const student = await store.createStudent(STUDENT, 'Asha');
   const drain = async () => {
@@ -60,4 +62,14 @@ export function textPayload(from: string, text: string, o: { id?: string; ts?: n
 export function post(http: Awaited<ReturnType<typeof harness>>['http'], payload: unknown, raw?: string, sig?: string) {
   const body = raw ?? JSON.stringify(payload);
   return http.inject({ method: 'POST', url: '/webhook', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig ?? signBody(body, SECRET) }, payload: body });
+}
+
+export function buttonPayload(from: string, buttonId: string, o: { id?: string; contextId?: string; ts?: number; title?: string } = {}) {
+  const p = textPayload(from, 'x', o);
+  const m = p.entry[0]!.changes[0]!.value.messages[0]! as Record<string, unknown>;
+  delete m.text;
+  m.type = 'interactive';
+  m.interactive = { type: 'button_reply', button_reply: { id: buttonId, title: o.title ?? 'Yes' } };
+  m.context = { from: '15550000000', id: o.contextId ?? 'wamid.CARD' };
+  return p;
 }

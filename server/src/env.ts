@@ -56,6 +56,15 @@ const schema = z
     STUDENT_DAILY_TURN_CAP: int(60),
     GLOBAL_DAILY_TURN_CAP: int(300),
     APPROVAL_TTL_MINUTES: int(30),
+    MAX_PENDING_APPROVALS: int(5),
+
+    // Google connect (all optional; Google features are off unless id, secret and redirect are all set)
+    GOOGLE_CLIENT_ID: opt,
+    GOOGLE_CLIENT_SECRET: opt,
+    GOOGLE_REDIRECT_URI: opt,
+    GOOGLE_SCOPES: z.string().default('openid email profile'),
+    TOKEN_ENC_KEY: opt,
+    CONNECT_LINK_TTL_MINUTES: int(15),
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -71,10 +80,17 @@ const schema = z
     }
     need(!e.SUPABASE_URL === !e.SUPABASE_SERVICE_KEY, 'SUPABASE_SERVICE_KEY', 'SUPABASE_URL and SUPABASE_SERVICE_KEY go together');
     need(e.NODE_ENV !== 'production' || !!e.SUPABASE_URL, 'SUPABASE_URL', 'required in production (in-memory store is dev only)');
+    const g = [e.GOOGLE_CLIENT_ID, e.GOOGLE_CLIENT_SECRET, e.GOOGLE_REDIRECT_URI];
+    if (g.some(Boolean)) {
+      need(g.every(Boolean), 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI go together');
+      need(!!e.TOKEN_ENC_KEY && Buffer.from(e.TOKEN_ENC_KEY, 'base64').length === 32, 'TOKEN_ENC_KEY', 'must be 32 bytes, base64 (openssl rand -base64 32) when Google is enabled');
+      need(!!e.PUBLIC_BASE_URL && /^https?:\/\//.test(e.PUBLIC_BASE_URL), 'PUBLIC_BASE_URL', 'required when Google is enabled');
+      need(!e.GOOGLE_REDIRECT_URI || /^https?:\/\//.test(e.GOOGLE_REDIRECT_URI), 'GOOGLE_REDIRECT_URI', 'must be an absolute URL');
+    }
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
   });
 
-export type Env = z.infer<typeof schema> & { allowedPhones: string[]; coarenaOn: boolean };
+export type Env = z.infer<typeof schema> & { allowedPhones: string[]; googleOn: boolean };
 
 /** Throws with variable NAMES only, never values. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -84,7 +100,8 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${[...new Set(lines)].join('\n')}`);
   }
   const e = r.data;
-  return { ...e, allowedPhones: csv(e.ALLOWED_PHONES), coarenaOn: e.COARENA_ENABLED && !!e.COARENA_API_KEY && !!e.COARENA_MODEL };
+  // The Coarena variables are still parsed so old .env files boot, but nothing reads them: Claude is the only model.
+  return { ...e, allowedPhones: csv(e.ALLOWED_PHONES), googleOn: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REDIRECT_URI) };
 }
 
 export function configSummary(e: Env): Record<string, string | number | boolean> {
@@ -95,11 +112,13 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     LLM_MODE: e.LLM_MODE,
     WA_GRAPH_VERSION: e.WA_GRAPH_VERSION,
     ANTHROPIC_MODEL: e.ANTHROPIC_MODEL,
-    COARENA_FALLBACK: e.coarenaOn ? `on (${e.COARENA_MODEL})` : 'off',
+    MODEL_FALLBACK: 'off (Claude only)',
+    GOOGLE_CONNECT: e.googleOn ? `on (${e.GOOGLE_SCOPES})` : 'off',
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),
     ANTHROPIC_API_KEY_set: set(e.ANTHROPIC_API_KEY),
-    COARENA_API_KEY_set: set(e.COARENA_API_KEY),
+    GOOGLE_CLIENT_SECRET_set: set(e.GOOGLE_CLIENT_SECRET),
+    TOKEN_ENC_KEY_set: set(e.TOKEN_ENC_KEY),
     SUPABASE_SERVICE_KEY_set: set(e.SUPABASE_SERVICE_KEY),
     ALLOWED_PHONES_count: e.allowedPhones.length,
   };
@@ -107,6 +126,6 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
 
 /** Literal secret values, so redactText() can scrub them from free text. */
 export const secretValues = (e: Env) =>
-  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER].filter(
+  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER, e.GOOGLE_CLIENT_SECRET, e.TOKEN_ENC_KEY].filter(
     (v): v is string => !!v && v.length >= 8,
   );

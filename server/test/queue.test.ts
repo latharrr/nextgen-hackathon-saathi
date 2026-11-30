@@ -44,7 +44,7 @@ describe('no duplicate effects', () => {
     await post(h.http, textPayload(STUDENT, 'note: submit DBMS assignment'));
     // Crashing worker: runs the whole pipeline but its finish_job is lost.
     const env = testEnv();
-    const crashing = new Worker(h.store, env, (ctx, text) => runTurnVia(h, ctx, text), silent, 'crasher');
+    const crashing = new Worker(h.store, env, { runTurn: (ctx, text) => runTurnVia(h, ctx, text), decide: async () => 'unused' }, silent, 'crasher');
     const realFinish = h.store.finishJob.bind(h.store);
     h.store.finishJob = async () => false;
     await crashing.tick();

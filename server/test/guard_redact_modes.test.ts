@@ -28,13 +28,13 @@ async function guardSetup() {
   const payload = { to: 'prof@uni.edu', body: 'hi' };
   const mk = async (over: Partial<{ student_id: string; tool: string; status: 'pending' | 'approved' | 'rejected' | 'expired'; expires_at: string }> = {}) =>
     s.createApproval({
-      student_id: a.id, tool: 'fake_commit', action: 'send', target: 'gmail', canonical_payload: payload,
+      student_id: a.id, tool: 'fake_commit', action: 'send', target: 'gmail', canonical_payload: { tool: 'fake_commit', action: 'send', target: 'gmail', payload },
       payload_hash: payloadHash(over.tool ?? 'fake_commit', { action: 'send', target: 'gmail', payload }), status: 'approved',
       expires_at: new Date(Date.now() + 60_000).toISOString(), ...over,
     });
   let seq = 0;
   const call = (approvalId: string, p = payload, studentId = a.id) =>
-    d.run({ studentId, signal: new AbortController().signal }, { id: 'c', name: 'fake_commit', input: { approvalId, action: 'send', target: 'gmail', payload: p } }, { jobId: 1, seq: seq++ }).then((r) => r.result);
+    d.run({ studentId, signal: new AbortController().signal, origin: 'approval' }, { id: 'c', name: 'fake_commit', input: { approvalId, action: 'send', target: 'gmail', payload: p } }, { jobId: 1, seq: seq++ }).then((r) => r.result);
   return { s, a, b, mk, call, payload };
 }
 
@@ -129,7 +129,7 @@ describe('modes', () => {
   });
   it('defaults boot in mock/stub', () => {
     const e = testEnv();
-    expect([e.WA_SEND_MODE, e.LLM_MODE, e.coarenaOn]).toEqual(['mock', 'stub', false]);
+    expect([e.WA_SEND_MODE, e.LLM_MODE, e.googleOn]).toEqual(['mock', 'stub', false]);
   });
   it('LiveSender refuses a non-registered recipient before any fetch; allows fixed signup lines', async () => {
     const s = new MemoryStore();
@@ -143,10 +143,13 @@ describe('modes', () => {
     expect((await live.sendText(STUDENT, 'hi', { outboxId: 'o', kind: 'text' })).kind).toBe('sent');
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
-  it('Coarena is never built when COARENA_ENABLED=false, even with a key', () => {
-    const env = testEnv({ LLM_MODE: 'live', LLM_LIVE_CONFIRM: 'I_UNDERSTAND_THIS_SPENDS_MONEY', ANTHROPIC_API_KEY: 'k', COARENA_API_KEY: 'k2', COARENA_MODEL: 'm' });
-    expect(makeProviders(env).fallback).toBeNull();
-    const on = testEnv({ LLM_MODE: 'live', LLM_LIVE_CONFIRM: 'I_UNDERSTAND_THIS_SPENDS_MONEY', ANTHROPIC_API_KEY: 'k', COARENA_ENABLED: 'true', COARENA_API_KEY: 'k2', COARENA_MODEL: 'm' });
-    expect(makeProviders(on).fallback?.name).toBe('coarena');
+  it('Claude only: no env value (COARENA_ENABLED, FALLBACK_PROVIDER) ever produces a fallback provider', () => {
+    const live = { LLM_MODE: 'live', LLM_LIVE_CONFIRM: 'I_UNDERSTAND_THIS_SPENDS_MONEY', ANTHROPIC_API_KEY: 'k' };
+    const extras: Record<string, string>[] = [{}, { COARENA_API_KEY: 'k2', COARENA_MODEL: 'm' }, { COARENA_ENABLED: 'true', COARENA_API_KEY: 'k2', COARENA_MODEL: 'm' }, { FALLBACK_PROVIDER: 'coarena' }, { FALLBACK_PROVIDER: 'gemini' }];
+    for (const extra of extras) {
+      const p = makeProviders(testEnv({ ...live, ...extra }));
+      expect(p.fallback).toBeNull();
+      expect(p.primary.name).toBe('anthropic');
+    }
   });
 });

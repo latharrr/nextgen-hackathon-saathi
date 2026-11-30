@@ -1,5 +1,5 @@
 import { LINES } from '../copy.js';
-import type { Store } from '../db/store.js';
+import type { CanonicalPayload, Store } from '../db/store.js';
 import { inputHash, type Dispatcher, type ToolResult } from '../tools/registry.js';
 import { nowIST } from '../tools/phase1.js';
 import type { ModelRouter } from './models.js';
@@ -8,15 +8,17 @@ import { buildTurns, estimateTokens, type Part, type Turn } from './transcript.j
 import { AbortedError } from './types.js';
 
 export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number };
-export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal };
+export type EditContext = { approvalId: string; canonical: CanonicalPayload; text: string };
+export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null };
+export type TurnOut = { text: string; modelUsed: string; cards: string[] };
 
-export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Promise<{ text: string; modelUsed: string }> {
+export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Promise<TurnOut> {
   const [history, facts, tasks] = await Promise.all([
     d.store.recentMessages(ctx.studentId, ctx.waMessageId, d.historyMessages),
     d.store.confirmedFacts(ctx.studentId),
     d.store.listTasks(ctx.studentId, 50),
   ]);
-  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist });
+  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null });
   const turns: Turn[] = buildTurns(history, userText, d.maxInputTokens, estimateTokens(system));
   const tools = d.dispatcher.defs();
   const seen = new Map<string, ToolResult>();
@@ -28,19 +30,20 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
     if (ctx.signal.aborted) throw new AbortedError('aborted');
     const res = await d.router.call({ system, turns, tools, signal: ctx.signal }, { jobId: ctx.jobId, studentId: ctx.studentId });
     modelUsed = `${res.provider}:${res.model}`;
-    if (res.stop === 'refusal') return { text: LINES.refusal, modelUsed };
-    if (res.stop === 'max_tokens') return { text: `${res.text || LINES.empty}\n\n(cut short)`, modelUsed };
+    if (res.stop === 'refusal') return { text: LINES.refusal, modelUsed, cards: [] };
+    if (res.stop === 'max_tokens') return { text: `${res.text || LINES.empty}\n\n(cut short)`, modelUsed, cards: [] };
     if (res.stop === 'pause') {
       turns.push({ role: 'assistant', parts: res.text ? [{ type: 'text', text: res.text }] : [], providerRaw: res.raw, provider: res.provider });
       continue;
     }
-    if (!res.toolCalls.length) return { text: res.text || LINES.empty, modelUsed };
+    if (!res.toolCalls.length) return { text: res.text || LINES.empty, modelUsed, cards: [] };
 
     const parts: Part[] = res.text ? [{ type: 'text', text: res.text }] : [];
     for (const c of res.toolCalls) parts.push({ type: 'tool_call', id: c.id, name: c.name, input: c.input });
     turns.push({ role: 'assistant', parts, providerRaw: res.raw, provider: res.provider });
 
     const results: Part[] = [];
+    const cards: string[] = [];
     for (const call of res.toolCalls) {
       const key = `${call.name}:${inputHash(call.input)}`;
       let r: ToolResult;
@@ -49,14 +52,22 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       else if (toolCalls >= d.maxToolCalls) r = { ok: false, data: null, error: 'tool budget exhausted' };
       else {
         toolCalls++;
-        const out = await d.dispatcher.run({ studentId: ctx.studentId, signal: ctx.signal }, call, { jobId: ctx.jobId, seq });
+        const out = await d.dispatcher.run(
+          { studentId: ctx.studentId, signal: ctx.signal, origin: 'model', waMessageId: ctx.waMessageId, editOf: ctx.edit?.approvalId ?? null },
+          call,
+          { jobId: ctx.jobId, seq },
+        );
         seq = out.seq + 1;
         r = out.result;
         seen.set(key, r);
       }
       results.push({ type: 'tool_result', callId: call.id, name: call.name, output: r, isError: !r.ok });
+      if (r.ok && r.approvalId && !cards.includes(r.approvalId)) cards.push(r.approvalId);
     }
+    // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
+    // never continues as if the action happened.
+    if (cards.length) return { text: res.text.replace(/\s+/g, ' ').trim().slice(0, 200), modelUsed, cards };
     turns.push({ role: 'user', parts: results }); // all results of one assistant turn in one message, in call order
   }
-  return { text: LINES.stepLimit, modelUsed };
+  return { text: LINES.stepLimit, modelUsed, cards: [] };
 }

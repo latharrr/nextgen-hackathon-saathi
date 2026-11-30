@@ -1,18 +1,22 @@
 /**
- * In-memory Store with the same semantics as the SQL functions in supabase/migrations/0001_init.sql.
+ * In-memory Store with the same semantics as the SQL functions in supabase/migrations/*.sql.
  * Each method runs with no await inside, so concurrent callers in one process see it as atomic,
  * which is what row locks give the SQL version. Used by tests and the offline simulator.
  */
 import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
-  Approval, ApprovalInsert, AuditInsert, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  OutboxInsert, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
+  OAuthTokens, OutboxInsert, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
 type OutRow = OutboxRow & { available_at: number; lease_expires_at: number | null; last_error: string | null; created_at: number };
-type ApprovalRow = ApprovalInsert & { id: string; consumed_at: number | null; result: unknown };
+type MemApproval = ApprovalRow & {
+  idempotency_key: string | null; consumed_at: number | null; result: unknown; decided_via_wa_message_id: string | null;
+  edit_requested_at: number | null; edit_wa_message_id: string | null; card_wa_message_id: string | null; shown_at: number | null;
+};
+const EDIT_WINDOW_MS = 30 * 60_000;
 
 const now = () => Date.now();
 const TERMINAL: JobStatus[] = ['done', 'failed', 'dropped'];
@@ -24,13 +28,16 @@ export class MemoryStore implements Store {
   codes = new Map<string, { max: number; used: number }>();
   counters = new Map<string, number>();
   messages: (MessageInsert & { id: string })[] = [];
-  turnStates = new Map<number, { student_id: string; reply_text: string; model_used: string }>();
+  turnStates = new Map<number, { student_id: string; reply_text: string; model_used: string; card_approval_ids: string[] }>();
   toolExecs = new Map<string, ToolExecution & { student_id: string }>();
   audit: AuditInsert[] = [];
   usage: ModelUsage[] = [];
   tasks: (Task & { student_id: string; idempotency_key: string })[] = [];
-  facts: { student_id: string; key: string; value: string; status: 'confirmed' | 'suggested' }[] = [];
-  approvals: ApprovalRow[] = [];
+  facts: (Fact & { student_id: string })[] = [];
+  approvals: MemApproval[] = [];
+  connectTokens = new Map<string, { student_id: string; expires_at: number; used_at: number | null }>();
+  oauthStates = new Map<string, { student_id: string; code_verifier_enc: Buffer; expires_at: number; used_at: number | null }>();
+  oauthTokens: OAuthTokens[] = [];
   outbox: OutRow[] = [];
   /** Test hook: throw from enqueueInbound to simulate a DB outage. */
   failInbound = false;
@@ -155,8 +162,8 @@ export class MemoryStore implements Store {
   async getTurnState(jobId: number) {
     return this.turnStates.get(jobId) ?? null;
   }
-  async saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string) {
-    if (!this.turnStates.has(jobId)) this.turnStates.set(jobId, { student_id: studentId, reply_text: replyText, model_used: modelUsed });
+  async saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string, cardApprovalIds: string[] = []) {
+    if (!this.turnStates.has(jobId)) this.turnStates.set(jobId, { student_id: studentId, reply_text: replyText, model_used: modelUsed, card_approval_ids: cardApprovalIds });
   }
   async getToolExecution(jobId: number, seq: number) {
     return this.toolExecs.get(`${jobId}:${seq}`) ?? null;
@@ -186,10 +193,86 @@ export class MemoryStore implements Store {
     return this.facts.filter((f) => f.student_id === studentId && f.status === 'confirmed').map(({ key, value }) => ({ key, value }));
   }
 
+  async getStudent(studentId: string) {
+    return this.students.find((s) => s.id === studentId) ?? null;
+  }
+  async listFacts(studentId: string) {
+    return this.facts.filter((f) => f.student_id === studentId).map(({ key, value, status, source }) => ({ key, value, status, source }));
+  }
+  async suggestFact(studentId: string, key: string, value: string, source: string) {
+    const f = this.facts.find((x) => x.student_id === studentId && x.key === key);
+    if (f?.status === 'confirmed') return;
+    if (f) Object.assign(f, { value, source });
+    else this.facts.push({ student_id: studentId, key, value, status: 'suggested', source });
+  }
+  async confirmFact(studentId: string, key: string, value: string, source: string) {
+    const f = this.facts.find((x) => x.student_id === studentId && x.key === key);
+    if (f) Object.assign(f, { value, source, status: 'confirmed' });
+    else this.facts.push({ student_id: studentId, key, value, status: 'confirmed', source });
+  }
+  async deleteFact(studentId: string, key: string, onlySuggested: boolean) {
+    const i = this.facts.findIndex((x) => x.student_id === studentId && x.key === key && (!onlySuggested || x.status === 'suggested'));
+    if (i < 0) return false;
+    this.facts.splice(i, 1);
+    return true;
+  }
+
   async createApproval(a: ApprovalInsert) {
+    const existing = a.idempotency_key ? this.approvals.find((x) => x.student_id === a.student_id && x.idempotency_key === a.idempotency_key) : undefined;
+    if (existing) return existing.id;
     const id = randomUUID();
-    this.approvals.push({ ...a, id, consumed_at: null, result: null });
+    this.approvals.push({
+      ...a, id, kind: a.kind ?? 'action', idempotency_key: a.idempotency_key ?? null, supersedes_id: a.supersedes_id ?? null,
+      created_at: new Date().toISOString(), decision: null, edit_state: null, edit_text: null, consumed_at: null, result: null,
+      decided_via_wa_message_id: null, edit_requested_at: null, edit_wa_message_id: null, card_wa_message_id: null, shown_at: null,
+    });
     return id;
+  }
+  private view(a: MemApproval): ApprovalRow {
+    const { id, student_id, tool, action, target, canonical_payload, payload_hash, status, kind, expires_at, created_at, supersedes_id, decision, edit_state, edit_text } = a;
+    return structuredClone({ id, student_id, tool, action, target, canonical_payload, payload_hash, status, kind, expires_at, created_at, supersedes_id, decision, edit_state, edit_text });
+  }
+  async getApproval(id: string, studentId: string) {
+    const a = this.approvals.find((x) => x.id === id && x.student_id === studentId);
+    return a ? this.view(a) : null;
+  }
+  async listPendingApprovals(studentId: string) {
+    return this.approvals
+      .filter((x) => x.student_id === studentId && x.status === 'pending' && Date.parse(x.expires_at) > now())
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((a) => this.view(a));
+  }
+  async decideApproval(id: string, studentId: string, hash: string, decision: Decision, waMessageId: string) {
+    const a = this.approvals.find((x) => x.id === id && x.student_id === studentId);
+    if (!a) return null;
+    if (a.payload_hash === hash && a.status === 'pending' && Date.parse(a.expires_at) > now()) {
+      if (decision === 'edit') for (const o of this.approvals) if (o.student_id === studentId && o.edit_state === 'awaiting' && o.id !== id) o.edit_state = 'cancelled';
+      a.status = decision === 'yes' ? 'approved' : decision === 'no' ? 'rejected' : 'superseded';
+      a.decision = decision;
+      a.decided_via_wa_message_id = waMessageId;
+      if (decision === 'edit') Object.assign(a, { edit_state: 'awaiting', edit_requested_at: now() });
+      return { status: a.status, kind: a.kind, replayed: false };
+    }
+    return a.decided_via_wa_message_id === waMessageId ? { status: a.status, kind: a.kind, replayed: true } : null;
+  }
+  async markCardShown(approvalId: string, studentId: string, waMessageId: string) {
+    const a = this.approvals.find((x) => x.id === approvalId && x.student_id === studentId);
+    if (a) Object.assign(a, { card_wa_message_id: waMessageId, shown_at: now() });
+  }
+  async lapseStaleEdits() {
+    const stale = this.approvals.filter((a) => a.edit_state === 'awaiting' && (a.edit_requested_at ?? 0) < now() - EDIT_WINDOW_MS);
+    for (const a of stale) a.edit_state = 'lapsed';
+    return stale.length;
+  }
+  async captureEdit(studentId: string, text: string, waMessageId: string) {
+    const a = this.approvals.find((x) => x.student_id === studentId && x.edit_state === 'awaiting' && (x.edit_requested_at ?? 0) >= now() - EDIT_WINDOW_MS);
+    if (a) {
+      const cancel = text.trim().toLowerCase() === 'cancel';
+      Object.assign(a, { edit_state: cancel ? 'cancelled' : 'captured', edit_text: cancel ? null : text, edit_wa_message_id: waMessageId });
+      return this.view(a);
+    }
+    const again = this.approvals.find((x) => x.student_id === studentId && x.edit_wa_message_id === waMessageId);
+    return again ? this.view(again) : null;
   }
   async consumeApproval(id: string, studentId: string, tool: string, payloadHash: string): Promise<Approval | null> {
     const a = this.approvals.find(
@@ -240,5 +323,43 @@ export class MemoryStore implements Store {
   }
   async isActiveStudentPhone(phone: string) {
     return this.students.some((s) => s.wa_phone === phone && s.status === 'active');
+  }
+
+  async insertConnectToken(tokenHash: string, studentId: string, expiresAt: string) {
+    this.connectTokens.set(tokenHash, { student_id: studentId, expires_at: Date.parse(expiresAt), used_at: null });
+  }
+  async redeemConnectToken(tokenHash: string) {
+    const t = this.connectTokens.get(tokenHash);
+    if (!t || t.used_at !== null || t.expires_at <= now()) return null;
+    t.used_at = now();
+    return { student_id: t.student_id };
+  }
+  async insertOAuthState(stateHash: string, studentId: string, verifierEnc: Buffer, expiresAt: string) {
+    this.oauthStates.set(stateHash, { student_id: studentId, code_verifier_enc: verifierEnc, expires_at: Date.parse(expiresAt), used_at: null });
+  }
+  async redeemOAuthState(stateHash: string) {
+    const s = this.oauthStates.get(stateHash);
+    if (!s || s.used_at !== null || s.expires_at <= now()) return null;
+    s.used_at = now();
+    return { student_id: s.student_id, code_verifier_enc: s.code_verifier_enc };
+  }
+  async upsertOAuthTokens(t: OAuthTokens) {
+    const i = this.oauthTokens.findIndex((x) => x.student_id === t.student_id && x.provider === t.provider);
+    if (i >= 0) this.oauthTokens[i] = { ...t };
+    else this.oauthTokens.push({ ...t });
+  }
+  async getOAuthTokens(studentId: string, provider: 'google') {
+    const t = this.oauthTokens.find((x) => x.student_id === studentId && x.provider === provider);
+    return t ? { ...t } : null;
+  }
+  async updateOAuthAccess(studentId: string, provider: 'google', encAccess: Buffer, accessExpiresAt: string) {
+    const t = this.oauthTokens.find((x) => x.student_id === studentId && x.provider === provider);
+    if (t) Object.assign(t, { enc_access_token: encAccess, access_expires_at: accessExpiresAt });
+  }
+  async deleteOAuthTokens(studentId: string, provider: 'google') {
+    const i = this.oauthTokens.findIndex((x) => x.student_id === studentId && x.provider === provider);
+    if (i < 0) return false;
+    this.oauthTokens.splice(i, 1);
+    return true;
   }
 }

@@ -2,9 +2,14 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
-  Approval, ApprovalInsert, AuditInsert, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  OutboxInsert, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
+  OAuthTokens, OutboxInsert, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
+
+// PostgREST moves bytea as '\x<hex>' strings.
+const toBytea = (b: Buffer) => `\\x${b.toString('hex')}`;
+const fromBytea = (s: string | null) => (s ? Buffer.from(s.replace(/^\\x/, ''), 'hex') : null);
+const APPROVAL_COLS = 'id, student_id, tool, action, target, canonical_payload, payload_hash, status, kind, expires_at, created_at, supersedes_id, decision, edit_state, edit_text';
 
 type Res<T> = { data: T | null; error: { message: string } | null };
 function must<T>(r: Res<T>, what: string): T {
@@ -80,10 +85,15 @@ export class SupabaseStore implements Store {
   }
 
   async getTurnState(jobId: number) {
-    return must(await this.db.from('turn_state').select('reply_text, model_used').eq('job_id', jobId).maybeSingle(), 'getTurnState') as { reply_text: string; model_used: string } | null;
+    return must(await this.db.from('turn_state').select('reply_text, model_used, card_approval_ids').eq('job_id', jobId).maybeSingle(), 'getTurnState') as {
+      reply_text: string; model_used: string; card_approval_ids: string[];
+    } | null;
   }
-  async saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string) {
-    must(await this.db.from('turn_state').upsert({ job_id: jobId, student_id: studentId, reply_text: replyText, model_used: modelUsed }, { onConflict: 'job_id', ignoreDuplicates: true }), 'saveTurnState');
+  async saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string, cardApprovalIds: string[] = []) {
+    must(
+      await this.db.from('turn_state').upsert({ job_id: jobId, student_id: studentId, reply_text: replyText, model_used: modelUsed, card_approval_ids: cardApprovalIds }, { onConflict: 'job_id', ignoreDuplicates: true }),
+      'saveTurnState',
+    );
   }
   async getToolExecution(jobId: number, seq: number) {
     return must(await this.db.from('tool_executions').select('seq, tool, input_hash, level, result, ok').eq('job_id', jobId).eq('seq', seq).maybeSingle(), 'getToolExecution') as ToolExecution | null;
@@ -109,8 +119,55 @@ export class SupabaseStore implements Store {
     return must(await this.db.from('profile_facts').select('key, value').eq('student_id', studentId).eq('status', 'confirmed'), 'confirmedFacts') as { key: string; value: string }[];
   }
 
+  async getStudent(studentId: string) {
+    return must(await this.db.from('students').select('id, wa_phone, name, status, signup_wa_message_id').eq('id', studentId).maybeSingle(), 'getStudent') as Student | null;
+  }
+  async listFacts(studentId: string) {
+    return must(await this.db.from('profile_facts').select('key, value, status, source').eq('student_id', studentId).order('key'), 'listFacts') as Fact[];
+  }
+  async suggestFact(studentId: string, key: string, value: string, source: string) {
+    const cur = must(await this.db.from('profile_facts').select('status').eq('student_id', studentId).eq('key', key).maybeSingle(), 'suggestFact') as { status: string } | null;
+    if (cur?.status === 'confirmed') return;
+    must(await this.db.from('profile_facts').upsert({ student_id: studentId, key, value, source, status: 'suggested' }, { onConflict: 'student_id,key' }), 'suggestFact');
+  }
+  async confirmFact(studentId: string, key: string, value: string, source: string) {
+    must(await this.db.from('profile_facts').upsert({ student_id: studentId, key, value, source, status: 'confirmed' }, { onConflict: 'student_id,key' }), 'confirmFact');
+  }
+  async deleteFact(studentId: string, key: string, onlySuggested: boolean) {
+    let q = this.db.from('profile_facts').delete().eq('student_id', studentId).eq('key', key);
+    if (onlySuggested) q = q.eq('status', 'suggested');
+    return (must(await q.select('key'), 'deleteFact') as unknown[]).length > 0;
+  }
+
   async createApproval(a: ApprovalInsert) {
+    if (a.idempotency_key) {
+      const existing = must(await this.db.from('approvals').select('id').eq('student_id', a.student_id).eq('idempotency_key', a.idempotency_key).maybeSingle(), 'createApproval') as { id: string } | null;
+      if (existing) return existing.id;
+    }
     return (must(await this.db.from('approvals').insert(a).select('id').single(), 'createApproval') as { id: string }).id;
+  }
+  async getApproval(id: string, studentId: string) {
+    return must(await this.db.from('approvals').select(APPROVAL_COLS).eq('id', id).eq('student_id', studentId).maybeSingle(), 'getApproval') as ApprovalRow | null;
+  }
+  async listPendingApprovals(studentId: string) {
+    return must(
+      await this.db.from('approvals').select(APPROVAL_COLS).eq('student_id', studentId).eq('status', 'pending').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }),
+      'listPendingApprovals',
+    ) as ApprovalRow[];
+  }
+  async decideApproval(id: string, studentId: string, hash: string, decision: Decision, waMessageId: string) {
+    const rows = await this.rpc<{ status: string; kind: string; replayed: boolean }[]>('decide_approval', { p_id: id, p_student: studentId, p_hash: hash, p_decision: decision, p_wa_message_id: waMessageId });
+    return rows?.[0] ?? null;
+  }
+  async markCardShown(approvalId: string, studentId: string, waMessageId: string) {
+    must(await this.db.from('approvals').update({ card_wa_message_id: waMessageId, shown_at: new Date().toISOString() }).eq('id', approvalId).eq('student_id', studentId), 'markCardShown');
+  }
+  lapseStaleEdits() {
+    return this.rpc<number>('lapse_stale_edits', {});
+  }
+  async captureEdit(studentId: string, text: string, waMessageId: string) {
+    const rows = await this.rpc<ApprovalRow[]>('capture_edit', { p_student: studentId, p_text: text, p_wa_message_id: waMessageId });
+    return rows?.[0] ?? null;
   }
   async consumeApproval(id: string, studentId: string, tool: string, payloadHash: string) {
     const rows = await this.rpc<Approval[]>('consume_approval', { p_id: id, p_student: studentId, p_tool: tool, p_hash: payloadHash });
@@ -141,5 +198,46 @@ export class SupabaseStore implements Store {
   }
   async isActiveStudentPhone(phone: string) {
     return !!(await this.findActiveStudentByPhone(phone));
+  }
+
+  async insertConnectToken(tokenHash: string, studentId: string, expiresAt: string) {
+    must(await this.db.from('connect_tokens').insert({ token_hash: tokenHash, student_id: studentId, purpose: 'google_connect', expires_at: expiresAt }), 'insertConnectToken');
+  }
+  async redeemConnectToken(tokenHash: string) {
+    const rows = await this.rpc<{ student_id: string }[]>('redeem_connect_token', { p_hash: tokenHash });
+    return rows?.[0] ? { student_id: rows[0].student_id } : null;
+  }
+  async insertOAuthState(stateHash: string, studentId: string, verifierEnc: Buffer, expiresAt: string) {
+    must(await this.db.from('oauth_states').insert({ state_hash: stateHash, student_id: studentId, code_verifier_enc: toBytea(verifierEnc), expires_at: expiresAt }), 'insertOAuthState');
+  }
+  async redeemOAuthState(stateHash: string) {
+    const rows = await this.rpc<{ student_id: string; code_verifier_enc: string }[]>('redeem_oauth_state', { p_hash: stateHash });
+    const r = rows?.[0];
+    return r ? { student_id: r.student_id, code_verifier_enc: fromBytea(r.code_verifier_enc)! } : null;
+  }
+  async upsertOAuthTokens(t: OAuthTokens) {
+    must(
+      await this.db.from('oauth_tokens').upsert(
+        { ...t, enc_refresh_token: toBytea(t.enc_refresh_token), enc_access_token: t.enc_access_token ? toBytea(t.enc_access_token) : null, updated_at: new Date().toISOString() },
+        { onConflict: 'student_id,provider' },
+      ),
+      'upsertOAuthTokens',
+    );
+  }
+  async getOAuthTokens(studentId: string, provider: 'google') {
+    const r = must(
+      await this.db.from('oauth_tokens').select('student_id, provider, scopes, enc_refresh_token, enc_access_token, access_expires_at, google_sub, google_email').eq('student_id', studentId).eq('provider', provider).maybeSingle(),
+      'getOAuthTokens',
+    ) as (Omit<OAuthTokens, 'enc_refresh_token' | 'enc_access_token'> & { enc_refresh_token: string; enc_access_token: string | null }) | null;
+    return r ? { ...r, enc_refresh_token: fromBytea(r.enc_refresh_token)!, enc_access_token: fromBytea(r.enc_access_token) } : null;
+  }
+  async updateOAuthAccess(studentId: string, provider: 'google', encAccess: Buffer, accessExpiresAt: string) {
+    must(
+      await this.db.from('oauth_tokens').update({ enc_access_token: toBytea(encAccess), access_expires_at: accessExpiresAt, updated_at: new Date().toISOString() }).eq('student_id', studentId).eq('provider', provider),
+      'updateOAuthAccess',
+    );
+  }
+  async deleteOAuthTokens(studentId: string, provider: 'google') {
+    return (must(await this.db.from('oauth_tokens').delete().eq('student_id', studentId).eq('provider', provider).select('id'), 'deleteOAuthTokens') as unknown[]).length > 0;
   }
 }
