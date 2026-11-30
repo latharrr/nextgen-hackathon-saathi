@@ -13,10 +13,10 @@ export const isSingleAddress = (s: string) => s.length <= 254 && ADDRESS.test(s)
 const FIND = /[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}/g;
 export const emailsIn = (text: string) => [...new Set([...text.matchAll(FIND)].map((m) => m[0].toLowerCase()))].filter(isSingleAddress);
 
-export type ToSource = 'student_message' | `tracker_row:${number}` | 'none';
-export type Recipient = { to: string | null; source: ToSource };
+type ToSource = 'student_message' | `tracker_row:${number}` | 'none';
+type Recipient = { to: string | null; source: ToSource };
 export type TrackerRow = { n: number; cells: string[]; header: string[] };
-export type RecipientOutcome = { ok: true; r: Recipient } | { ok: false; ask: 'who' | 'bad' | 'which' | 'unknown_source'; options?: string[] };
+type RecipientOutcome = { ok: true; r: Recipient } | { ok: false; ask: 'who' | 'bad' | 'which' | 'unknown_source'; options?: string[] };
 
 /**
  * The To address comes only from the student's own messages, or from the tracker row (labelled, never picked when the
@@ -75,7 +75,7 @@ const WILL_ATTACH = /\bI(?:'ll| will) attach\b/i;
 /** Greetings, sign-offs and common subject openers may start a line without being names. */
 const EMAIL_STARTERS = new Set('about hi hello dear thanks thank regards best warm sincerely cheers could would please looking hope application applying regarding re internship interest request enquiry inquiry following kind yours'.split(' '));
 
-export const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
+const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
 
 /** null when the subject and body follow every rule; otherwise the reasons, for the model to fix. */
 export function checkEmailDraft(d: { subject: string; body: string }, corpus: string, o: { name: string | null; studentWillAttach: boolean }): string | null {

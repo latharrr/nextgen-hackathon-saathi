@@ -168,3 +168,27 @@ Before writing the template path I read Meta's template, messages-reference, ser
 - **The reminder line says the real time left** ("in 7 hours"), computed when it is sent, so a send moved by quiet hours never claims "in 2 hours". On-time sends still read "in 1 day", "in 2 hours", "now". Two sends moved into the same minute become one.
 - **The template uses the existing `sendTemplate`** (language `en`); the approved template's language must match.
 - **Tracker reminders, manual reminders and the skip reasons** are all deterministic; the model can only narrow the scanned set, never add a date.
+
+## 2026-11-30 — Phase 6: Gmail drafts
+
+**Tool:** Claude Code (coding agent in the terminal), model Claude Opus 5.5.
+
+**Prompt (summary):** The team wrote the "Saathi Phase 6 build prompt" (v1, then a revised version). It asked for Gmail draft creation only: a draft written into the student's own Gmail behind the approval card, never sent and never reading the inbox; strict recipient rules (only an address the student typed or the tracker row's, labelled); the Phase 4 grounding check reused for the email text; dates from the Phase 5 parsers in IST; an allowlisted Gmail client (drafts.create and drafts.get only) with exactly-once creation; incremental consent for `gmail.compose` storing only what Google granted; migration, tests and simulator support. Constraints: Claude only, no live calls, no new dependencies, no migrations or check:db against the shared dev database, start only after the Phase 5 phone tests passed (the owner confirmed they had), timebox 00:30 IST.
+
+**What the assistant generated:**
+- `server/src/gmail/{client,mime,draftText,links,copy}.ts`, `server/src/tools/gmailDrafts.ts`, `server/src/agent/providers/stubGmail.ts`
+- edits to `forms/draft.ts` (the grounding check extracted as `inventedIn()` so both jobs share it), `oauth/google.ts` and `oauth/routes.ts` (scope constant, granted-scope storage, keep the old refresh token, re-ask when Gmail was unticked), `approvals/card.ts`, `agent/{systemPrompt}.ts`, `agent/providers/stub.ts`, `db/{store,memory,supabase}.ts`, `env.ts`, `app.ts`
+- `supabase/migrations/0009_email_drafts.sql` and the 0009 checks in `check-db.ts` (written, not run)
+- `scripts/fake-gmail.ts`, simulator flags, `test/gmail.test.ts`, a snapshot for the enabled tools
+
+Before writing the client I read the Gmail drafts.create / drafts.get / Draft / Message references, the drafts guide, the Gmail scopes page and the OAuth web-server page (URLs in README Declarations).
+
+**What humans changed:** the team wrote the spec and its decisions: drafts only, the card before every draft, the recipient rules, the no-unique-content-index rule, needs_check over any second create, the fixed copy, the revised body length (40-200 words). Team edits after generation: _(fill in)_
+
+**Decisions made while building:**
+- **The approval is the stored reviewed set.** The card's canonical payload holds To, its source, Subject and the whole body, hash-checked; on Yes the commit tool runs from exactly that payload, so no separate review table was added. `prepare_email_draft` makes the card itself (like `prepare_form`); `create_email_draft` is the internal commit tool (not callable by the model, not requestable), and is `resumable` like `submit_form`.
+- **No new approval kind.** Draft cards are `kind = 'action'` with tool `create_email_draft`; a new kind would have needed a change to the approvals check constraint in an earlier migration.
+- **Card length.** The card must show the whole body within WhatsApp's 1,024-character limit, so a body that would be cut is refused ("shorten the body"); in practice that is about 120 words, below the spec's 200-word ceiling.
+- **The reply is not keyed `gmail_draft_reply:<approval id>`.** The confirmation already goes through the outbox as the decision job's reply, unique on (job_id, chunk_index), and a second tap on the same card is refused by decide_approval; a test shows a retried decision job sends the confirmation once. Adding the key would have needed a change to how the worker queues replies.
+- **Drafts off** registers only a `prepare_email_draft` stub that answers "Gmail drafts aren't turned on yet."; the create tool does not exist at all, and Google is not asked for the compose scope.
+- **Phase 2 change:** connecting no longer fails when the student unticks a scope; only the identity scopes are required, and the granted list is stored as Google returned it.

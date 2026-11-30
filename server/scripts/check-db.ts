@@ -34,6 +34,7 @@ const MARKERS: Record<string, string> = {
   '0006_form_asks.sql': "select to_regclass('public.form_asks') is not null as ok",
   '0007_form_reviews.sql': "select to_regclass('public.form_reviews') is not null as ok",
   '0008_reminders.sql': "select to_regclass('public.reminder_sends') is not null as ok",
+  '0009_email_drafts.sql': "select to_regclass('public.email_drafts') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -217,6 +218,7 @@ async function checkRls(c: pg.Client) {
       ['select form_asks', 'select count(*) from public.form_asks'],
       ['select form_reviews', 'select count(*) from public.form_reviews'],
       ['select reminders', 'select count(*) from public.reminders'],
+      ['select email_drafts', 'select count(*) from public.email_drafts'],
       ['call claim_due_reminder_sends', 'select * from public.claim_due_reminder_sends(1)'],
       ['call decide_approval', `select * from public.decide_approval('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', 'x', 'yes', 'x')`],
     ];
@@ -379,6 +381,33 @@ async function checkReminders(c: pg.Client) {
   record('reminders, reminder_sends, deadline_scans: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
 }
 
+async function checkEmailDrafts(c: pg.Client) {
+  if (!(await c.query(MARKERS['0009_email_drafts.sql']!)).rows[0].ok) return record('0009 checks', 'NOT RUN', '0009_email_drafts.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
+  const appr = async () => (await c.query(`insert into approvals (student_id, tool, action, canonical_payload, payload_hash, expires_at) values ($1, 'create_email_draft', 'create_draft', '{}', $2, now() + interval '30 minutes') returning id`, [sid, `chk-${suffix()}`])).rows[0].id as string;
+  // fixed literals for anything that must collide (never two now() calls)
+  const hash = `chk-hash-${suffix()}`;
+  const ins = (approval: string, key: string, subject = 'Chk subject', state = 'creating') =>
+    c.query(`insert into email_drafts (student_id, approval_id, idempotency_key, content_hash, subject, body_enc, state) values ($1, $2, $3, $4, $5, '\\x00', $6)`, [sid, approval, key, hash, subject, state]);
+  const a1 = await appr();
+  await ins(a1, `gmail_draft:${a1}`);
+  const dupKey = await rejects(ins(a1, `gmail_draft:${a1}`), '23505');
+  const a2 = await appr();
+  await ins(a2, `gmail_draft:${a2}`, 'Chk subject', 'created');
+  const a3 = await appr();
+  const sameContentOk = await ins(a3, `gmail_draft:${a3}`, 'Chk subject', 'created').then(() => true, () => false); // no unique index on content, by design
+  const badSubject = await rejects(ins(await appr(), `gmail_draft:x-${suffix()}`, ''), '23514');
+  const badState = await rejects(ins(await appr(), `gmail_draft:y-${suffix()}`, 'Chk', 'sent'), '23514');
+  record('email_drafts: one row per approval key, identical content allowed, subject and state checks', dupKey && sameContentOk && badSubject && badState ? 'PASS' : 'FAIL', `dupKey=${dupKey} sameContent=${sameContentOk} badSubject=${badSubject} badState=${badState}`);
+  await c.query('delete from email_drafts where student_id = $1', [sid]);
+  await c.query('delete from students where id = $1', [sid]);
+  const rls = (await c.query(`select relrowsecurity and relforcerowsecurity as ok from pg_class where oid = 'public.email_drafts'::regclass`)).rows[0].ok;
+  record('email_drafts: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
+}
+
 async function checkPhase2(c: pg.Client) {
   if (!(await c.query(MARKERS['0003_phase2.sql']!)).rows[0].ok) return record('0003 checks', 'NOT RUN', '0003_phase2.sql not applied (pass --migrate)');
   const ph = phone();
@@ -482,6 +511,7 @@ try {
     ['form asks (0006)', checkFormAsks],
     ['form reviews (0007)', checkFormReviews],
     ['reminders (0008)', checkReminders],
+    ['email drafts (0009)', checkEmailDrafts],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {

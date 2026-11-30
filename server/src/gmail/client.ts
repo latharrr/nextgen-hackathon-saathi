@@ -9,12 +9,12 @@
 import type { Log } from '../log.js';
 import { getGoogleAccessToken, type GoogleDeps } from '../oauth/google.js';
 
-export const GMAIL_HOST = 'https://gmail.googleapis.com';
+const GMAIL_HOST = 'https://gmail.googleapis.com';
 const DRAFTS_PATH = '/gmail/v1/users/me/drafts';
 const DRAFT_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
 export type GmailDeps = { google: GoogleDeps; fetchImpl?: typeof fetch; timeoutMs?: number; log?: Log };
-export type CreateOutcome =
+type CreateOutcome =
   | { kind: 'created'; draftId: string; messageId: string }
   | { kind: 'failed'; reason: string } // Gmail answered with an error and no id: nothing was created
   | { kind: 'scope' } // 403 insufficient scope: the student must allow Gmail drafts

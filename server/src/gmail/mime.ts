@@ -8,7 +8,7 @@ import { isSingleAddress } from './draftText.js';
 
 const CRLF = '\r\n';
 /** Header values can never break a line: CR and LF become spaces, so no extra header can be injected. */
-export const headerSafe = (v: string) => v.replace(/[\r\n]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+const headerSafe = (v: string) => v.replace(/[\r\n]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** RFC 2047 B encoding, split so no encoded-word is over 75 characters and no UTF-8 character is cut in two. */
 export function encodeSubject(subject: string): string {

@@ -24,7 +24,7 @@ import { a1, startRowOf } from '../sheets/ranges.js';
 import { BODY_MAX, renderCard } from '../approvals/card.js';
 import type { Tool, ToolCtx, ToolResult } from './registry.js';
 
-export type GmailDraftsDeps = { gmail: GmailDeps | null; enabled: boolean; dailyMax: number; now: () => Date; sheets: SheetsDeps | null; readMaxRows: number };
+type GmailDraftsDeps = { gmail: GmailDeps | null; enabled: boolean; dailyMax: number; now: () => Date; sheets: SheetsDeps | null; readMaxRows: number };
 type R = ToolResult;
 const LEASE_MS = 2 * 60_000;
 const fixed = (reply: string, data: unknown = null): R => ({ ok: true, data, reply, endTurn: true });
@@ -42,7 +42,7 @@ const audit = (input: unknown, r: R) => {
 };
 
 const toSource = z.union([z.literal('student_message'), z.literal('none'), z.string().regex(/^tracker_row:\d{1,5}$/)]);
-export const draftPayload = z
+const draftPayload = z
   .object({ to: z.string().max(254).refine(isSingleAddress, 'to must be one email address').nullable(), toSource, subject: z.string().min(1).max(200), body: z.string().min(1).max(4000) })
   .strict();
 type DraftP = z.infer<typeof draftPayload>;

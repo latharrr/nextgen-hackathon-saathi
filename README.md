@@ -2,7 +2,7 @@
 
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
 
-**This repo covers Phase 1a (the core) and Phases 2 to 5.**
+**This repo covers Phase 1a (the core) and Phases 2 to 6.**
 - **Phase 1a:** the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, signup with one-time access codes, the approval schema and the fail-closed commit guard.
 - **Phase 2:** WhatsApp **approval cards** (Yes / Edit / No), a **confirmed-facts profile**, and a **Google connect** page.
 - **Phase 3:** the first two real jobs. **Research with sources** (Job 2) and **Google Sheets read and update** (Job 4), with every sheet write behind an approval card and verified by reading it back.
@@ -10,7 +10,9 @@ A personal agent for students, run from one WhatsApp chat. Over time it will han
 
 - **Phase 5:** **deadlines and reminders**. Saathi finds deadlines in the tracker sheet and in what the student tells it, and messages the student before each one without being asked ("Reminder: Acme form is due …").
 
-Gmail, placement matching and calendar sync are not built (deferred).
+- **Phase 6:** **Gmail drafts**. Saathi writes an application or recruiter email into the student's own Gmail **Drafts** behind an approval card and hands back a link. It **never sends** and **never reads the inbox**. Off unless `GMAIL_DRAFTS_ENABLED=true`.
+
+Sending email, inbox reading, placement matching and calendar sync are not built (deferred).
 
 All demo data is **MOCK**. By default nothing talks to WhatsApp or a model provider: `WA_SEND_MODE=mock` and `LLM_MODE=stub`.
 
@@ -119,6 +121,24 @@ scheduler (every REMINDER_POLL_SECONDS, only with REMINDERS_ENABLED=true) ─▶
    idempotency_key reminder:<send id> (on conflict do nothing) ─▶ the outbox worker sends it (the scheduler never sends)
 ```
 
+Gmail drafts path (Job 7; create only, never send, never read):
+
+```
+"draft an email to the Acme recruiter for row 3" ─▶ prepare_email_draft: compose scope? (no ─▶ consent line + connect link)
+   ─▶ daily cap ─▶ tracker row read as typed values (dates in IST: date-only when no time was given, past dates dropped)
+   ─▶ To: an address the student typed, or the row's single address (labelled "from tracker row N, check it"; two in a row:
+      ask which; none: ask "Who should this go to?"; "no recipient": To empty) ─▶ the model writes subject + body ─▶ code checks
+      (first person, 40-200 words, subject < 90 chars with the confirmed name, no placeholder, no "attached", and every
+      number / link / email / capitalised name / "I built …" claim grounded in facts, the student's messages, the row or a
+      job page read this turn) ─▶ same content already drafted? "That draft already exists" ─▶ card: To, Subject, the whole
+      body, "This creates a draft in your Gmail. Nothing is sent."
+Yes ─▶ hash-checked ─▶ create_email_draft (commit, from the stored canonical payload only) ─▶ email_drafts row
+   (idempotency_key gmail_draft:<approval id>, 2-minute lease) ─▶ POST /gmail/v1/users/me/drafts ─▶ ids stored at once
+   ─▶ GET …/drafts/{id}?format=metadata (best-effort check) ─▶ "Draft is in your Gmail. Nothing was sent. Open it: <link>."
+   existing created row: "already exists" (no call) · expired 'creating' lease or a reset/timeout after sending: needs_check,
+   "I couldn't confirm the draft saved …" (never a second create) · Gmail error with no id: failed, nothing created
+```
+
 Read receipt + typing indicator: right after a job is claimed for a registered student, and only when the message will get a reply (not stale, capped, reactions, signup or unknown numbers), the worker fires one Cloud API call (`status: read` plus `typing_indicator`) without awaiting it. `inbound_queue.typing_sent_at` makes it once per job; a failure is logged with its code only and never touches the job. Live sends only; off in mock mode, tests and the simulator, and with `WA_TYPING_INDICATOR=false`.
 
 Each step can be repeated safely:
@@ -138,7 +158,7 @@ Each step can be repeated safely:
 
 ```
 server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql, 0009_email_drafts.sql
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
@@ -229,6 +249,16 @@ Reminder settings (Phase 5). All optional:
 | `REMINDERS_PER_STUDENT_MAX` | 30 | Active reminders per student |
 | `REMINDER_TEMPLATE_NAME` | (empty) | Approved Meta template for sends outside the 24-hour window; empty = those sends are skipped |
 
+Gmail draft settings (Phase 6): `GMAIL_DRAFTS_ENABLED` (default `false`; when true the connect link also asks for `gmail.compose`) and `GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX` (default 10 drafts per student per IST day).
+
+**What `gmail.compose` allows, honestly.** Google describes it as "Manage drafts and send emails" and lists it as a **restricted** scope (developers.google.com/workspace/gmail/api/auth/scopes). The scope itself would let an app send. Saathi is draft-only because of the code: `server/src/gmail/client.ts` is the only file that calls `gmail.googleapis.com`, and its guard allows exactly `POST /gmail/v1/users/me/drafts` and `GET /gmail/v1/users/me/drafts/{id}?format=metadata`; anything else (`/send`, `messages`, `threads`, `labels`, profile, upload) throws before any network call, and a test greps the source to keep it that way. Saathi never asks for `gmail.readonly`, `gmail.modify`, `gmail.send` or `mail.google.com` (the env check refuses them). **Restricted scope, Testing mode, verification needed before launch:** for the demo the app stays in Testing with the demo accounts as test users (they see an "unverified app" warning; refresh tokens expire after 7 days). A public launch would need restricted-scope verification and possibly a security assessment.
+
+**Granular consent.** The student can untick any scope on Google's screen. Saathi stores exactly the `scope` field of Google's token response (never what it asked for), so unticking Gmail leaves drafts off and Saathi asks again; unticking Sheets leaves Sheets off (Saathi asks to reconnect). Only the identity scopes are required to connect. A new refresh token replaces the old one; when Google sends none, the old one is kept.
+
+**Grounding is lexical.** The no-invented-facts check (shared by form drafts and email drafts) matches words and numbers, not meaning: a made-up claim written entirely in plain lowercase words with no "I built / worked / interned …" verb can pass. The card shows the whole body so the student is the last check.
+
+**Draft links are unverified.** `https://mail.google.com/mail/u/?authuser=<email>#drafts?compose=<message id>` is not documented by Google; on a phone it may open the Gmail app's inbox, so the reply always names the subject. Without a stored account email the links use `/u/0/`.
+
 **Quiet hours.** A send inside the window moves to the window's end (07:00), never past the deadline. If the deadline itself falls before 07:00 (say 06:00), the send moves to 22:59 the evening before; if that has passed, the send is skipped (`quiet_hours`). Two sends moved to the same minute become one. The message always shows the real deadline and the real time left.
 
 **24-hour window.** WhatsApp allows free-form messages only within 24 hours of the student's last message ("When the window closes, you can only send pre-approved template messages", developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages). Inside it Saathi sends the fixed reminder text. Outside it, with `REMINDER_TEMPLATE_NAME` set, it sends that template; without one it sends nothing, marks the send `skipped` (`window_closed`) and writes a warn audit row. It never fakes the window. The template path is **written but not run** against Meta.
@@ -257,7 +287,7 @@ Safety switches:
 
 ### Migration
 
-Apply the files in `supabase/migrations/` in order (`0001` … `0008`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
+Apply the files in `supabase/migrations/` in order (`0001` … `0009`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
 
 The migration also locks the database down:
 - RLS is enabled and forced on every table.
@@ -287,6 +317,7 @@ The check applies any migrations not yet applied. It then runs these against rea
 - `form_asks` (0006): one row per asked question, id check, cascade on student delete, RLS forced
 - `form_reviews` (0007): one review per student and form, id check, cascade, RLS forced
 - `reminders`, `reminder_sends`, `deadline_scans` (0008): a rescan cannot duplicate a tracker reminder, unique send per lead, two connections claiming at once get disjoint rows (NOT RUN if real sends are pending), `outbox.idempotency_key` drops a second reminder row, RLS forced; `claim_due_reminder_sends` denied to `anon` / `authenticated`
+- `email_drafts` (0009): one row per approval key, identical content allowed (dedupe happens at prepare time, by design), subject and state checks, RLS forced
 - `anon` / `authenticated` denied on tables and functions, including the new OAuth tables
 - a service-role positive control
 
@@ -365,6 +396,19 @@ npm run simulate -- "+919800000001" --quiet-hours off "remind: Acme form | in 2 
 npm run simulate -- "+919800000001" "remind: Acme form | Dec 3 at 5 PM" "remind: Acme interview | Dec 4 at 11 AM" "cancel reminder acme" "cancel reminder acme form"
 ```
 
+Gmail drafts in the simulator (Phase 6), against a fake Gmail API behind the fetch mock; the MOCK tracker gets a Contact column (one address, two addresses, none, and a cell that tries to redirect the email); drafts are on for these runs:
+
+```bash
+npm run simulate -- "+919800000001" "draft email row 3" --button yes "draft email again"        # card, Yes, Created, then "already exists"
+npm run simulate -- "+919800000001" "draft email to hr@example.com: the summer internship" --button yes
+npm run simulate -- "+919800000001" "draft email row 5" "no recipient"                            # who? then To empty
+npm run simulate -- "+919800000001" --no-name "draft email row 3"                                 # missing fact
+npm run simulate -- "+919800000001" --no-gmail-scope "draft email row 3"                          # consent line
+npm run simulate -- "+919800000001" --gmail-crash "draft email row 3" --button yes                # needs_check, one create
+npm run simulate -- "+919800000001" "draft email row 6"                                           # injection: asks which, no card
+npm run simulate -- "+919800000001" "draft email row 3" --button edit "mention that I enjoy cleaning messy data" --button yes
+```
+
 The stub model is deterministic:
 - `time` → `get_time`
 - `note: …` → `save_note`
@@ -381,6 +425,7 @@ The stub model is deterministic:
 - `research the opening in row <n> …` → `read_sheet` (alias `tracker`) → `fetch_page` on the row's job link → `scan_form` on the form link (row or page) → `prepare_form` with `then_update` for the row's status cell
 - `done` → `verify_form_submission`, and after the chain, `read_sheet` → `request_approval` to set the status cell to "Applied"
 - `deadlines` → `scan_tracker_deadlines`; `yes remind me` → `create_reminders`; `remind: <title> | <when>` → `create_reminder`; `reminders` → `list_reminders`; `cancel reminder <title>` → `cancel_reminder`; `stop reminders` / `start reminders` → `set_reminders_paused`
+- `draft email row <n>` / `draft email to <address>: <purpose>` → `prepare_email_draft`, then a draft from the confirmed facts and the row; `no recipient` and `draft email again` repeat the last draft request
 - after an Edit → a new request with the change
 - anything else → a fixed echo
 
@@ -423,6 +468,7 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
   - Open signup only demos with verified numbers. For anyone else, Graph returns 131030, which is recorded as `failed` / `recipient_not_allowed` and not retried.
   - This route covers only `/webhook` and `/healthz`. (The Phase 1a note about `/oauth/callback` returning 404 is resolved by Gate F: Google redirects to `/api/oauth/google/callback` on the server, and the web stub is gone.)
 - **Gate E (needs explicit approval and a spend limit):** first `WA_SEND_MODE=live` to the allowlisted test phones. Then `LLM_MODE=live` with a low `GLOBAL_DAILY_TURN_CAP`.
+  - **Phase 6:** in the Google Cloud project used for Sheets and Forms, enable the Gmail API and add `https://www.googleapis.com/auth/gmail.compose` on the consent screen (restricted; Testing mode, demo accounts as test users). Set `GMAIL_DRAFTS_ENABLED=true`, restart, and have each demo account say "connect google" once (one consent covers Sheets, Forms and Gmail). Test "draft email row 3" from a team phone with a real Gmail account.
   - **Phase 5:** set `REMINDERS_ENABLED=true` (and `REMINDER_QUIET_HOURS=off` for tonight's testing) in the VPS `.env`, restart, and from a team phone say "remind me to submit the Nimbus form in 2 minutes": the phone should buzz on its own two minutes later. Set `REMINDER_QUIET_HOURS=23-07` before the demo.
   - **Phase 4:** on a team phone, check that a message to Saathi shows blue ticks and "typing…" until the reply. If it misbehaves, set `WA_TYPING_INDICATOR=false` (no other change needed).
 - **Gate F (needs explicit approval): Google OAuth.**
@@ -471,6 +517,7 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | WhatsApp Business Cloud API (Meta Graph API) | Chat interface (webhook in, messages out, interactive reply-button cards) | Graph `v26.0`; limits checked 2026-11-30 at developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-reply-buttons-messages (3 buttons, title ≤20, id ≤256, body ≤1024) |
 | Google Sheets API v4 (plain `fetch`, no `googleapis`) | Job 4: read a sheet, append a row, update a range (writes only after an approval card) | Docs checked 2026-11-30: developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append, …/spreadsheets.values/get, …/spreadsheets.values/update, developers.google.com/workspace/sheets/api/guides/concepts#cell (A1 notation; the page does not say how to escape a ' inside a sheet name, so Saathi doubles it, the usual convention), developers.google.com/workspace/sheets/api/limits, developers.google.com/workspace/sheets/api/scopes. Not called live in this phase. |
 | Google Forms public pages (`docs.google.com/forms/d/e/<id>/viewform`, `…/formResponse`, `forms.gle`) | Job 5: read a public form's questions; submit it only with direct submit on and the form allow-listed (off by default); build prefilled links | **Unofficial, undocumented** respondent routes, no version, no API key, no OAuth scope. The Google Forms API (`forms.get`, `responses.list`) is not used. Parsed against synthetic fixtures; not called live in this phase (an owner-run scan-only check exists). |
+| Gmail API (plain `fetch`, no `googleapis`) | Job 7: create a draft in the student's Gmail and read that one draft back; never send, never read mail | Checked 2026-11-30: developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create, …/users.drafts/get (only `format`: minimal, full, raw, metadata), …/users.drafts, …/users.messages#Message (`raw` = base64url RFC 2822), developers.google.com/workspace/gmail/api/guides/drafts, developers.google.com/workspace/gmail/api/auth/scopes (`gmail.compose`: "Manage drafts and send emails", **restricted**), developers.google.com/identity/protocols/oauth2/web-server (`include_granted_scopes`, granular consent). Not called live in this phase. |
 | WhatsApp Cloud API message templates and the customer service window | Job 6: reminders outside the 24-hour window (template, only if `REMINDER_TEMPLATE_NAME` is set) | Checked 2026-11-30: developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview (send shape: `type: template`, `template.name`, `language.code`, body `parameters` of `type: text`, in placeholder order), developers.facebook.com/docs/whatsapp/cloud-api/reference/messages, developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages (24-hour window), developers.facebook.com/docs/whatsapp/pricing, developers.facebook.com/docs/whatsapp/updates-to-pricing/new-template-guidelines (utility category). No template submitted; template send not run live. |
 | Google Sheets API value rendering | Job 6: tracker deadlines read as typed values | developers.google.com/workspace/sheets/api/reference/rest/v4/ValueRenderOption and …/DateTimeRenderOption (`UNFORMATTED_VALUE`, `SERIAL_NUMBER`: days since 1899-12-30 in the spreadsheet's `properties.timeZone`). Not called live. |
 | WhatsApp Cloud API typing indicators | Read receipt + "typing…" on each accepted message | Checked 2026-11-30: developers.facebook.com/docs/whatsapp/cloud-api/typing-indicators and …/cloud-api/guides/mark-message-as-read (one POST to `/<phone-id>/messages` with `status: read` and `typing_indicator: {type: text}`; dismissed on reply or after 25 s). Not called live in this phase. |
