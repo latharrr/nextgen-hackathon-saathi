@@ -15,6 +15,11 @@ export const requestApproval: Tool<{ tool: string; action: string; target?: stri
   level: 'draft',
   idempotent: false,
   input: z.object({ tool: z.string().min(1).max(60), action: z.string().min(1).max(60), target: z.string().max(200).optional(), payload: z.record(z.string(), z.unknown()) }).strict(),
+  // payload values (sheet cells, notes) stay out of the audit log; the approval row holds them
+  audit: (input, r) => {
+    const i = (input ?? {}) as { tool?: unknown; action?: unknown; payload?: unknown };
+    return { input: `${String(i.tool)}/${String(i.action)} payload ${JSON.stringify(i.payload ?? {}).length} bytes`, result: r.ok ? `card ${String((r.data as { ref?: string })?.ref ?? '')}` : String(r.error) };
+  },
   run: async (ctx, i) => {
     return cardResult(await ctx.requestApproval({ tool: i.tool, action: i.action, target: i.target ?? null, payload: i.payload, kind: 'action', viaRequestTool: true }));
   },

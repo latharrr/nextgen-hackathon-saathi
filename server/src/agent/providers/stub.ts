@@ -31,8 +31,8 @@ export class StubProvider implements Provider {
     // research: search -> fetch the top two -> answer from what was fetched, with a Sources block
     const search = results.find((r) => r.name === 'web_search');
     if (search) {
-      const out = search.output as { ok: boolean; data?: { results?: { url: string }[] } };
-      const urls = (out.ok ? out.data?.results ?? [] : []).slice(0, 2).map((r) => r.url);
+      const out = search.output as { ok: boolean; data?: { urls?: string[] } };
+      const urls = (out.ok ? out.data?.urls ?? [] : []).slice(0, 2);
       return urls.length ? calls(urls.map((url) => ({ name: 'fetch_page', input: { url } }))) : { ...base, text: LINES.noSource, toolCalls: [], stop: 'end', raw: [] };
     }
     const pages = results.filter((r) => r.name === 'fetch_page' && (r.output as { ok: boolean }).ok);

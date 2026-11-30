@@ -46,6 +46,18 @@ export const updatePayload = z
   .strict();
 type AppendP = z.infer<typeof appendPayload>;
 type UpdateP = z.infer<typeof updatePayload>;
+const idOf = (v: unknown) => (typeof v === 'string' ? `${v.slice(0, 8)}…` : '?');
+const outcome = (r: { ok: boolean; error?: string }) => (r.ok ? 'ok' : String(r.error).split(':')[0]!);
+/** Audit rows: target id, range, value count and outcome only. Never cell values. */
+const sheetAudit = (input: unknown, r: { ok: boolean; error?: string; data: unknown }) => {
+  const i = (input ?? {}) as { alias_or_url?: string; url?: string; alias?: string; range?: string; payload?: { spreadsheetId?: string; range?: string; values?: unknown[] } };
+  const p = i.payload;
+  const count = Array.isArray(p?.values) ? p.values.flat().length : null;
+  const ref = p?.spreadsheetId ? `sheet ${idOf(p.spreadsheetId)}` : i.alias_or_url ?? i.alias ? `ref ${String(i.alias_or_url ?? i.alias).length} chars` : i.url ? 'url' : '';
+  const rows = r.ok && r.data && typeof r.data === 'object' && 'rowsLeftOut' in r.data ? ' rows read' : '';
+  return { input: [ref, p?.range ?? i.range ? `range ${p?.range ?? i.range}` : '', count !== null ? `${count} values` : ''].filter(Boolean).join(' '), result: `${outcome(r)}${rows}` };
+};
+
 const commitBase = { approvalId: z.string().uuid(), target: z.string().max(200).optional() };
 
 /** Has the student remembered this spreadsheet, or sent a link to it in this conversation? */
@@ -77,6 +89,7 @@ export function sheetTools(d: SheetsDeps | null, cfg: SheetsCfg): Tool[] {
     description: 'Save a Google Sheets link the student sent under a short alias (like "internship tracker"), so later they can refer to it by name.',
     level: 'draft',
     idempotent: true,
+    audit: sheetAudit,
     input: z.object({ alias: z.string().min(1).max(60), url: z.string().min(20).max(500) }).strict(),
     run: async (ctx, i) => {
       const alias = normAlias(i.alias);
@@ -105,6 +118,7 @@ export function sheetTools(d: SheetsDeps | null, cfg: SheetsCfg): Tool[] {
       'Read a Google Sheet by remembered alias or link. Returns rows labelled with their sheet row numbers (row 1 is the header) inside an untrusted-data block, plus the spreadsheetId needed for a write.',
     level: 'read',
     idempotent: true,
+    audit: sheetAudit,
     input: z.object({ alias_or_url: z.string().min(1).max(500), sheet: sheetName.optional(), range: z.string().max(20).optional() }).strict(),
     run: async (ctx, i) => {
       const target = await resolve(ctx, i.alias_or_url);
@@ -197,6 +211,7 @@ export function sheetTools(d: SheetsDeps | null, cfg: SheetsCfg): Tool[] {
     level: 'commit',
     requestable: true,
     idempotent: false,
+    audit: sheetAudit,
     input: z.object({ ...commitBase, action: z.literal('append'), payload: appendPayload }).strict(),
     prepare: prepareWrite('append'),
     describe: (r) => {
@@ -245,6 +260,7 @@ export function sheetTools(d: SheetsDeps | null, cfg: SheetsCfg): Tool[] {
     level: 'commit',
     requestable: true,
     idempotent: true,
+    audit: sheetAudit,
     input: z.object({ ...commitBase, action: z.literal('update'), payload: updatePayload }).strict(),
     prepare: prepareWrite('update'),
     describe: (r) => {

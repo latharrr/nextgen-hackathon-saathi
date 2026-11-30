@@ -226,3 +226,13 @@ describe('redaction (phase 2 patterns)', () => {
     expect(out).toContain('connect?t=[REDACTED]');
   });
 });
+
+describe('redaction (phase 3 patterns)', () => {
+  it('Google API error payloads that echo the Authorization header, alongside the phase 2 patterns', () => {
+    const err = JSON.stringify({ error: { code: 401, message: 'Request had invalid authentication credentials.', details: [{ headers: { Authorization: 'Bearer ya29.leakyAccessToken123', authorization: 'shortTok99' } }] } });
+    const out = redactText(`${err} authorization=abc123xyz Authorization: Bearer foo.bar.baz9 refresh 1//0gAbCdEfGhIjKlMn ya29.a0AfB_byC1234567890 GOCSPX-AbCdEfGhIjKl`);
+    for (const leak of ['leakyAccessToken', 'shortTok99', 'abc123xyz', 'foo.bar.baz9', '0gAbCdEfGh', 'a0AfB_byC', 'AbCdEfGhIjKl']) expect(out).not.toContain(leak);
+    expect(out).toContain('"Authorization":"[REDACTED]"');
+  });
+});
+

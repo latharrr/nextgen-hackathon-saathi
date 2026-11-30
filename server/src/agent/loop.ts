@@ -4,6 +4,7 @@ import { inputHash, type Dispatcher, type ToolResult } from '../tools/registry.j
 import { nowIST } from '../tools/phase1.js';
 import type { ModelRouter } from './models.js';
 import { buildSystemPrompt } from './systemPrompt.js';
+import { enforceSources } from '../research/cite.js';
 import { buildTurns, estimateTokens, type Part, type Turn } from './transcript.js';
 import { AbortedError } from './types.js';
 
@@ -25,6 +26,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   let seq = 0;
   let toolCalls = 0;
   let modelUsed = 'none';
+  let researched = false; // web_search or fetch_page ran this turn: the reply goes through the sources check
+  const fetched: string[] = [];
 
   for (let i = 0; i <= d.maxToolCalls; i++) {
     if (ctx.signal.aborted) throw new AbortedError('aborted');
@@ -36,7 +39,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       turns.push({ role: 'assistant', parts: res.text ? [{ type: 'text', text: res.text }] : [], providerRaw: res.raw, provider: res.provider });
       continue;
     }
-    if (!res.toolCalls.length) return { text: res.text || LINES.empty, modelUsed, cards: [] };
+    if (!res.toolCalls.length) return { text: researched ? enforceSources(res.text, fetched) : res.text || LINES.empty, modelUsed, cards: [] };
 
     const parts: Part[] = res.text ? [{ type: 'text', text: res.text }] : [];
     for (const c of res.toolCalls) parts.push({ type: 'tool_call', id: c.id, name: c.name, input: c.input });
@@ -62,6 +65,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
         seen.set(key, r);
       }
       results.push({ type: 'tool_result', callId: call.id, name: call.name, output: r, isError: !r.ok });
+      if (call.name === 'web_search' || call.name === 'fetch_page') researched = true;
+      if (call.name === 'fetch_page' && r.ok) fetched.push(String((r.data as { finalUrl?: unknown })?.finalUrl ?? ''));
       if (r.ok && r.approvalId && !cards.includes(r.approvalId)) cards.push(r.approvalId);
     }
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model

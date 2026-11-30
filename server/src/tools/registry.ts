@@ -30,6 +30,10 @@ export interface Tool<I = unknown> {
   level: Level;
   input: z.ZodType<I>;
   idempotent: boolean;
+  /** Audit text for tools whose input or output must not be summarised (sheet values, page text, query text). */
+  audit?(input: unknown, result: ToolResult): { input: string; result: string };
+  /** Result size cap in bytes (default 8 KB). */
+  resultCap?: number;
   /** Commit tools only: may the model ask for it through request_approval? Internal ones (facts, disconnect) are reached only via their draft tools. */
   requestable?: boolean;
   /** Deterministic proof line for the student after an approved run. */
@@ -50,9 +54,9 @@ export type ToolCall = { id: string; name: string; input: unknown };
 const RESULT_CAP = 8 * 1024;
 export const inputHash = (input: unknown) => createHash('sha256').update(canonicalJson(input)).digest('hex');
 
-function capResult(r: ToolResult): ToolResult {
+function capResult(r: ToolResult, cap = RESULT_CAP): ToolResult {
   const s = JSON.stringify(r);
-  return s.length <= RESULT_CAP ? r : { ok: r.ok, data: `${s.slice(0, RESULT_CAP)}… (truncated)`, error: r.error };
+  return s.length <= cap ? r : { ok: r.ok, data: `${s.slice(0, cap)}… (truncated)`, error: r.error };
 }
 
 export function toolDef(t: Tool): ToolDef {
@@ -117,12 +121,13 @@ export class Dispatcher {
       }
     }
 
-    result = capResult(result);
+    result = capResult(result, tool?.resultCap);
     const stored = JSON.parse(redactText(result)) as ToolResult;
     await this.db.saveToolExecution(jobId, base.studentId, { seq, tool: call.name, input_hash: inputHash(call.input), level: tool?.level ?? 'read', result: stored, ok: result.ok });
+    const custom = tool?.audit?.(call.input, result);
     await this.db.insertAudit({
       student_id: base.studentId, job_id: jobId, tool: call.name, level: tool?.level ?? 'read',
-      input_summary: summarize(call.input), result_summary: summarize(result.ok ? result.proof ?? result.data : result.error),
+      input_summary: custom ? summarize(custom.input) : summarize(call.input), result_summary: custom ? summarize(custom.result) : summarize(result.ok ? result.proof ?? result.data : result.error),
       ok: result.ok, duration_ms: Date.now() - started, error_code: errorCode,
     });
     return { result, seq };

@@ -10,6 +10,7 @@ const PATTERNS: RegExp[] = [
   /\bya29\.[A-Za-z0-9._-]{10,}/g, // Google access tokens
   /\b1\/\/[A-Za-z0-9._-]{10,}/g, // Google refresh tokens
   /\bGOCSPX-[A-Za-z0-9_-]{10,}/g, // Google client secrets
+  /(\bauthorization["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^"'\s,}]{4,}/gi, // echoed Authorization headers (Google API errors)
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /\bEAA[A-Za-z0-9]{20,}/g, // Meta access tokens
   /\bsk-[A-Za-z0-9_-]{16,}/g, // API keys (sk-..., sk-ant-...)
