@@ -1368,3 +1368,58 @@ exports[`tool schemas > the Gmail draft tools when GMAIL_DRAFTS_ENABLED=true (bo
   "name": "prepare_email_draft",
 }
 `;
+
+exports[`tool schemas > the job search tools when JOBSEARCH_ENABLED=true (read and draft only) > prepare_job_rows (enabled) 1`] = `
+{
+  "description": "Save listings from the last search_jobs list to the student's tracker ('add 2 and 5 to my tracker'). picks are the list numbers. The server builds the rows from its stored list and shows the Yes / Edit / No card.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "picks": {
+        "items": {
+          "maximum": 99,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "maxItems": 8,
+        "minItems": 1,
+        "type": "array",
+      },
+    },
+    "required": [
+      "picks",
+    ],
+    "type": "object",
+  },
+  "name": "prepare_job_rows",
+}
+`;
+
+exports[`tool schemas > the job search tools when JOBSEARCH_ENABLED=true (read and draft only) > search_jobs (enabled) 1`] = `
+{
+  "description": "Find job or internship listings ('find me SDE roles in Punjab'). Use only the student's own words for query_text, role and location. The server sends the numbered list with real links itself and ends the turn: never restate, rank or add listings, and never say the student is eligible.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "location": {
+        "maxLength": 80,
+        "type": "string",
+      },
+      "query_text": {
+        "maxLength": 200,
+        "minLength": 2,
+        "type": "string",
+      },
+      "role": {
+        "maxLength": 80,
+        "type": "string",
+      },
+    },
+    "required": [
+      "query_text",
+    ],
+    "type": "object",
+  },
+  "name": "search_jobs",
+}
+`;

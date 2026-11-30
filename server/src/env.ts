@@ -108,6 +108,8 @@ const schema = z
     IMAGE_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     IMAGE_MAX_BYTES: z.coerce.number().int().positive().max(5_000_000).default(4_000_000), // WhatsApp's image cap is 5 MB; Claude's is 10 MB base64
     IMAGE_PER_STUDENT_DAILY_MAX: int(20),
+    JOBSEARCH_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    JOBSEARCH_PER_STUDENT_DAILY_MAX: int(15),
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -169,6 +171,7 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
     GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? 'on (drafts only, never send)' : 'off',
     IMAGES: e.IMAGE_ENABLED ? `on (max ${e.IMAGE_MAX_BYTES} bytes, ${e.IMAGE_PER_STUDENT_DAILY_MAX}/day)` : 'off',
+    JOBSEARCH: e.JOBSEARCH_ENABLED ? `on (${e.JOBSEARCH_PER_STUDENT_DAILY_MAX}/day, via ${e.SEARCH_PROVIDER})` : 'off',
     REMINDERS: e.REMINDERS_ENABLED ? `on (quiet ${e.REMINDER_QUIET_HOURS}, template ${e.REMINDER_TEMPLATE_NAME ? 'set' : 'none'})` : 'off',
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),

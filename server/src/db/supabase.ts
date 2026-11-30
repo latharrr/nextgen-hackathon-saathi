@@ -417,6 +417,13 @@ export class SupabaseStore implements Store {
     const rows = must(await this.db.from('image_context').select('extract_enc').eq('student_id', studentId).gt('expires_at', now.toISOString()).limit(1), 'getImageContext') as { extract_enc: string }[];
     return fromBytea(rows[0]?.extract_enc ?? null);
   }
+  async putJobResults(studentId: string, results: { url: string; title: string; snippet: string; domain: string }[], expiresAt: string) {
+    must(await this.db.from('job_results').upsert({ student_id: studentId, results, expires_at: expiresAt, created_at: new Date().toISOString() }, { onConflict: 'student_id' }), 'putJobResults');
+  }
+  async getJobResults(studentId: string, now: Date) {
+    const rows = must(await this.db.from('job_results').select('results').eq('student_id', studentId).gt('expires_at', now.toISOString()).limit(1), 'getJobResults') as { results: { url: string; title: string; snippet: string; domain: string }[] }[];
+    return rows[0]?.results ?? null;
+  }
   async beginEmailDraft(studentId: string, d: EmailDraftInsert) {
     const ins = must(await this.db.from('email_drafts').upsert({ ...d, student_id: studentId, body_enc: toBytea(d.body_enc) }, { onConflict: 'idempotency_key', ignoreDuplicates: true }).select('id'), 'beginEmailDraft') as { id: string }[];
     const row = must(await this.db.from('email_drafts').select(DRAFT_COLS).eq('idempotency_key', d.idempotency_key).eq('student_id', studentId).single(), 'beginEmailDraft read') as Record<string, unknown>;

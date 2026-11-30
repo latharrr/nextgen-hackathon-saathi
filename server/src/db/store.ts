@@ -286,6 +286,9 @@ export interface Store {
   putImageContext(studentId: string, extractEnc: Buffer, expiresAt: string): Promise<void>;
   /** null once expires_at has passed (checked against `now`). */
   getImageContext(studentId: string, now: Date): Promise<Buffer | null>;
+  /** The last job search list (<= 8, from the research tool), one per student, replaced by the next search. */
+  putJobResults(studentId: string, results: { url: string; title: string; snippet: string; domain: string }[], expiresAt: string): Promise<void>;
+  getJobResults(studentId: string, now: Date): Promise<{ url: string; title: string; snippet: string; domain: string }[] | null>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }

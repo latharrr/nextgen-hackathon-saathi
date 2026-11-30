@@ -591,6 +591,14 @@ export class MemoryStore implements Store {
     const r = this.imageContext.get(studentId);
     return r && Date.parse(r.expires_at) > now.getTime() ? Buffer.from(r.extract_enc) : null;
   }
+  jobResults = new Map<string, { results: { url: string; title: string; snippet: string; domain: string }[]; expires_at: string }>();
+  async putJobResults(studentId: string, results: { url: string; title: string; snippet: string; domain: string }[], expiresAt: string) {
+    this.jobResults.set(studentId, { results: structuredClone(results), expires_at: expiresAt });
+  }
+  async getJobResults(studentId: string, now: Date) {
+    const r = this.jobResults.get(studentId);
+    return r && Date.parse(r.expires_at) > now.getTime() ? structuredClone(r.results) : null;
+  }
   emailDrafts: EmailDraftRow[] = [];
   async beginEmailDraft(studentId: string, d: EmailDraftInsert) {
     const existing = this.emailDrafts.find((x) => x.idempotency_key === d.idempotency_key);

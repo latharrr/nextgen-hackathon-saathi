@@ -88,6 +88,11 @@ describe('tool schemas', () => {
     expect(tools.map((t) => [t.name, t.level, t.idempotent])).toEqual([['prepare_email_draft', 'draft', true], ['create_email_draft', 'commit', false]]);
     for (const t of tools) expect(toolDef(t)).toMatchSnapshot(`${t.name} (enabled)`);
   });
+  it('the job search tools when JOBSEARCH_ENABLED=true (read and draft only)', () => {
+    const tools = defaultTools(testEnv({ JOBSEARCH_ENABLED: 'true' }), null).filter((t) => /job/.test(t.name));
+    expect(tools.map((t) => [t.name, t.level, t.idempotent])).toEqual([['search_jobs', 'read', true], ['prepare_job_rows', 'draft', true]]);
+    for (const t of tools) expect(toolDef(t)).toMatchSnapshot(`${t.name} (enabled)`);
+  });
 });
 
 // ------------------------------------------------------------------ redaction

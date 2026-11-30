@@ -38,6 +38,10 @@ export class StubProvider implements Provider {
     }
     const gm = req.system.includes('<edit_request') ? null : stubGmail(req.turns, req.system);
     if (gm) return 'calls' in gm ? calls(gm.calls) : { ...base, text: gm.text, toolCalls: [], stop: 'end', raw: [] };
+    // job search (MOCK): "find jobs <words>" and "add 2 [and 5] to tracker"
+    if (!results.length && /^find (?:me )?jobs?\s+\S/i.test(said0)) return calls([{ name: 'search_jobs', input: { query_text: said0.replace(/^find (?:me )?jobs?\s+/i, '') } }]);
+    const picks = /^add ([\d ,and]+) to (?:my )?tracker$/i.exec(said0.trim());
+    if (!results.length && picks) return calls([{ name: 'prepare_job_rows', input: { picks: (picks[1]!.match(/\d+/g) ?? []).map(Number) } }], 'Here is what I will add.');
     const forms = stubForms(req.turns, req.system);
     if (forms) return 'calls' in forms ? calls(forms.calls) : { ...base, text: forms.text, toolCalls: [], stop: 'end', raw: [] };
     // research: search -> fetch the top two -> answer from what was fetched, with a Sources block

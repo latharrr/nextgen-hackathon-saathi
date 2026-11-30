@@ -21,6 +21,7 @@ import { formTools, type FormsDeps } from './tools/formTools.js';
 import { bundleTool } from './approvals/bundle.js';
 import { reminderTools, type RemindersDeps } from './tools/reminders.js';
 import { gmailDraftTools } from './tools/gmailDrafts.js';
+import { jobSearchTools } from './tools/jobSearch.js';
 import type { GmailDeps } from './gmail/client.js';
 import { GMAIL_COMPOSE } from './oauth/google.js';
 import { ReminderScheduler } from './reminders/scheduler.js';
@@ -97,7 +98,7 @@ export const remindersDeps = (env: Env, sheets: SheetsDeps | null, now: () => Da
   sheets, leads: env.reminderLeads, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), maxActive: env.REMINDERS_PER_STUDENT_MAX, readMaxRows: env.SHEETS_READ_MAX_ROWS, now,
 });
 
-export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null };
+export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean };
 export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
   const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
   const tools: Tool[] = [
@@ -109,6 +110,10 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
     ...gmailDraftTools({
       gmail: x.gmail !== undefined ? x.gmail : google ? { google } : null, enabled: env.GMAIL_DRAFTS_ENABLED, dailyMax: env.GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX,
       now: x.clock ?? (() => new Date()), sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS,
+    }),
+    ...jobSearchTools({
+      enabled: env.JOBSEARCH_ENABLED, mock: x.jobsMock ?? env.LLM_MODE === 'stub', search: (x.research ?? researchDeps(env)).search, researchCap: env.RESEARCH_DAILY_CAP,
+      dailyMax: env.JOBSEARCH_PER_STUDENT_DAILY_MAX, sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS, now: x.clock ?? (() => new Date()),
     }),
   ];
   tools.push(bundleTool((name) => tools.find((t) => t.name === name)));

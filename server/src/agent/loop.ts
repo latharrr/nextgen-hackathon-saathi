@@ -22,7 +22,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   ]);
   const now = d.now?.() ?? new Date();
   const lastImage = ctx.image ? null : await readImageContext(d.store, d.mediaKey ?? null, ctx.studentId, now).catch(() => null);
-  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null }) + (ctx.image ? IMAGE_RULES : lastImage ? imageContextBlock(lastImage) : '');
+  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null, jobSearch: !!d.dispatcher.get('search_jobs') }) + (ctx.image ? IMAGE_RULES : lastImage ? imageContextBlock(lastImage) : '');
   const turns: Turn[] = buildTurns(history, userText, d.maxInputTokens, estimateTokens(system) + (ctx.image ? 1600 : 0));
   if (ctx.image) turns[turns.length - 1]!.parts.unshift(imagePart(ctx.image));
   // Image turns: no tools unless the student's own caption asks for something; never request_approval or a commit tool.
