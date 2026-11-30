@@ -393,3 +393,19 @@ describe('Prompt injection (sheet cells)', () => {
     for (const a of rows) expect(`${a.input_summary} ${a.result_summary}`).not.toContain('SecretCo');
   });
 });
+
+describe('Forget sheet', () => {
+  it('forget_sheet sends a card naming the alias and title; only Yes removes it, and the sheet is untouched', async () => {
+    const t = await setup();
+    await t.remember();
+    const card = await t.say('sheets: forget tracker');
+    expect(card.body).toContain("Forget the sheet 'tracker' (Internship Tracker)? The sheet itself is not changed.");
+    expect(await t.h.store.getSheetByAlias(t.h.student.id, 'tracker')).not.toBeNull();
+    expect(await t.press('yes')).toBe("Done. I forgot 'tracker'. The sheet itself is unchanged.");
+    expect(await t.h.store.getSheetByAlias(t.h.student.id, 'tracker')).toBeNull();
+    expect(t.grid().length).toBe(2);
+    const defs = t.h.rt.dispatcher.defs().map((d) => d.name);
+    expect(defs).toEqual(expect.arrayContaining(['remember_sheet', 'list_sheets', 'read_sheet', 'forget_sheet', 'web_search', 'fetch_page']));
+    for (const commit of ['append_sheet_row', 'update_sheet_range', 'sheet_forget']) expect(defs).not.toContain(commit);
+  });
+});

@@ -202,7 +202,13 @@ export function sheetTools(d: SheetsDeps | null, cfg: SheetsCfg): Tool[] {
         if (given && (exact.end.col !== rect.end.col || exact.end.row !== rect.end.row)) return { ok: false, error: `range ${u.range} does not match the values (${u.values.length} rows x ${Math.max(...u.values.map((r) => r.length))} columns)` };
         out = { ...u, range: exact.a1 }; // the card and the hash carry the exact cells that change
       }
-      return { ok: true, payload: out, target: (known.title ?? req.target ?? 'Google Sheet').slice(0, 200) };
+      // The card names the spreadsheet by its real title (stored, or read from Google), never by model-written text.
+      let title = known.title;
+      if (!title && d && (await hasSheetsScope(d, ctx.studentId))) {
+        const m = await getMeta(d, ctx.studentId, p.spreadsheetId);
+        if (m.ok) title = m.data.title;
+      }
+      return { ok: true, payload: out, target: (title ?? 'Google Sheet').slice(0, 200) };
     };
 
   const appendSheetRow: Tool<{ approvalId: string; action: 'append'; target?: string; payload: AppendP }> = {
@@ -239,7 +245,7 @@ export function sheetTools(d: SheetsDeps | null, cfg: SheetsCfg): Tool[] {
         const n = updatedRange ? startRowOf(updatedRange) : null;
         const back = n ? await getValues(o.d, ctx.studentId, p.spreadsheetId, a1(p.sheet, `A${n}:Z${n}`), ctx.signal) : null;
         const values = back?.ok ? back.data.values[0] ?? [] : p.values;
-        return { ok: true, data: null, proof: { title: o.meta.title, sheet: p.sheet, row: n, values, matched: sameRow(p.values, values) } } satisfies R;
+        return { ok: true, data: null, proof: { title: o.meta.title, sheet: p.sheet, row: n ?? before.data.values.length + 1, values, matched: sameRow(p.values, values) } } satisfies R;
       };
       for (let attempt = 0; attempt < 2; attempt++) {
         const w = await appendRow(o.d, ctx.studentId, p.spreadsheetId, a1(p.sheet, 'A1'), row, ctx.signal);
