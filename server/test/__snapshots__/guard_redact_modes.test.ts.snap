@@ -602,6 +602,18 @@ exports[`tool schemas > every tool schema is a plain object schema > prefill_for
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > prepare_calendar_event 1`] = `
+{
+  "description": "Google Calendar is turned off on this server.",
+  "input_schema": {
+    "additionalProperties": {},
+    "properties": {},
+    "type": "object",
+  },
+  "name": "prepare_calendar_event",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > prepare_email_draft 1`] = `
 {
   "description": "Gmail drafts are turned off on this server.",
@@ -1366,6 +1378,173 @@ exports[`tool schemas > the Gmail draft tools when GMAIL_DRAFTS_ENABLED=true (bo
     "type": "object",
   },
   "name": "prepare_email_draft",
+}
+`;
+
+exports[`tool schemas > the calendar tools when CALENDAR_ENABLED=true (prepare is draft, create is commit and never offered) > create_calendar_event (enabled) 1`] = `
+{
+  "description": "internal: add the approved event to the primary calendar after a Yes on its card",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "create_event",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "allDayDate": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "durationMinutes": {
+            "anyOf": [
+              {
+                "maximum": 1440,
+                "minimum": 5,
+                "type": "integer",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "fromImage": {
+            "items": {
+              "enum": [
+                "title",
+                "when",
+              ],
+              "type": "string",
+            },
+            "maxItems": 2,
+            "type": "array",
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "reminderMinutes": {
+            "maximum": 10080,
+            "minimum": 0,
+            "type": "integer",
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "title",
+          "start",
+          "end",
+          "allDayDate",
+          "durationMinutes",
+          "reminderMinutes",
+          "notes",
+          "fromImage",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "maxLength": 200,
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "create_calendar_event",
+}
+`;
+
+exports[`tool schemas > the calendar tools when CALENDAR_ENABLED=true (prepare is draft, create is commit and never offered) > prepare_calendar_event (enabled) 1`] = `
+{
+  "description": "Add an event to the student's own Google Calendar (nobody is invited). title and when_text come from the student's message, or from the image_context fields when the student said yes to adding the image's event; copy the student's time words as they are. The server works out the date and time in IST, makes the Yes / Edit / No card and creates nothing before Yes.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "duration_minutes": {
+        "maximum": 1440,
+        "minimum": 5,
+        "type": "integer",
+      },
+      "notes": {
+        "maxLength": 400,
+        "type": "string",
+      },
+      "reminder_minutes": {
+        "maximum": 10080,
+        "minimum": 0,
+        "type": "integer",
+      },
+      "title": {
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string",
+      },
+      "when_text": {
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "title",
+      "when_text",
+    ],
+    "type": "object",
+  },
+  "name": "prepare_calendar_event",
 }
 `;
 

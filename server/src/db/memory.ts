@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -598,6 +598,35 @@ export class MemoryStore implements Store {
   async getJobResults(studentId: string, now: Date) {
     const r = this.jobResults.get(studentId);
     return r && Date.parse(r.expires_at) > now.getTime() ? structuredClone(r.results) : null;
+  }
+  calendarEvents: CalendarEventRow[] = [];
+  async beginCalendarEvent(studentId: string, e: CalendarEventInsert) {
+    const existing = this.calendarEvents.find((x) => x.idempotency_key === e.idempotency_key);
+    if (existing) return { row: { ...existing }, created: false }; // on conflict (idempotency_key) do nothing
+    const row: CalendarEventRow = { id: randomUUID(), student_id: studentId, state: 'creating', html_link: null, created_at: new Date().toISOString(), ...e };
+    this.calendarEvents.push(row);
+    return { row: { ...row }, created: true };
+  }
+  private eventPatch(id: string, studentId: string, p: Partial<CalendarEventRow>) {
+    const r = this.calendarEvents.find((x) => x.id === id && x.student_id === studentId);
+    if (r) Object.assign(r, p);
+  }
+  async markCalendarEventCreated(id: string, studentId: string, htmlLink: string | null) {
+    this.eventPatch(id, studentId, { state: 'created', lease_until: null, html_link: htmlLink });
+  }
+  async markCalendarEventNeedsCheck(id: string, studentId: string) {
+    this.eventPatch(id, studentId, { state: 'needs_check', lease_until: null });
+  }
+  async markCalendarEventFailed(id: string, studentId: string) {
+    this.eventPatch(id, studentId, { state: 'failed', lease_until: null });
+  }
+  async findCreatedEventByHash(studentId: string, contentHash: string) {
+    const r = [...this.calendarEvents].reverse().find((x) => x.student_id === studentId && x.content_hash === contentHash && x.state === 'created');
+    return r ? { ...r } : null;
+  }
+  async countEventsToday(studentId: string, now: Date) {
+    const day = istDayOf(now);
+    return this.calendarEvents.filter((x) => x.student_id === studentId && x.state !== 'failed' && istDayOf(new Date(x.created_at)) === day).length;
   }
   emailDrafts: EmailDraftRow[] = [];
   async beginEmailDraft(studentId: string, d: EmailDraftInsert) {

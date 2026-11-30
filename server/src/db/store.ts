@@ -138,6 +138,12 @@ export type EmailDraftRow = {
   body_enc: Buffer; state: EmailDraftState; gmail_draft_id: string | null; gmail_message_id: string | null; lease_until: string | null; created_at: string;
 };
 export type EmailDraftInsert = Pick<EmailDraftRow, 'approval_id' | 'idempotency_key' | 'content_hash' | 'to_email' | 'subject' | 'body_enc' | 'lease_until'>;
+export type CalendarEventState = 'creating' | 'created' | 'needs_check' | 'failed';
+export type CalendarEventRow = {
+  id: string; student_id: string; approval_id: string; idempotency_key: string; content_hash: string; google_event_id: string; html_link: string | null;
+  title_enc: Buffer; start_at: string | null; all_day_date: string | null; state: CalendarEventState; lease_until: string | null; created_at: string;
+};
+export type CalendarEventInsert = Pick<CalendarEventRow, 'approval_id' | 'idempotency_key' | 'content_hash' | 'google_event_id' | 'title_enc' | 'start_at' | 'all_day_date' | 'lease_until'>;
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
 export interface Store {
@@ -289,6 +295,15 @@ export interface Store {
   /** The last job search list (<= 8, from the research tool), one per student, replaced by the next search. */
   putJobResults(studentId: string, results: { url: string; title: string; snippet: string; domain: string }[], expiresAt: string): Promise<void>;
   getJobResults(studentId: string, now: Date): Promise<{ url: string; title: string; snippet: string; domain: string }[] | null>;
+  // Google Calendar events (Phase 7). google_event_id is deterministic and saved before the Google call.
+  /** Insert a 'creating' row for this key, or return the row that already exists (created=false). */
+  beginCalendarEvent(studentId: string, e: CalendarEventInsert): Promise<{ row: CalendarEventRow; created: boolean }>;
+  markCalendarEventCreated(id: string, studentId: string, htmlLink: string | null): Promise<void>;
+  markCalendarEventNeedsCheck(id: string, studentId: string): Promise<void>;
+  markCalendarEventFailed(id: string, studentId: string): Promise<void>;
+  findCreatedEventByHash(studentId: string, contentHash: string): Promise<CalendarEventRow | null>;
+  /** Rows started today (IST calendar day of `now`) in any state except failed. */
+  countEventsToday(studentId: string, now: Date): Promise<number>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }

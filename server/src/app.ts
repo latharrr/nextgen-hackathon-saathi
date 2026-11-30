@@ -23,7 +23,9 @@ import { reminderTools, type RemindersDeps } from './tools/reminders.js';
 import { gmailDraftTools } from './tools/gmailDrafts.js';
 import { jobSearchTools } from './tools/jobSearch.js';
 import type { GmailDeps } from './gmail/client.js';
-import { GMAIL_COMPOSE } from './oauth/google.js';
+import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE } from './oauth/google.js';
+import { calendarTools } from './tools/calendarEvents.js';
+import type { CalendarDeps } from './calendar/client.js';
 import { ReminderScheduler } from './reminders/scheduler.js';
 import { parseQuiet } from './reminders/schedule.js';
 import { PHASE1_TOOLS } from './tools/phase1.js';
@@ -41,7 +43,7 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
     db: store,
     cfg: {
       clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!, redirectUri: env.GOOGLE_REDIRECT_URI!,
-      scopes: [...env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), ...(env.GMAIL_DRAFTS_ENABLED ? [GMAIL_COMPOSE] : [])], key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
+      scopes: [...env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), ...(env.GMAIL_DRAFTS_ENABLED ? [GMAIL_COMPOSE] : []), ...(env.CALENDAR_ENABLED ? [CALENDAR_EVENTS_OWNED] : [])], key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
       connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES, connectLinksPerDay: env.CONNECT_LINKS_PER_DAY,
     },
   };
@@ -98,7 +100,7 @@ export const remindersDeps = (env: Env, sheets: SheetsDeps | null, now: () => Da
   sheets, leads: env.reminderLeads, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), maxActive: env.REMINDERS_PER_STUDENT_MAX, readMaxRows: env.SHEETS_READ_MAX_ROWS, now,
 });
 
-export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean };
+export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean; calendar?: CalendarDeps | null };
 export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
   const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
   const tools: Tool[] = [
@@ -110,6 +112,10 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
     ...gmailDraftTools({
       gmail: x.gmail !== undefined ? x.gmail : google ? { google } : null, enabled: env.GMAIL_DRAFTS_ENABLED, dailyMax: env.GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX,
       now: x.clock ?? (() => new Date()), sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS,
+    }),
+    ...calendarTools({
+      cal: x.calendar !== undefined ? x.calendar : google ? { google, listEnabled: env.CALENDAR_LIST_ENABLED } : null, enabled: env.CALENDAR_ENABLED,
+      dailyMax: env.CALENDAR_EVENTS_PER_STUDENT_DAILY_MAX, now: x.clock ?? (() => new Date()),
     }),
     ...jobSearchTools({
       enabled: env.JOBSEARCH_ENABLED, mock: x.jobsMock ?? env.LLM_MODE === 'stub', search: (x.research ?? researchDeps(env)).search, researchCap: env.RESEARCH_DAILY_CAP,

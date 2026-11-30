@@ -97,6 +97,10 @@ export class StubProvider implements Provider {
         const row = /^tracker_row:(\d+)$/.exec(p.toSource)?.[1];
         return call('prepare_email_draft', { ...(row ? { row: Number(row) } : {}), ...(p.toSource === 'student_message' && p.to ? { to: p.to } : {}), purpose: 'application', subject: p.subject, body });
       }
+      if (prev.tool === 'create_calendar_event') {
+        const p = prev.payload as { title: string };
+        return call('prepare_calendar_event', { title: p.title, when_text: change.replace(/^(?:make it|move it to|change it to)\s+/i, '') });
+      }
       if (prev.tool === 'append_sheet_row') return call('request_approval', { tool: prev.tool, action: prev.action, target: prev.target ?? undefined, payload: { ...prev.payload, values: change.split(',').map((v) => v.trim()) } });
       if (prev.tool === 'update_sheet_range') return call('request_approval', { tool: prev.tool, action: prev.action, target: prev.target ?? undefined, payload: { ...prev.payload, values: [change.split(',').map((v) => v.trim())] } });
       return call('request_approval', { tool: prev.tool, action: prev.action, ...(prev.target ? { target: prev.target } : {}), payload: { ...prev.payload, note: change } });
@@ -132,6 +136,12 @@ export class StubProvider implements Provider {
     if (forget) return call('forget_fact', { key: forget[1]!.toLowerCase() });
     if (/^disconnect google$/i.test(said.trim())) return call('disconnect_google', {});
     if (/^connect google$/i.test(said.trim())) return call('connect_google', {});
+    // calendar (MOCK): "calendar this week", "calendar <title> @ <when>", and "yes add it to my calendar" after an image
+    if (/^calendar this week$/i.test(said.trim())) return call('list_upcoming_events', {});
+    const cal = /^calendar (.+?) @ (.+)$/i.exec(said.trim());
+    if (cal) return call('prepare_calendar_event', { title: cal[1]!, when_text: cal[2]! }, 'Here is the event.');
+    const ic = /<image_context[^>]*>\ntitle: (.*)\ndate: (.*)\n/.exec(req.system);
+    if (ic && /calendar/i.test(said)) return call('prepare_calendar_event', { title: ic[1]!.trim(), when_text: ic[2]!.trim() }, 'Here is the event.');
     if (/^profile$|what do you know about me/i.test(said.trim())) return call('get_profile', {});
     const note = /^note:\s*(.+)$/is.exec(said);
     if (note) return call('save_note', { note: note[1]!.trim().slice(0, 200) });

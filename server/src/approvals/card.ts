@@ -7,6 +7,8 @@ import type { ApprovalRow, CardButtons } from '../db/store.js';
 import { factLabel } from '../profile/facts.js';
 import { cellRef, parseCellRange } from '../sheets/ranges.js';
 import { GLINES } from '../gmail/copy.js';
+import { CLINES } from '../calendar/copy.js';
+import { whenLabel } from '../calendar/when.js';
 
 export const BODY_MAX = 1024; // WhatsApp interactive body limit
 const VALUE_MAX = 200;
@@ -63,6 +65,23 @@ const RENDERERS: Record<string, Renderer> = {
     // the whole body, line breaks kept, control characters and code fences neutralised
     const body = p.body.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/`{3,}/g, "'''").trim();
     return ['Create this Gmail draft:', `To: ${to}`, `Subject: ${clean(p.subject, 200)}`, '```', body, '```', GLINES.cardFooter].join('\n');
+  },
+  create_calendar_event: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (typeof p.title !== 'string' || typeof p.reminderMinutes !== 'number') return genericRender(a);
+    const img = Array.isArray(p.fromImage) ? p.fromImage : [];
+    const flag = (k: string) => (img.includes(k) ? ' (from image, check it)' : '');
+    const when = whenLabel({ start: typeof p.start === 'string' ? p.start : null, allDayDate: typeof p.allDayDate === 'string' ? p.allDayDate : null });
+    const mins = (n: number) => (n % 1440 === 0 ? `${n / 1440} day${n === 1440 ? '' : 's'}` : n % 60 === 0 ? `${n / 60} hour${n === 60 ? '' : 's'}` : `${n} minutes`);
+    return [
+      'Add this to your Google Calendar:',
+      `Title: ${clean(p.title, 120)}${flag('title')}`,
+      `Date and time (IST): ${when}${flag('when')}`,
+      `Duration: ${typeof p.durationMinutes === 'number' ? mins(p.durationMinutes) : 'all day'}`,
+      `Reminder: ${p.reminderMinutes === 0 ? 'at the start' : `${mins(p.reminderMinutes)} before`}`,
+      ...(typeof p.notes === 'string' && p.notes ? ['Notes:', '```', clean(p.notes, 400), '```'] : []),
+      CLINES.cardFooter,
+    ].join('\n');
   },
   bundle: (a) => {
     const steps = obj(a.canonical_payload.payload).steps;

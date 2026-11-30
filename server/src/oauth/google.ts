@@ -19,6 +19,11 @@ const normScope = (s: string) => SCOPE_ALIASES[s] ?? s;
 /** Lets Saathi create drafts. Google's own description is "Manage drafts and send emails" (a restricted scope): the
  * allowlist in gmail/client.ts, not the scope, is what keeps Saathi draft-only. */
 export const GMAIL_COMPOSE = 'https://www.googleapis.com/auth/gmail.compose';
+/** Calendar: "See, create, change, and delete events on Google calendars you own" (https://developers.google.com/workspace/calendar/api/auth).
+ * Accepted by events.insert, events.get and events.list. The allowlist in calendar/client.ts keeps Saathi add-only. */
+export const CALENDAR_EVENTS_OWNED = 'https://www.googleapis.com/auth/calendar.events.owned';
+/** Broader calendar scopes Saathi must never ask for. */
+export const FORBIDDEN_CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar', 'https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/calendar.settings.readonly', 'https://www.googleapis.com/auth/calendar.acls'];
 /** Inbox and send scopes Saathi must never ask for. */
 export const FORBIDDEN_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/gmail.send', 'https://mail.google.com/'];
 const IDENTITY = ['openid', 'https://www.googleapis.com/auth/userinfo.email'];

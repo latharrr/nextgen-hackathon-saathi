@@ -3,13 +3,14 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
 const toBytea = (b: Buffer) => `\\x${b.toString('hex')}`;
 const fromBytea = (s: string | null) => (s ? Buffer.from(s.replace(/^\\x/, ''), 'hex') : null);
 const DRAFT_COLS = 'id, student_id, approval_id, idempotency_key, content_hash, to_email, subject, body_enc, state, gmail_draft_id, gmail_message_id, lease_until, created_at';
+const EVENT_COLS = 'id, student_id, approval_id, idempotency_key, content_hash, google_event_id, html_link, title_enc, start_at, all_day_date, state, lease_until, created_at';
 const REMINDER_COLS = 'id, student_id, title, due_at, source, source_ref, status, created_at';
 const SEND_COLS = 'id, reminder_id, lead_minutes, send_at, state, reason, attempts, claimed_at, retry_at, sent_at';
 const FORM_COLS = 'alias, form_public_id, title, response_sheet_id, response_sheet_name, updated_at';
@@ -423,6 +424,38 @@ export class SupabaseStore implements Store {
   async getJobResults(studentId: string, now: Date) {
     const rows = must(await this.db.from('job_results').select('results').eq('student_id', studentId).gt('expires_at', now.toISOString()).limit(1), 'getJobResults') as { results: { url: string; title: string; snippet: string; domain: string }[] }[];
     return rows[0]?.results ?? null;
+  }
+  private eventOut(r: Record<string, unknown>): CalendarEventRow {
+    return { ...(r as CalendarEventRow), title_enc: fromBytea(r.title_enc as string)! };
+  }
+  async beginCalendarEvent(studentId: string, e: CalendarEventInsert) {
+    const ins = must(await this.db.from('calendar_events').upsert({ ...e, student_id: studentId, title_enc: toBytea(e.title_enc) }, { onConflict: 'idempotency_key', ignoreDuplicates: true }).select('id'), 'beginCalendarEvent') as { id: string }[];
+    const row = must(await this.db.from('calendar_events').select(EVENT_COLS).eq('idempotency_key', e.idempotency_key).eq('student_id', studentId).single(), 'beginCalendarEvent read') as Record<string, unknown>;
+    return { row: this.eventOut(row), created: ins.length > 0 };
+  }
+  private async eventPatch(id: string, studentId: string, p: Record<string, unknown>, what: string) {
+    must(await this.db.from('calendar_events').update({ ...p, updated_at: new Date().toISOString() }).eq('id', id).eq('student_id', studentId), what);
+  }
+  async markCalendarEventCreated(id: string, studentId: string, htmlLink: string | null) {
+    await this.eventPatch(id, studentId, { state: 'created', lease_until: null, html_link: htmlLink }, 'markCalendarEventCreated');
+  }
+  async markCalendarEventNeedsCheck(id: string, studentId: string) {
+    await this.eventPatch(id, studentId, { state: 'needs_check', lease_until: null }, 'markCalendarEventNeedsCheck');
+  }
+  async markCalendarEventFailed(id: string, studentId: string) {
+    await this.eventPatch(id, studentId, { state: 'failed', lease_until: null }, 'markCalendarEventFailed');
+  }
+  async findCreatedEventByHash(studentId: string, contentHash: string) {
+    const r = must(await this.db.from('calendar_events').select(EVENT_COLS).eq('student_id', studentId).eq('content_hash', contentHash).eq('state', 'created').order('created_at', { ascending: false }).limit(1).maybeSingle(), 'findCreatedEventByHash') as Record<string, unknown> | null;
+    return r ? this.eventOut(r) : null;
+  }
+  async countEventsToday(studentId: string, now: Date) {
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+    const start = new Date(`${day}T00:00:00+05:30`).toISOString();
+    const end = new Date(Date.parse(start) + 86_400_000).toISOString();
+    const r = await this.db.from('calendar_events').select('id', { count: 'exact', head: true }).eq('student_id', studentId).neq('state', 'failed').gte('created_at', start).lt('created_at', end);
+    if (r.error) throw new Error(`countEventsToday: ${r.error.message}`);
+    return r.count ?? 0;
   }
   async beginEmailDraft(studentId: string, d: EmailDraftInsert) {
     const ins = must(await this.db.from('email_drafts').upsert({ ...d, student_id: studentId, body_enc: toBytea(d.body_enc) }, { onConflict: 'idempotency_key', ignoreDuplicates: true }).select('id'), 'beginEmailDraft') as { id: string }[];
