@@ -2,11 +2,12 @@
 
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
 
-**This repo covers Phase 1a (the core) and Phase 2.**
+**This repo covers Phase 1a (the core), Phase 2 and Phase 3.**
 - **Phase 1a:** the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, signup with one-time access codes, the approval schema and the fail-closed commit guard.
 - **Phase 2:** WhatsApp **approval cards** (Yes / Edit / No), a **confirmed-facts profile**, and a **Google connect** page.
+- **Phase 3:** the first two real jobs. **Research with sources** (Job 2) and **Google Sheets read and update** (Job 4), with every sheet write behind an approval card and verified by reading it back.
 
-Sheets, Gmail, Forms, research and placement tools are not built yet (Phase 3). They plug into the approval cards and the Google token helper built here.
+Forms, Gmail and placement tools are not built yet (Phases 4 and 5). They plug into the approval cards, the Sheets client and the research tools built here.
 
 All demo data is **MOCK**. By default nothing talks to WhatsApp or a model provider: `WA_SEND_MODE=mock` and `LLM_MODE=stub`.
 
@@ -53,6 +54,30 @@ Google ─▶ /api/oauth/google/callback (server: redeem state, exchange code wi
           store tokens AES-256-GCM encrypted, bound to the student) ─▶ /connect/done ─▶ WhatsApp "Google is connected."
 ```
 
+Research path (Job 2; free search, no API key):
+
+```
+"research: …" ─▶ URL already in the message or a sheet row? ─▶ fetch_page it      (search is skipped: the demo never depends on it)
+              └▶ otherwise web_search (DuckDuckGo HTML) ─▶ fetch_page the 2-4 best results
+fetch_page: http/https only ─▶ literal-IP and name rules ─▶ custom DNS lookup (every resolved address checked, only vetted
+            addresses reach the socket) ─▶ ≤3 redirects, each re-checked ─▶ text/html or text/plain ─▶ ≤200 KB read ─▶ text
+model answers from <page_content> (untrusted data) ─▶ code-side sources check: only URLs fetched this turn survive under
+"Sources:"; nothing left ─▶ "I couldn't find a reliable source for that."
+```
+
+Sheets path (Job 4):
+
+```
+"this is my internship tracker: <link>" ─▶ remember_sheet (alias ─▶ spreadsheet id + title in student_sheets)
+"what's on my internship sheet?"        ─▶ read_sheet ─▶ rows labelled with sheet row numbers in <sheet_data> (untrusted)
+"add Acme, SDE intern, applied"         ─▶ read_sheet (gives spreadsheetId + sheet) ─▶ request_approval(append_sheet_row,
+                                            payload {spreadsheetId, sheet, values})  — never an alias or URL in the payload
+   prepare: formula-looking text gets a leading ' (literal), the id must be remembered or sent by the student, daily cap
+   ─▶ card shows title, sheet, range and the exact values ─▶ Yes ─▶ commit guard ─▶ write ─▶ read back ─▶ fixed proof line
+append has no idempotency: before writing, count the used rows; on an unknown outcome read back first (landed only if the
+count grew AND the new last row matches), retry at most once, else "I'm not sure that landed. Check the sheet before I try again."
+```
+
 Each step can be repeated safely:
 - Duplicate `wa_message_id` values collapse into one job.
 - `turn_state` stores the generated reply, so a retry never runs the model or tools again.
@@ -67,8 +92,8 @@ Each step can be repeated safely:
 ## Layout
 
 ```
-server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth}, test/, scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql
+server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets}, test/, scripts/
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
@@ -101,10 +126,29 @@ Approval cards:
 Google connect is optional. It stays off, with a log line, unless `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. When it is on:
 - `GOOGLE_REDIRECT_URI` and `PUBLIC_BASE_URL` are needed.
 - `TOKEN_ENC_KEY` must decode to exactly 32 bytes: `openssl rand -base64 32`. Never put it in chat or git.
-- `GOOGLE_SCOPES` defaults to `openid email profile`.
+- `GOOGLE_SCOPES` defaults to `openid email profile https://www.googleapis.com/auth/spreadsheets` (Phase 3 adds Sheets).
 - `CONNECT_LINK_TTL_MINUTES` defaults to 15.
 
-When Google is off, its tools answer "not configured" and `/api/oauth/*` returns 404.
+When Google is off, its tools (including the Sheets tools) answer "not configured" without any network call, and `/api/oauth/*` returns 404.
+
+Research and Sheets settings (Phase 3). All are optional; the defaults are:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEARCH_PROVIDER` | `duckduckgo` | The only provider in this phase |
+| `SEARCH_BASE_URL` | `https://html.duckduckgo.com/html/` | Search endpoint |
+| `SEARCH_TIMEOUT_MS` / `SEARCH_MAX_RESULTS` | 10000 / 8 | |
+| `FETCH_TIMEOUT_MS` / `FETCH_MAX_BYTES` / `FETCH_MAX_REDIRECTS` | 15000 / 204800 / 3 | One deadline for all hops; body read stops at the byte cap |
+| `RESEARCH_DAILY_CAP` | 20 | Searches per student per day; page fetches get 4× this |
+| `SHEETS_READ_MAX_ROWS` / `SHEETS_READ_MAX_CHARS` | 200 / 6000 | What `read_sheet` returns to the model, cut at a row boundary |
+| `SHEETS_WRITE_DAILY_CAP` | 20 | Sheet write cards per student per day (counted when the card is created) |
+| `GOOGLE_SHEETS_BASE_URL` | `https://sheets.googleapis.com` | Overridden only by tests and the simulator (fake Sheets API) |
+
+**Search caveat.** The DuckDuckGo HTML endpoint is free and keyless but unofficial and rate-limited, and it often challenges or blocks datacenter IPs such as the Oracle VPS (an HTTP 202 or a bot-check page). Saathi treats that as "search unavailable", never as zero results and never as a crash. The demo path does not depend on search: when the student's message or a sheet row has a link, Saathi fetches that link directly. The provider is selected by config so a keyed provider can be swapped in later (not in this phase).
+
+**Sheets quotas** (developers.google.com/workspace/sheets/api/limits, checked 2026-11-30): 300 read and 300 write requests per minute per project, 60 per minute per user per project. Over the limit Google returns 429. The client retries 429 and 5xx with 1 s / 4 s backoff (honouring `retry-after`), at most twice, and never blind-retries an append.
+
+**Sheets scope.** `https://www.googleapis.com/auth/spreadsheets` is a **sensitive** (not restricted) scope (developers.google.com/workspace/sheets/api/scopes). It grants read and write access to **all** of the student's spreadsheets. The narrower `drive.file` scope needs Google's file-picker flow and is deferred. A stored grant without the scope makes every Sheets tool answer: "I need new Google permission for Sheets. Say 'connect google' and we'll set it up again." No API call is made.
 
 Safety switches:
 - `WA_SEND_MODE=live` needs `WA_LIVE_CONFIRM=I_UNDERSTAND_THIS_SENDS_REAL_MESSAGES` and `WA_TOKEN`.
@@ -113,7 +157,7 @@ Safety switches:
 
 ### Migration
 
-Apply the files in `supabase/migrations/` in order (`0001`, `0002`, `0003`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
+Apply the files in `supabase/migrations/` in order (`0001`, `0002`, `0003`, `0004`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
 
 The migration also locks the database down:
 - RLS is enabled and forced on every table.
@@ -138,6 +182,7 @@ The check applies any migrations not yet applied. It then runs these against rea
 - `decide_approval` with 8 concurrent presses (one wins; the same message replays; a late press is refused), and a wrong hash or another student refused
 - edit windows (one awaiting per student, retry-safe capture, 30-minute lapse)
 - single-use connect tokens and expired OAuth states
+- `student_sheets` (0004): unique alias per student, alias and spreadsheet-id checks, cascade on student delete, RLS forced
 - `anon` / `authenticated` denied on tables and functions, including the new OAuth tables
 - a service-role positive control
 
@@ -179,6 +224,20 @@ npm run simulate -- "+919800000001" "connect google"          # link built from 
 npm run simulate:oauth [-- --web http://127.0.0.1:3141]       # full connect/disconnect against a fake Google started in the script
 ```
 
+Research and Sheets in the simulator (Phase 3). These run against a fake Sheets API served on 127.0.0.1 and used as `GOOGLE_SHEETS_BASE_URL`, MOCK job pages and a fake search page. Nothing reaches Google, DuckDuckGo or any public site. `<DEMO_SHEET_URL>` is replaced with the MOCK tracker's link, and `<DEMO_JOB_URL>` with the job link in its row 2:
+
+```bash
+npm run simulate -- "+919800000001" "research: what does Zeta Systems ask for in their SDE intern role?"     # ends in Sources:
+npm run simulate -- "+919800000001" "research: who won the 2031 robotics olympiad?" --search-empty            # no-source line
+npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" "sheets: list" "sheets: read tracker"
+npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" "sheets: read tracker" "research: what does <DEMO_JOB_URL> ask for?"   # demo path
+npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" "sheets: append tracker Acme, SDE intern, applied today" --button yes
+npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" "sheets: set tracker C2 applied" --button yes
+npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" "sheets: append tracker Acme, SDE intern, applied" --button edit --text "Acme, SDE intern, interview" --button yes --approval 693b49 --button yes   # stale button refused
+npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" --no-sheets-scope            # reconnect line
+npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" "sheets: append tracker Acme, SDE intern, applied" --button yes --sheets-timeout   # append lands, answer lost: verified by read-back, no duplicate
+```
+
 The stub model is deterministic:
 - `time` → `get_time`
 - `note: …` → `save_note`
@@ -188,6 +247,9 @@ The stub model is deterministic:
 - `forget <key>` → `forget_fact`
 - `profile` → `get_profile`
 - `connect google` / `disconnect google` → the Google tools
+- `research: <question or URL>` → `web_search` then `fetch_page` ×2 (or `fetch_page` on the URLs given), then a MOCK answer with a Sources block that deliberately includes one unfetched URL, which the code-side check strips
+- `sheets: remember <alias> <url>`, `sheets: list`, `sheets: read <alias>`, `sheets: forget <alias>` → the Sheets tools
+- `sheets: append <alias> a,b,c` / `sheets: set <alias> <range> a,b,c` → `read_sheet`, then `request_approval` for the write
 - after an Edit → a new request with the change
 - anything else → a fixed echo
 
@@ -233,12 +295,14 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
 - **Gate F (needs explicit approval): Google OAuth.**
   1. In Google Cloud, create an OAuth client of type **Web application**. Add exactly this redirect URI: `https://saathi.143.lat/api/oauth/google/callback`.
   2. Keep the consent screen in **Testing** and add the team's and the judge's Google accounts as test users.
-     - Testing-mode refresh tokens normally expire after 7 days. Google exempts apps whose only scopes are openid / email / profile, which is this phase's default.
+     - Testing-mode refresh tokens normally expire after 7 days. Google exempts apps whose only scopes are openid / email / profile (the Phase 2 default; Phase 3 adds Sheets, see step 7).
      - Re-check the test-user limit in the Google Cloud console; I didn't verify it.
   3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_ENC_KEY` and `PUBLIC_BASE_URL` in the VPS `.env` only.
   4. Build `/web`, then `pm2 start ecosystem.config.cjs --only saathi-web` (127.0.0.1:3141).
   5. Apply the `/api/oauth/`, `/connect` and `/_next/` routes from `deploy/nginx-saathi.conf.example`, with separate approval.
   6. Test with one team account. Check the ports first with `ss -ltnp | grep -E ':314[01]'`.
+  7. **Phase 3:** the OAuth consent screen must list the Sheets scope (`https://www.googleapis.com/auth/spreadsheets`) before testing. It is a sensitive scope; Testing mode covers it without Google verification for the listed test users. With this scope the app no longer has only openid / email / profile, so **Testing-mode refresh tokens expire after 7 days**: expect to reconnect weekly during the hackathon.
+  8. **Phase 3:** any Google account connected before Phase 3 must say "disconnect google" (Yes) and then "connect google" again. Its stored grant lacks the Sheets scope.
 
 Graceful shutdown on SIGTERM/SIGINT:
 1. Stop accepting webhooks.
@@ -263,6 +327,8 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | Item | Use | Version |
 |---|---|---|
 | WhatsApp Business Cloud API (Meta Graph API) | Chat interface (webhook in, messages out, interactive reply-button cards) | Graph `v26.0`; limits checked 2026-11-30 at developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-reply-buttons-messages (3 buttons, title ≤20, id ≤256, body ≤1024) |
+| Google Sheets API v4 (plain `fetch`, no `googleapis`) | Job 4: read a sheet, append a row, update a range (writes only after an approval card) | Docs checked 2026-11-30: developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append, …/spreadsheets.values/get, …/spreadsheets.values/update, developers.google.com/workspace/sheets/api/guides/concepts#cell (A1 notation; the page does not say how to escape a ' inside a sheet name, so Saathi doubles it, the usual convention), developers.google.com/workspace/sheets/api/limits, developers.google.com/workspace/sheets/api/scopes. Not called live in this phase. |
+| DuckDuckGo HTML search (`html.duckduckgo.com/html/`) | Job 2: free web search, no API key | Unofficial endpoint, no version; markup parsed conservatively. Not called live in this phase (tests and the simulator use a fake). |
 | Google OAuth 2.0 / OpenID Connect (plain `fetch`, no Google SDK) | "Connect Google": web-server flow with PKCE S256; identity scopes only in Phase 2 | Endpoints checked 2026-11-30: developers.google.com/identity/protocols/oauth2/web-server, developers.google.com/identity/openid-connect/openid-connect, accounts.google.com/.well-known/openid-configuration |
 | Claude API (`@anthropic-ai/sdk`) | Agent reasoning and tool calling; model `claude-sonnet-5-5` | SDK 1.14.0 |
 | Supabase (`@supabase/supabase-js`) | Postgres for all state | 2.119.2 |

@@ -74,3 +74,36 @@ Before writing the OAuth code, I read the WhatsApp reply-button docs and Google'
 - **The Yes reply is fixed wording around the tool's proof.** The spec allowed an optional model sentence; I skipped it.
 - **Google switches on with the client id/secret.** The redirect URI has a default in `.env.example`, so it alone does not count.
 - **Spec files that don't exist here.** There is no `db/repo.ts` (the store layer is `db/store.ts` plus the memory and Supabase stores) and no `providers/coarena.ts` (one adapter factory). Coarena is locked off in `makeProviders()`.
+
+## 2026-11-30 — Phase 3: research with sources, Google Sheets read and update
+
+**Tool:** Claude Code (coding agent in the terminal), model Claude Opus 5.5.
+
+**Prompt (summary):** The team wrote the "Saathi Phase 3 build prompt (final)". It asked for:
+- Job 2, research: free DuckDuckGo HTML search, a guarded page fetch (SSRF rules, a DNS-rebinding-safe lookup, byte and redirect caps), answers only from pages fetched in the turn, and a code-side sources check
+- Job 4, Sheets: remember / list / read / forget a sheet, plus append and update as commit tools behind the Phase 2 card, verified by read-back, with an append-ambiguity protocol and a formula guard
+- migration `0004`, simulator triggers against a fake Sheets API, Gate F additions for the Sheets scope
+
+Constraints: Claude only, no paid search API, no new runtime dependencies, no live calls of any kind, a stop time of 21:00 IST.
+
+**What the assistant generated:**
+- `server/src/research/{search,fetchPage,cite}.ts`, `server/src/sheets/{client,parseUrl,ranges,verify}.ts`, `server/src/tools/{research,sheetTools}.ts`
+- edits to `tools/registry.ts`, `approvals/{create,decide,card}.ts`, `agent/{loop,systemPrompt}.ts`, `agent/providers/stub.ts`, `oauth/google.ts`, `tools/phase2.ts`, `db/*`, `env.ts`, `redact.ts`, `copy.ts`, `app.ts`
+- `supabase/migrations/0004_phase3.sql` and the 0004 checks in `check-db.ts`
+- `scripts/fake-sheets.ts`, `scripts/fake-web.ts`, `scripts/sim-phase3.ts`, simulator flags, `test/sheets.test.ts`, `test/research.test.ts`
+
+Before writing the Sheets client I read the Sheets API v4 reference pages (values get / append / update), the A1 notation guide, the limits page and the scopes page (URLs in README Declarations).
+
+**What humans changed:** the team wrote the spec and its decisions: free search only, Sheets before research, the payload-binding rule, the append-ambiguity protocol and the fixed copy. Team edits after generation: _(fill in)_
+
+**Decisions made while building:**
+- **Two hooks on commit tools.** `prepare()` runs inside `createApprovalRequest`, before the schema check and the hash. It escapes formula-looking text, checks that the spreadsheet id was remembered or sent by the student, counts the daily write cap and sets the card target from the stored title, so the card and the hash show exactly what will run. `describeFailure()` gives the fixed "not sure that landed" line instead of the generic failure line.
+- **Update ranges are normalised to the exact rectangle** the values cover (`E4` + one row of 3 → `E4:G4`), so the card always names every cell that changes. A given range whose size doesn't match the values is refused.
+- **Append never blind-retries.** The client does not retry 5xx or timeouts for append; the tool reads back first. 429 is still retried because Google did not process the request.
+- **Per-tool audit summaries.** The dispatcher used to summarise tool input and output into `audit_log`. Sheets, research and `request_approval` now give their own summary (ids, ranges, counts, outcome) so cell values, page text and query text never reach the audit log.
+- **fetch_page has a 16 KB result cap** (others keep 8 KB) so 12,000 characters of page text are not cut silently by the dispatcher.
+- **The sources check also applies when only `web_search` ran.** With no page fetched, a reply that tries to cite becomes the fixed no-source line.
+- **Missing Sheets scope ends the turn in code** with the fixed reconnect line, before the model writes anything.
+- **`getGoogleAccessToken` gained a `force` flag** for the one refresh after a 401.
+- **Spec regex fix.** The spec's `^[A-Za-z0-9-_]{20,}$` reads `9-_` as a range in POSIX regex; the migration uses `[A-Za-z0-9_-]`.
+
