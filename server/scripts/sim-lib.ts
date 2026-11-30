@@ -1,6 +1,6 @@
 /** Shared by simulate.ts (CLI), smoke.ts (Gate C) and simulate-oauth.ts. Boots the server in-process because MockSender keeps replies in memory. */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { buildHttp, buildRuntime, defaultTools } from '../src/app.js';
+import { buildHttp, buildRuntime, defaultTools, type Extras } from '../src/app.js';
 import { buttonId } from '../src/approvals/card.js';
 import { MemoryStore } from '../src/db/memory.js';
 import type { Decision, Store } from '../src/db/store.js';
@@ -23,6 +23,8 @@ export type SimOptions = {
   replay?: boolean; // send each text twice with the same wa_message_id
   register?: boolean; // pre-register the phone as a student
   code?: string; // seed this signup code (in-memory store only)
+  google?: GoogleDeps | null;
+  extras?: Extras; // fake Sheets / fake web for the offline runs
 };
 export type SimResult = {
   url: string;
@@ -44,12 +46,12 @@ export function simGoogle(env: Env, store: Store): GoogleDeps {
   };
 }
 
-export async function startSim(o: { env: Env; store: Store; log: Log; google?: GoogleDeps | null; port?: number }) {
+export async function startSim(o: { env: Env; store: Store; log: Log; google?: GoogleDeps | null; port?: number; extras?: Extras }) {
   const { env, store, log } = o;
   const google = o.google !== undefined ? o.google : simGoogle(env, store);
   const sender = new MockSender(false);
   const http = buildHttp(env, store, log, google);
-  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google), fakeCommitWithCard] });
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, o.extras), fakeCommitWithCard] });
   await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
   const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
