@@ -80,9 +80,9 @@ const schema = z
     }
     need(!e.SUPABASE_URL === !e.SUPABASE_SERVICE_KEY, 'SUPABASE_SERVICE_KEY', 'SUPABASE_URL and SUPABASE_SERVICE_KEY go together');
     need(e.NODE_ENV !== 'production' || !!e.SUPABASE_URL, 'SUPABASE_URL', 'required in production (in-memory store is dev only)');
-    const g = [e.GOOGLE_CLIENT_ID, e.GOOGLE_CLIENT_SECRET, e.GOOGLE_REDIRECT_URI];
-    if (g.some(Boolean)) {
-      need(g.every(Boolean), 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI go together');
+    // The redirect URI has a documented default in .env.example, so only the client id/secret switch Google on.
+    if (e.GOOGLE_CLIENT_ID || e.GOOGLE_CLIENT_SECRET) {
+      need(!!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REDIRECT_URI), 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI go together');
       need(!!e.TOKEN_ENC_KEY && Buffer.from(e.TOKEN_ENC_KEY, 'base64').length === 32, 'TOKEN_ENC_KEY', 'must be 32 bytes, base64 (openssl rand -base64 32) when Google is enabled');
       need(!!e.PUBLIC_BASE_URL && /^https?:\/\//.test(e.PUBLIC_BASE_URL), 'PUBLIC_BASE_URL', 'required when Google is enabled');
       need(!e.GOOGLE_REDIRECT_URI || /^https?:\/\//.test(e.GOOGLE_REDIRECT_URI), 'GOOGLE_REDIRECT_URI', 'must be an absolute URL');

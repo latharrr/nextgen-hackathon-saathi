@@ -1,7 +1,10 @@
 # REFERENCE ONLY. DO NOT APPLY without separate approval.
-# Shows how the EXISTING saathi.143.lat server block (TLS already handled there) could route
-# /webhook and /healthz to the app on 127.0.0.1:3140 and keep the "Coming soon" page for everything else.
+# Shows how the EXISTING saathi.143.lat server block (TLS already handled there) could route:
+#   /webhook, /healthz, /api/oauth/   -> Saathi server  127.0.0.1:3140
+#   /connect, /_next/                 -> Saathi web     127.0.0.1:3141   (Gate F only)
+# and keep the "Coming soon" page for everything else.
 # Do not reload nginx as part of a deploy script; a human edits and reloads it after review.
+# This resolves the Phase 1a note that /oauth/callback would 404: Google now redirects to /api/oauth/google/callback.
 
 server {
     listen 443 ssl;
@@ -9,6 +12,9 @@ server {
     # ssl_certificate ... (keep the existing lines from the live config)
 
     client_max_body_size 1m;
+
+    # Keep OAuth codes, states and connect tokens out of the access log (log the path only).
+    # log_format saathi_noquery '$remote_addr [$time_local] "$request_method $uri" $status';
 
     location = /webhook {
         proxy_pass http://127.0.0.1:3140;
@@ -26,7 +32,26 @@ server {
         proxy_set_header Host $host;
     }
 
-    # Phase 2: /oauth/callback (web app on 127.0.0.1:3141) is NOT routed yet and will 404 until added here.
+    location /api/oauth/ {                # Gate F
+        # access_log /var/log/nginx/saathi-oauth.log saathi_noquery;
+        proxy_pass http://127.0.0.1:3140;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /connect {                   # Gate F: /connect and /connect/done
+        # access_log /var/log/nginx/saathi-oauth.log saathi_noquery;
+        proxy_pass http://127.0.0.1:3141;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /_next/ {                    # Gate F: the web app's static assets
+        proxy_pass http://127.0.0.1:3141;
+        proxy_set_header Host $host;
+    }
 
     location / {
         # existing static "Coming soon" page stays as is
