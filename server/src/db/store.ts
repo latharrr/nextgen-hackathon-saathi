@@ -131,6 +131,8 @@ export interface Store {
   // turn state and replay caches
   getTurnState(jobId: number): Promise<{ reply_text: string; model_used: string; card_approval_ids: string[] } | null>;
   saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string, cardApprovalIds?: string[]): Promise<void>;
+  /** Read receipt + typing indicator: true only the first time for a job (a retried job never sends it again). */
+  markTypingSent(jobId: number): Promise<boolean>;
   getToolExecution(jobId: number, seq: number): Promise<ToolExecution | null>;
   saveToolExecution(jobId: number, studentId: string, ex: ToolExecution): Promise<void>;
   insertAudit(a: AuditInsert): Promise<void>;

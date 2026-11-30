@@ -17,7 +17,10 @@ export interface WhatsAppSender {
   /** Reply-buttons message: max 3 buttons, title <= 20 chars, id <= 256, body <= 1024 (Cloud API limits). */
   sendInteractive(to: string, body: string, buttons: Button[], ctx: { outboxId: string }): Promise<SendResult>;
   sendTemplate(to: string, name: string, lang: string, params: string[], ctx: { outboxId: string }): Promise<SendResult>;
+  /** Blue ticks + "typing…" for an inbound message, in one call. Never throws; failures come back as a code. */
+  markReadAndTyping(waMessageId: string): Promise<TypingResult>;
 }
+export type TypingResult = { ok: true } | { ok: false; code: string };
 
 export const GRAPH = { WINDOW_CLOSED: 131047, RECIPIENT_NOT_ALLOWED: 131030 } as const;
 const RATE_LIMIT_CODES = new Set([4, 80007, 130429, 131056]);
@@ -50,9 +53,14 @@ export class MockSender implements WhatsAppSender {
     if (r.kind === 'sent') this.sent.push({ to, body: params.join(' | '), kind: 'template', template: name });
     return r;
   }
+  typing: string[] = [];
+  async markReadAndTyping(waMessageId: string): Promise<TypingResult> {
+    this.typing.push(waMessageId);
+    return { ok: true };
+  }
 }
 
-type LiveOpts = { token: string; phoneId: string; graphVersion: string; timeoutMs: number; store: Store; fetchImpl?: typeof fetch };
+type LiveOpts = { token: string; phoneId: string; graphVersion: string; timeoutMs: number; typingTimeoutMs?: number; store: Store; fetchImpl?: typeof fetch };
 
 export class LiveSender implements WhatsAppSender {
   constructor(private o: LiveOpts) {}
@@ -91,6 +99,23 @@ export class LiveSender implements WhatsAppSender {
       type: 'template',
       template: { name, language: { code: lang }, components: params.length ? [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }] : [] },
     });
+  }
+
+  /** https://developers.facebook.com/docs/whatsapp/cloud-api/typing-indicators (read receipt and typing in one request). */
+  async markReadAndTyping(waMessageId: string): Promise<TypingResult> {
+    try {
+      const res = await (this.o.fetchImpl ?? fetch)(`https://graph.facebook.com/${this.o.graphVersion}/${this.o.phoneId}/messages`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.o.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: waMessageId, typing_indicator: { type: 'text' } }),
+        signal: AbortSignal.timeout(this.o.typingTimeoutMs ?? 3000),
+      });
+      if (res.ok) return { ok: true };
+      const b = (await res.json().catch(() => null)) as { error?: { code?: number } } | null;
+      return { ok: false, code: `http_${res.status}${b?.error?.code !== undefined ? `_graph_${b.error.code}` : ''}` }; // code only: never the body
+    } catch (e) {
+      return { ok: false, code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network' };
+    }
   }
 
   private async post(payload: unknown): Promise<SendResult> {

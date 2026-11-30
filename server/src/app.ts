@@ -59,8 +59,11 @@ export function makeProviders(env: Env): { primary: Provider; fallback: null } {
 
 export function makeSender(env: Env, store: Store): WhatsAppSender {
   if (env.WA_SEND_MODE === 'mock') return new MockSender(env.NODE_ENV !== 'test');
-  return new LiveSender({ token: env.WA_TOKEN!, phoneId: env.WA_PHONE_ID, graphVersion: env.WA_GRAPH_VERSION, timeoutMs: env.WA_FETCH_TIMEOUT_MS, store });
+  return new LiveSender({ token: env.WA_TOKEN!, phoneId: env.WA_PHONE_ID, graphVersion: env.WA_GRAPH_VERSION, timeoutMs: env.WA_FETCH_TIMEOUT_MS, typingTimeoutMs: env.WA_TYPING_TIMEOUT_MS, store });
 }
+
+/** Read receipts + typing only for live sends outside tests, and only while the owner has it on. */
+export const typingEnabled = (env: Pick<Env, 'WA_SEND_MODE' | 'NODE_ENV' | 'WA_TYPING_INDICATOR'>) => env.WA_SEND_MODE === 'live' && env.NODE_ENV !== 'test' && env.WA_TYPING_INDICATOR;
 
 export const sheetsDeps = (env: Env, google: GoogleDeps | null, log?: Log): SheetsDeps | null => (google ? { google, baseUrl: env.GOOGLE_SHEETS_BASE_URL, log } : null);
 export const sheetsCfg = (env: Env) => ({ readMaxRows: env.SHEETS_READ_MAX_ROWS, readMaxChars: env.SHEETS_READ_MAX_CHARS, writeDailyCap: env.SHEETS_WRITE_DAILY_CAP });
@@ -82,7 +85,7 @@ export function buildRuntime(
   env: Env,
   store: Store,
   log: Log,
-  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null } = {},
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean } = {},
 ) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
@@ -90,7 +93,7 @@ export function buildRuntime(
   const google = o.google !== undefined ? o.google : makeGoogle(env, store);
   const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log) }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
   const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS };
-  const worker = new Worker(store, env, { runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p) }, log);
+  const worker = new Worker(store, env, { runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
   const outbox = new OutboxSender(store, sender, log);
   return { worker, outbox, sender, router, dispatcher, providers };
 }

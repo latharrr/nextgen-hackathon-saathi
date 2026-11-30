@@ -95,6 +95,10 @@ export class SupabaseStore implements Store {
       'saveTurnState',
     );
   }
+  async markTypingSent(jobId: number) {
+    const rows = must(await this.db.from('inbound_queue').update({ typing_sent_at: new Date().toISOString() }).eq('id', jobId).is('typing_sent_at', null).select('id'), 'markTypingSent') as unknown[];
+    return rows.length > 0;
+  }
   async getToolExecution(jobId: number, seq: number) {
     return must(await this.db.from('tool_executions').select('seq, tool, input_hash, level, result, ok').eq('job_id', jobId).eq('seq', seq).maybeSingle(), 'getToolExecution') as ToolExecution | null;
   }

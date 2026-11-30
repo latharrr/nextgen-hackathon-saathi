@@ -20,7 +20,7 @@ export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { tim
 export const CARD_CHUNK_BASE = 100; // outbox chunk_index for cards: text chunks are 0-3, the failure line 9999
 export type RunTurn = (ctx: TurnCtx, text: string) => Promise<TurnOut>;
 export type Decide = (p: { studentId: string; jobId: number; approvalId: string; hash12: string | null; choice: Decision; waMessageId: string; signal: AbortSignal }) => Promise<string>;
-export type WorkerDeps = { runTurn: RunTurn; decide: Decide };
+export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }> };
 type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
@@ -122,12 +122,29 @@ export class Worker {
    * Order for a registered student: button press -> live edit capture -> typed yes/edit/no -> model.
    * The first three are deterministic and never call the model.
    */
+  /**
+   * Fire and forget, once per job: never awaited by the turn, never retried, never fails the job.
+   * https://developers.facebook.com/docs/whatsapp/cloud-api/typing-indicators
+   */
+  private typing(job: Job, waMessageId: string) {
+    const send = this.deps.typing;
+    if (!send) return;
+    void (async () => {
+      if (!(await this.store.markTypingSent(job.id))) return;
+      const r = await send(waMessageId);
+      if (!r.ok) this.log.warn({ job: job.id, code: r.code }, 'read receipt / typing indicator failed');
+    })().catch((e: Error) => this.log.warn({ job: job.id, code: e.name }, 'read receipt / typing indicator failed'));
+  }
+
   private async respond(job: Job, student: Student, ev: InboundEvent, signal: AbortSignal): Promise<TurnOut | null> {
     const fixed = (text: string): TurnOut => ({ text, modelUsed: 'none', cards: [] });
-    const press = (approvalId: string, hash12: string | null, choice: Decision) =>
-      this.deps.decide({ studentId: student.id, jobId: job.id, approvalId, hash12, choice, waMessageId: ev.waMessageId, signal }).then(fixed);
+    const press = (approvalId: string, hash12: string | null, choice: Decision) => {
+      this.typing(job, ev.waMessageId);
+      return this.deps.decide({ studentId: student.id, jobId: job.id, approvalId, hash12, choice, waMessageId: ev.waMessageId, signal }).then(fixed);
+    };
 
     if (ev.kind === 'button') {
+      this.typing(job, ev.waMessageId);
       const b = parseButtonId(ev.buttonId ?? '');
       return b ? press(b.approvalId, b.hash12, b.choice) : fixed(LINES.alreadyHandled);
     }
@@ -137,7 +154,10 @@ export class Worker {
       const text = ev.text ?? '';
       await this.store.lapseStaleEdits();
       const captured = await this.store.captureEdit(student.id, text, ev.waMessageId);
-      if (captured?.edit_state === 'cancelled') return fixed(LINES.declined);
+      if (captured?.edit_state === 'cancelled') {
+        this.typing(job, ev.waMessageId);
+        return fixed(LINES.declined);
+      }
       if (captured?.edit_state === 'captured') {
         edit = { approvalId: captured.id, canonical: captured.canonical_payload, text: captured.edit_text ?? text };
       } else {
@@ -145,7 +165,10 @@ export class Worker {
         if (choice) {
           const pending = await this.store.listPendingApprovals(student.id);
           if (pending.length === 1) return press(pending[0]!.id, null, choice);
-          if (pending.length > 1) return fixed([LINES.whichCard, ...pending.map(cardRefLine)].join('\n'));
+          if (pending.length > 1) {
+            this.typing(job, ev.waMessageId);
+            return fixed([LINES.whichCard, ...pending.map(cardRefLine)].join('\n'));
+          }
         }
       }
     }
@@ -158,6 +181,7 @@ export class Worker {
       await this.finish(job, 'done', 'daily cap');
       return null;
     }
+    this.typing(job, ev.waMessageId); // past the cap: this message will get a reply
     if (ev.kind === 'unsupported') return fixed(LINES.unsupported); // TODO(phase-later): media handling
     return this.deps.runTurn({ studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit }, ev.text ?? '');
   }

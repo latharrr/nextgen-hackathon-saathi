@@ -27,6 +27,8 @@ const schema = z
     WA_APP_SECRET: z.string().min(8),
     WA_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
     WA_FETCH_TIMEOUT_MS: int(10000),
+    WA_TYPING_INDICATOR: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+    WA_TYPING_TIMEOUT_MS: int(3000),
 
     ANTHROPIC_API_KEY: opt,
     ANTHROPIC_MODEL: z.string().default('claude-sonnet-5-5'),

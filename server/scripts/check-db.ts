@@ -30,6 +30,7 @@ const MARKERS: Record<string, string> = {
   '0002_register_with_code.sql': "select to_regprocedure('public.register_with_code(text,text,text,text)') is not null as ok",
   '0003_phase2.sql': "select to_regprocedure('public.decide_approval(uuid,uuid,text,text,text)') is not null as ok",
   '0004_phase3.sql': "select to_regclass('public.student_sheets') is not null as ok",
+  '0005_phase4.sql': "select to_regclass('public.form_submissions') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -208,6 +209,8 @@ async function checkRls(c: pg.Client) {
       ['select oauth_tokens', 'select count(*) from public.oauth_tokens'],
       ['select connect_tokens', 'select count(*) from public.connect_tokens'],
       ['select student_sheets', 'select count(*) from public.student_sheets'],
+      ['select student_forms', 'select count(*) from public.student_forms'],
+      ['select form_submissions', 'select count(*) from public.form_submissions'],
       ['call decide_approval', `select * from public.decide_approval('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', 'x', 'yes', 'x')`],
     ];
     const outcomes: string[] = [];
@@ -257,6 +260,39 @@ async function checkPhase3(c: pg.Client) {
   record('student_sheets: cascade on student delete', left === 0 ? 'PASS' : 'FAIL', `${left} rows left`);
   const rls = (await c.query(`select relrowsecurity and relforcerowsecurity as ok from pg_class where oid = 'public.student_sheets'::regclass`)).rows[0].ok;
   record('student_sheets: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
+}
+
+async function checkPhase4(c: pg.Client) {
+  if (!(await c.query(MARKERS['0005_phase4.sql']!)).rows[0].ok) return record('0005 checks', 'NOT RUN', '0005_phase4.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
+  const fid = '1FAIpQLSchkFormPublicId000000000000000000000000000000000';
+  const insForm = (alias: string, id = fid) => c.query(`insert into student_forms (student_id, alias, form_public_id) values ($1, $2, $3)`, [sid, alias, id]);
+  await insForm('nimbus');
+  const dup = await rejects(insForm('nimbus'), '23505');
+  const badId = await rejects(insForm('other', 'short'), '23514');
+  record('student_forms: unique alias, id check', dup && badId ? 'PASS' : 'FAIL', `dup=${dup} badId=${badId}`);
+  const appr = (await c.query(`insert into approvals (student_id, tool, action, canonical_payload, payload_hash, expires_at) values ($1, 'submit_form', 'submit', '{}', $2, now() + interval '30 minutes') returning id`, [sid, `chk-${suffix()}`])).rows[0].id as string;
+  const sub = (approval: string | null, status = 'submitting') =>
+    c.query(`insert into form_submissions (student_id, approval_id, job_id, form_public_id, fingerprint, answers_hash, status) values ($1, $2, 1, $3, 'f', 'h', $4)`, [sid, approval, fid, status]);
+  await sub(appr);
+  const twice = await rejects(sub(appr), '23505');
+  await sub(null, 'handed_over');
+  await sub(null, 'handed_over');
+  const badStatus = await rejects(sub(null, 'sent'), '23514');
+  record('form_submissions: one row per approval, many hand-overs, status check', twice && badStatus ? 'PASS' : 'FAIL', `secondSubmitRefused=${twice} badStatus=${badStatus}`);
+  const job = (await c.query(`insert into inbound_queue (wa_message_id, wa_phone, wa_timestamp, payload) values ($1, $2, now(), '{}') returning id`, [`wamid.chk.${suffix()}`, ph])).rows[0].id as string;
+  const mark = async () => (await c.query('update inbound_queue set typing_sent_at = now() where id = $1 and typing_sent_at is null returning id', [job])).rowCount;
+  const first = await mark();
+  const second = await mark();
+  record('inbound_queue.typing_sent_at: set once', first === 1 && second === 0 ? 'PASS' : 'FAIL', `first=${first} second=${second}`);
+  await c.query('delete from inbound_queue where id = $1', [job]);
+  await c.query('delete from form_submissions where student_id = $1', [sid]);
+  await c.query('delete from students where id = $1', [sid]);
+  const rls = (await c.query(`select bool_and(relrowsecurity and relforcerowsecurity) as ok from pg_class where oid in ('public.student_forms'::regclass, 'public.form_submissions'::regclass)`)).rows[0].ok;
+  record('student_forms, form_submissions: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
 }
 
 async function checkPhase2(c: pg.Client) {
@@ -358,6 +394,7 @@ try {
     ['redeem', checkRedeem],
     ['phase 2 (0003)', checkPhase2],
     ['phase 3 (0004)', checkPhase3],
+    ['phase 4 (0005)', checkPhase4],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {

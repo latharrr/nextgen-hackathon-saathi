@@ -166,6 +166,12 @@ export class MemoryStore implements Store {
   async saveTurnState(jobId: number, studentId: string, replyText: string, modelUsed: string, cardApprovalIds: string[] = []) {
     if (!this.turnStates.has(jobId)) this.turnStates.set(jobId, { student_id: studentId, reply_text: replyText, model_used: modelUsed, card_approval_ids: cardApprovalIds });
   }
+  typingSent = new Set<number>();
+  async markTypingSent(jobId: number) {
+    if (this.typingSent.has(jobId)) return false;
+    this.typingSent.add(jobId);
+    return true;
+  }
   async getToolExecution(jobId: number, seq: number) {
     return this.toolExecs.get(`${jobId}:${seq}`) ?? null;
   }
