@@ -3,7 +3,7 @@ export const LINES = {
   invite: 'Hi! Send your access code to start using Saathi.',
   badCode: "That code didn't work.",
   welcome: "You're in. I'm Saathi — tell me what you need done.",
-  unsupported: 'I can only read text for now.',
+  unsupported: "I can't read that kind of message yet, please type it.",
   dailyCap: "I've reached today's limit. Try again tomorrow.",
   failure: "Something went wrong on my side. I've logged it.",
   stepLimit: 'I hit my step limit for this request. Tell me which part to do first.',

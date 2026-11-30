@@ -28,13 +28,13 @@ export const baseEnv = {
 export const testEnv = (over: Record<string, string> = {}) => loadEnv({ ...baseEnv, ...over });
 export const silent = pino({ level: 'silent' });
 
-export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps; extras?: (s: MemoryStore, g: GoogleDeps | null) => Extras; typing?: boolean; sender?: MockSender; clock?: () => Date } = {}) {
+export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps; extras?: (s: MemoryStore, g: GoogleDeps | null) => Extras; typing?: boolean; sender?: MockSender; clock?: () => Date; mediaFetch?: typeof fetch } = {}) {
   const env = testEnv(o.env);
   const store = new MemoryStore();
   const sender = o.sender ?? new MockSender(false);
   const stub = (o.provider ?? new StubProvider()) as StubProvider;
   const google = o.google ? o.google(store) : null;
-  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...o.extras?.(store, google), ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, clock: o.clock });
+  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...o.extras?.(store, google), ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, clock: o.clock, mediaFetch: o.mediaFetch });
   const http = buildHttp(env, store, silent, google);
   await http.ready();
   const student = await store.createStudent(STUDENT, 'Asha');
@@ -62,6 +62,15 @@ export function textPayload(from: string, text: string, o: { id?: string; ts?: n
 export function post(http: Awaited<ReturnType<typeof harness>>['http'], payload: unknown, raw?: string, sig?: string) {
   const body = raw ?? JSON.stringify(payload);
   return http.inject({ method: 'POST', url: '/webhook', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig ?? signBody(body, SECRET) }, payload: body });
+}
+
+export function mediaPayload(from: string, type: 'image' | 'audio' | 'sticker' | 'video', media: Record<string, unknown>, o: { id?: string } = {}) {
+  const p = textPayload(from, 'x', o);
+  const m = p.entry[0]!.changes[0]!.value.messages[0]! as Record<string, unknown>;
+  delete m.text;
+  m.type = type;
+  m[type] = media;
+  return p;
 }
 
 export function buttonPayload(from: string, buttonId: string, o: { id?: string; contextId?: string; ts?: number; title?: string } = {}) {

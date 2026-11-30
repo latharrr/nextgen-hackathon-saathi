@@ -12,6 +12,8 @@ import type { EditContext, TurnCtx, TurnOut } from '../agent/loop.js';
 import { cardRefLine, renderCard } from '../approvals/card.js';
 import { parseButtonId, typedDecision } from '../approvals/inbound.js';
 import type { Decision } from '../db/store.js';
+import { DEFAULT_IMAGE_QUESTION, type TurnImage } from '../vision/describeImage.js';
+import { MEDIA_LINES } from '../media/copy.js';
 
 export const FAILURE_CHUNK = 9999;
 const RETRY_DELAYS = [5, 30, 120];
@@ -20,7 +22,9 @@ export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { tim
 export const CARD_CHUNK_BASE = 100; // outbox chunk_index for cards: text chunks are 0-3, the failure line 9999
 export type RunTurn = (ctx: TurnCtx, text: string) => Promise<TurnOut>;
 export type Decide = (p: { studentId: string; jobId: number; approvalId: string; hash12: string | null; choice: Decision; waMessageId: string; signal: AbortSignal }) => Promise<string>;
-export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }> };
+/** image: null/absent = IMAGE_ENABLED off. Loads one image for this turn (cap, download, type checks); bytes stay in memory. */
+export type LoadImage = (p: { studentId: string; mediaId: string | undefined; mime: string | undefined; signal: AbortSignal }) => Promise<{ ok: true; image: TurnImage } | { ok: false; text: string }>;
+export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null };
 type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
@@ -92,9 +96,10 @@ export class Worker {
       const studentId = student.id;
       if (ev.profileName) await this.store.setStudentNameIfNull(studentId, ev.profileName);
       await this.store.insertMessage({
-        student_id: studentId, direction: 'in', wa_message_id: ev.waMessageId, kind: ev.kind === 'text' || ev.kind === 'button' ? ev.kind : ev.unsupportedType ?? 'unsupported',
-        body: ev.kind === 'text' ? ev.text ?? '' : null,
-        meta: ev.kind === 'text' ? { truncated: !!ev.truncated } : ev.kind === 'button' ? { title: ev.buttonTitle ?? null, context: ev.contextId ?? null } : { mediaId: ev.mediaId ?? null },
+        student_id: studentId, direction: 'in', wa_message_id: ev.waMessageId, kind: ev.kind === 'text' || ev.kind === 'button' || ev.kind === 'image' || ev.kind === 'audio' ? ev.kind : ev.unsupportedType ?? 'unsupported',
+        // history keeps a placeholder for an image (never bytes) plus the student's caption
+        body: ev.kind === 'text' ? ev.text ?? '' : ev.kind === 'image' ? `[image sent, ${ev.mime ?? 'unknown type'}]${ev.text ? ` ${ev.text}` : ''}` : null,
+        meta: ev.kind === 'text' ? { truncated: !!ev.truncated } : ev.kind === 'button' ? { title: ev.buttonTitle ?? null, context: ev.contextId ?? null } : ev.kind === 'image' || ev.kind === 'audio' ? { mime: ev.mime ?? null } : { mediaId: ev.mediaId ?? null },
         at: ev.waTimestamp,
       });
 
@@ -182,8 +187,17 @@ export class Worker {
       return null;
     }
     this.typing(job, ev.waMessageId); // past the cap: this message will get a reply
-    if (ev.kind === 'unsupported') return fixed(LINES.unsupported); // TODO(phase-later): media handling
-    return this.deps.runTurn({ studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit }, ev.text ?? '');
+    if (ev.kind === 'unsupported') return fixed(LINES.unsupported);
+    if (ev.kind === 'audio') return fixed(MEDIA_LINES.voiceOff);
+    let image: TurnImage | null = null;
+    if (ev.kind === 'image') {
+      if (!this.deps.image) return fixed(MEDIA_LINES.imagesOff);
+      const got = await this.deps.image({ studentId: student.id, mediaId: ev.mediaId, mime: ev.mime, signal });
+      if (!got.ok) return fixed(got.text);
+      image = { ...got.image, captioned: !!ev.text };
+    }
+    const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image };
+    return this.deps.runTurn(ctx, ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? '');
   }
 
   private async enqueueCards(job: Job, studentId: string, approvalIds: string[]) {

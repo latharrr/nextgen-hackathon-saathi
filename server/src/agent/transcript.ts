@@ -3,7 +3,9 @@ import type { HistoryMessage } from '../db/store.js';
 export type Part =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; callId: string; name: string; output: unknown; isError: boolean };
+  | { type: 'tool_result'; callId: string; name: string; output: unknown; isError: boolean }
+  /** This turn's image only: built in memory, never stored, never in history. */
+  | { type: 'image'; mediaType: string; data: string };
 /** providerRaw + provider: exact content blocks for same-provider continuation inside the current turn. */
 export type Turn = { role: 'user' | 'assistant'; parts: Part[]; providerRaw?: unknown; provider?: string };
 

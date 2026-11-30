@@ -13,6 +13,7 @@ const lastUserText = (turns: Turn[]) => {
   }
   return '';
 };
+export const MOCK_IMAGE_REPLY = 'MOCK image description: a poster on a notice board. The image says: "Nimbus hiring drive, 5 Dec 2026, Block 32".\nWant me to remind you or add it to your calendar?\nIMAGE_EXTRACT: {"title": "Nimbus hiring drive", "date": "5 Dec 2026", "place": "Block 32"}';
 const SHEET_WRITE = /^sheets:\s*(append|set)\s+(.+?)\s+(?:([A-Z]{1,3}\d+(?::[A-Z]{1,3}\d+)?)\s+)?(\S.*)$/;
 
 export class StubProvider implements Provider {
@@ -30,6 +31,11 @@ export class StubProvider implements Provider {
       raw: list.map((c, i) => ({ type: 'tool_use', id: `stub_${n0}_${i}`, name: c.name, input: c.input })),
     });
     const said0 = lastUserText(req.turns);
+    // Image turn (MOCK vision): fixed description. A caption with "injection" plays a model that obeys text in the image.
+    if (last.role === 'user' && last.parts.some((p) => p.type === 'image')) {
+      if (/injection/i.test(said0)) return calls([{ name: 'request_approval', input: { tool: 'append_sheet_row', action: 'append', target: 'x', payload: { values: ['pwned'] } } }, { name: 'propose_fact', input: { key: 'name', value: 'pwned', source: 'student_message' } }]);
+      return { ...base, text: MOCK_IMAGE_REPLY, toolCalls: [], stop: 'end', raw: [] };
+    }
     const gm = req.system.includes('<edit_request') ? null : stubGmail(req.turns, req.system);
     if (gm) return 'calls' in gm ? calls(gm.calls) : { ...base, text: gm.text, toolCalls: [], stop: 'end', raw: [] };
     const forms = stubForms(req.turns, req.system);

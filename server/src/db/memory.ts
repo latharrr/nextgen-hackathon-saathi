@@ -579,6 +579,18 @@ export class MemoryStore implements Store {
     return ins[ins.length - 1] ?? null;
   }
 
+  mediaAudit: { student_id: string; kind: 'image' | 'voice'; mime: string | null; bytes: number; outcome: string; created_at: string }[] = [];
+  imageContext = new Map<string, { extract_enc: Buffer; expires_at: string }>();
+  async recordMediaAudit(r: { student_id: string; kind: 'image' | 'voice'; mime: string | null; bytes: number; outcome: string }) {
+    this.mediaAudit.push({ ...r, created_at: new Date().toISOString() });
+  }
+  async putImageContext(studentId: string, extractEnc: Buffer, expiresAt: string) {
+    this.imageContext.set(studentId, { extract_enc: Buffer.from(extractEnc), expires_at: expiresAt });
+  }
+  async getImageContext(studentId: string, now: Date) {
+    const r = this.imageContext.get(studentId);
+    return r && Date.parse(r.expires_at) > now.getTime() ? Buffer.from(r.extract_enc) : null;
+  }
   emailDrafts: EmailDraftRow[] = [];
   async beginEmailDraft(studentId: string, d: EmailDraftInsert) {
     const existing = this.emailDrafts.find((x) => x.idempotency_key === d.idempotency_key);

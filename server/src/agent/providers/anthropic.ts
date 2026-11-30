@@ -19,7 +19,8 @@ export function toMessages(turns: Turn[], provider: string): Anthropic.MessagePa
     const text: string[] = [];
     const results: string[] = [];
     for (const p of t.parts) {
-      if (p.type === 'text') text.push(p.text);
+      if (p.type === 'image') structured.push({ type: 'image', source: { type: 'base64', media_type: p.mediaType as 'image/jpeg', data: p.data } });
+      else if (p.type === 'text') text.push(p.text);
       else if (p.type === 'tool_call') text.push(callAsText(p));
       else if (ownCallIds.has(p.callId)) structured.push({ type: 'tool_result', tool_use_id: p.callId, content: JSON.stringify(p.output), is_error: p.isError });
       else results.push(resultAsText(p));

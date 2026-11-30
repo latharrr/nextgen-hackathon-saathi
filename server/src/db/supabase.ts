@@ -407,6 +407,16 @@ export class SupabaseStore implements Store {
   }
 
   private draftOut = (r: Record<string, unknown>): EmailDraftRow => ({ ...(r as unknown as EmailDraftRow), body_enc: fromBytea(r.body_enc as string)! });
+  async recordMediaAudit(r: { student_id: string; kind: 'image' | 'voice'; mime: string | null; bytes: number; outcome: string }) {
+    must(await this.db.from('media_audit').insert(r), 'recordMediaAudit');
+  }
+  async putImageContext(studentId: string, extractEnc: Buffer, expiresAt: string) {
+    must(await this.db.from('image_context').upsert({ student_id: studentId, extract_enc: toBytea(extractEnc), expires_at: expiresAt, created_at: new Date().toISOString() }, { onConflict: 'student_id' }), 'putImageContext');
+  }
+  async getImageContext(studentId: string, now: Date) {
+    const rows = must(await this.db.from('image_context').select('extract_enc').eq('student_id', studentId).gt('expires_at', now.toISOString()).limit(1), 'getImageContext') as { extract_enc: string }[];
+    return fromBytea(rows[0]?.extract_enc ?? null);
+  }
   async beginEmailDraft(studentId: string, d: EmailDraftInsert) {
     const ins = must(await this.db.from('email_drafts').upsert({ ...d, student_id: studentId, body_enc: toBytea(d.body_enc) }, { onConflict: 'idempotency_key', ignoreDuplicates: true }).select('id'), 'beginEmailDraft') as { id: string }[];
     const row = must(await this.db.from('email_drafts').select(DRAFT_COLS).eq('idempotency_key', d.idempotency_key).eq('student_id', studentId).single(), 'beginEmailDraft read') as Record<string, unknown>;

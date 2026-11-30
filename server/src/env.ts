@@ -104,6 +104,10 @@ const schema = z
     // Phase 6: Gmail drafts (create only; never send, never read). Off unless set.
     GMAIL_DRAFTS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX: int(10),
+    // Phase 7: each feature off by default
+    IMAGE_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    IMAGE_MAX_BYTES: z.coerce.number().int().positive().max(5_000_000).default(4_000_000), // WhatsApp's image cap is 5 MB; Claude's is 10 MB base64
+    IMAGE_PER_STUDENT_DAILY_MAX: int(20),
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -164,6 +168,7 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     FORMS_DIRECT_SUBMIT: e.FORMS_DIRECT_SUBMIT ? `on for ${e.formsAllowlist.length} form(s)` : 'off (prefilled links only)',
     WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
     GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? 'on (drafts only, never send)' : 'off',
+    IMAGES: e.IMAGE_ENABLED ? `on (max ${e.IMAGE_MAX_BYTES} bytes, ${e.IMAGE_PER_STUDENT_DAILY_MAX}/day)` : 'off',
     REMINDERS: e.REMINDERS_ENABLED ? `on (quiet ${e.REMINDER_QUIET_HOURS}, template ${e.REMINDER_TEMPLATE_NAME ? 'set' : 'none'})` : 'off',
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),

@@ -4,7 +4,7 @@ export type InboundEvent = {
   waTimestamp: string; // ISO; kept as string so the queued JSON payload round-trips
   profileName?: string;
   phoneNumberId: string;
-  kind: 'text' | 'unsupported' | 'ignored' | 'button';
+  kind: 'text' | 'unsupported' | 'ignored' | 'button' | 'image' | 'audio';
   text?: string;
   /** kind 'button': reply-button (or list) id and title, and the card message it answers (context.id). */
   buttonId?: string;
@@ -13,6 +13,9 @@ export type InboundEvent = {
   truncated?: boolean;
   unsupportedType?: string;
   mediaId?: string;
+  /** kind 'image' | 'audio': declared type (checked against the bytes later), and audio's voice-note flag. */
+  mime?: string;
+  voice?: boolean;
 };
 export type StatusEvent = { waMessageId: string; status: 'sent' | 'delivered' | 'read' | 'failed'; phoneNumberId: string };
 
@@ -67,6 +70,14 @@ export function parseWebhook(payload: unknown): { messages: InboundEvent[]; stat
             ev.buttonId = (str(reply.id) ?? '').slice(0, 256);
             ev.buttonTitle = (str(reply.title) ?? '').slice(0, 100);
             ev.contextId = str(obj(m.context).id);
+          } else if (type === 'image' || type === 'audio') {
+            // a media reference only, never bytes; the caption is the student's own text
+            const media = obj(m[type]);
+            ev.kind = type;
+            ev.mediaId = str(media.id);
+            ev.mime = str(media.mime_type)?.slice(0, 100);
+            if (type === 'image') ev.text = (str(media.caption) ?? '').trim().slice(0, MAX_TEXT);
+            else ev.voice = media.voice === true;
           } else if (IGNORED.has(type)) {
             ev.kind = 'ignored';
             ev.unsupportedType = type;

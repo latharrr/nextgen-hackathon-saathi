@@ -56,9 +56,9 @@ describe('parse', () => {
     expect(parseWebhook(status)).toEqual({ messages: [], statuses: [{ waMessageId: 'wamid.1', status: 'delivered', phoneNumberId: 'X' }] });
     const img = textPayload(STUDENT, 'x');
     const m = img.entry[0]!.changes[0]!.value.messages[0]! as Record<string, unknown>;
-    m.type = 'image';
-    m.image = { id: 'MEDIA1' };
-    expect(parseWebhook(img).messages[0]).toMatchObject({ kind: 'unsupported', unsupportedType: 'image', mediaId: 'MEDIA1' });
+    m.type = 'video'; // images and audio are handled since Phase 7; video is not
+    m.video = { id: 'MEDIA1' };
+    expect(parseWebhook(img).messages[0]).toMatchObject({ kind: 'unsupported', unsupportedType: 'video', mediaId: 'MEDIA1' });
     m.type = 'reaction';
     expect(parseWebhook(img).messages[0]!.kind).toBe('ignored');
     for (const bad of [null, 1, 'x', [], { entry: 'no' }, { entry: [{ changes: [{ value: { messages: [{}] } }] }] }]) {

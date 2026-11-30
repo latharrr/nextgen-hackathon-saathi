@@ -30,6 +30,8 @@ import { PROFILE_TOOLS } from './tools/phase2.js';
 import { Dispatcher, type Tool } from './tools/registry.js';
 import { LiveSender, MockSender, type WhatsAppSender } from './whatsapp/send.js';
 import { webhookRoutes } from './whatsapp/webhook.js';
+import { loadImage } from './vision/describeImage.js';
+import type { LoadImage } from './queue/worker.js';
 
 /** null when GOOGLE_* is not configured. */
 export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
@@ -117,15 +119,18 @@ export function buildRuntime(
   env: Env,
   store: Store,
   log: Log,
-  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date } = {},
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date; mediaFetch?: typeof fetch } = {},
 ) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
   const router = new ModelRouter(providers.primary, providers.fallback, store, log);
   const google = o.google !== undefined ? o.google : makeGoogle(env, store);
   const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log), forms: formsDeps(env, google, sheetsDeps(env, google, log), log), clock: o.clock }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
-  const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS };
-  const worker = new Worker(store, env, { runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
+  const mediaKey = google?.cfg.key ?? (env.TOKEN_ENC_KEY ? parseKey(env.TOKEN_ENC_KEY) : null);
+  const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS, mediaKey, now: o.clock };
+  const media = { token: env.WA_TOKEN ?? '', graphVersion: env.WA_GRAPH_VERSION, timeoutMs: 15_000, fetch: o.mediaFetch };
+  const image: LoadImage | null = env.IMAGE_ENABLED ? (p) => loadImage(store, { media, maxBytes: env.IMAGE_MAX_BYTES, dailyMax: env.IMAGE_PER_STUDENT_DAILY_MAX }, p.studentId, p.mediaId, p.mime, p.signal) : null;
+  const worker = new Worker(store, env, { image, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
   const outbox = new OutboxSender(store, sender, log);
   // built always, started only by index.ts when REMINDERS_ENABLED=true
   const scheduler = new ReminderScheduler(store, { pollSeconds: env.REMINDER_POLL_SECONDS, dailyCap: env.REMINDER_DAILY_SEND_CAP, templateName: env.REMINDER_TEMPLATE_NAME ?? null, now: o.clock ?? (() => new Date()) }, log);

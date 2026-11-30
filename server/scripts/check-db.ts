@@ -35,6 +35,7 @@ const MARKERS: Record<string, string> = {
   '0007_form_reviews.sql': "select to_regclass('public.form_reviews') is not null as ok",
   '0008_reminders.sql': "select to_regclass('public.reminder_sends') is not null as ok",
   '0009_email_drafts.sql': "select to_regclass('public.email_drafts') is not null as ok",
+  '0010_media_voice_calendar.sql': "select to_regclass('public.calendar_events') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -408,6 +409,35 @@ async function checkEmailDrafts(c: pg.Client) {
   record('email_drafts: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
 }
 
+async function checkPhase7(c: pg.Client) {
+  if (!(await c.query(MARKERS['0010_media_voice_calendar.sql']!)).rows[0].ok) return record('0010 checks', 'NOT RUN', '0010_media_voice_calendar.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
+  const appr = async () => (await c.query(`insert into approvals (student_id, tool, action, canonical_payload, payload_hash, expires_at) values ($1, 'create_calendar_event', 'create_event', '{}', $2, now() + interval '30 minutes') returning id`, [sid, `chk-${suffix()}`])).rows[0].id as string;
+  const hash = `chk-hash-${suffix()}`;
+  const start = '2026-12-05T10:00:00Z'; // one fixed literal, never now() twice
+  const ins = (approval: string, key: string, eventId = 'abcdefgh0123', state = 'creating', allDay: string | null = null) =>
+    c.query(`insert into calendar_events (student_id, approval_id, idempotency_key, content_hash, google_event_id, title_enc, start_at, all_day_date, state) values ($1, $2, $3, $4, $5, '\\x00', $6, $7, $8)`, [sid, approval, key, hash, eventId, allDay ? null : start, allDay, state]);
+  const a1 = await appr();
+  await ins(a1, `calendar_event:${a1}`);
+  const dupKey = await rejects(ins(a1, `calendar_event:${a1}`), '23505');
+  const a2 = await appr();
+  const sameContentOk = await ins(a2, `calendar_event:${a2}`, 'abcdefgh0123', 'created').then(() => true, () => false);
+  const badId = await rejects(ins(await appr(), `calendar_event:x-${suffix()}`, 'UPPER_case!'), '23514');
+  const badState = await rejects(ins(await appr(), `calendar_event:y-${suffix()}`, 'abcdefgh0123', 'sent'), '23514');
+  const bothTimes = await rejects(c.query(`insert into calendar_events (student_id, approval_id, idempotency_key, content_hash, google_event_id, title_enc, start_at, all_day_date) values ($1, $2, $3, $4, 'abcdefgh0123', '\\x00', $5, '2026-12-05')`, [sid, await appr(), `calendar_event:z-${suffix()}`, hash, start]), '23514');
+  record('calendar_events: one row per approval key, identical content allowed, id/state/time checks', dupKey && sameContentOk && badId && badState && bothTimes ? 'PASS' : 'FAIL', `dupKey=${dupKey} sameContent=${sameContentOk} badId=${badId} badState=${badState} bothTimes=${bothTimes}`);
+  const tooMany = await rejects(c.query(`insert into job_results (student_id, results, expires_at) values ($1, $2, '2026-12-05T10:00:00Z')`, [sid, JSON.stringify(Array.from({ length: 9 }, () => ({})))]), '23514');
+  const badKind = await rejects(c.query(`insert into media_audit (student_id, kind, outcome) values ($1, 'video', 'ok')`, [sid]), '23514');
+  record('job_results max 8 items; media_audit kind check', tooMany && badKind ? 'PASS' : 'FAIL', `tooMany=${tooMany} badKind=${badKind}`);
+  await c.query('delete from calendar_events where student_id = $1', [sid]);
+  await c.query('delete from students where id = $1', [sid]);
+  const rls = (await c.query(`select bool_and(relrowsecurity and relforcerowsecurity) as ok from pg_class where oid in ('public.media_audit'::regclass, 'public.image_context'::regclass, 'public.job_results'::regclass, 'public.calendar_events'::regclass, 'public.voice_pending'::regclass)`)).rows[0].ok;
+  record('0010 tables: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
+}
+
 async function checkPhase2(c: pg.Client) {
   if (!(await c.query(MARKERS['0003_phase2.sql']!)).rows[0].ok) return record('0003 checks', 'NOT RUN', '0003_phase2.sql not applied (pass --migrate)');
   const ph = phone();
@@ -512,6 +542,7 @@ try {
     ['form reviews (0007)', checkFormReviews],
     ['reminders (0008)', checkReminders],
     ['email drafts (0009)', checkEmailDrafts],
+    ['phase 7 (0010)', checkPhase7],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {

@@ -7,10 +7,11 @@ import { buildSystemPrompt } from './systemPrompt.js';
 import { enforceSources } from '../research/cite.js';
 import { buildTurns, estimateTokens, type Part, type Turn } from './transcript.js';
 import { AbortedError } from './types.js';
+import { IMAGE_RULES, IMAGE_TURN_TOOLS, imageContextBlock, imagePart, readImageContext, saveImageContext, splitExtract, type TurnImage } from '../vision/describeImage.js';
 
-export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number };
+export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number; mediaKey?: Buffer | null; now?: () => Date };
 export type EditContext = { approvalId: string; canonical: CanonicalPayload; text: string };
-export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null };
+export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null };
 export type TurnOut = { text: string; modelUsed: string; cards: string[] };
 
 export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Promise<TurnOut> {
@@ -19,9 +20,13 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
     d.store.confirmedFacts(ctx.studentId),
     d.store.listTasks(ctx.studentId, 50),
   ]);
-  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null });
-  const turns: Turn[] = buildTurns(history, userText, d.maxInputTokens, estimateTokens(system));
-  const tools = d.dispatcher.defs();
+  const now = d.now?.() ?? new Date();
+  const lastImage = ctx.image ? null : await readImageContext(d.store, d.mediaKey ?? null, ctx.studentId, now).catch(() => null);
+  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null }) + (ctx.image ? IMAGE_RULES : lastImage ? imageContextBlock(lastImage) : '');
+  const turns: Turn[] = buildTurns(history, userText, d.maxInputTokens, estimateTokens(system) + (ctx.image ? 1600 : 0));
+  if (ctx.image) turns[turns.length - 1]!.parts.unshift(imagePart(ctx.image));
+  // Image turns: no tools unless the student's own caption asks for something; never request_approval or a commit tool.
+  const tools = ctx.image ? (ctx.image.captioned ? d.dispatcher.defs().filter((t) => IMAGE_TURN_TOOLS.includes(t.name)) : []) : d.dispatcher.defs();
   const seen = new Map<string, ToolResult>();
   let seq = 0;
   let toolCalls = 0;
@@ -41,7 +46,15 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       turns.push({ role: 'assistant', parts: res.text ? [{ type: 'text', text: res.text }] : [], providerRaw: res.raw, provider: res.provider });
       continue;
     }
-    if (!res.toolCalls.length) return { text: finalText(researched ? enforceSources(res.text, fetched) : res.text || LINES.empty), modelUsed, cards: [] };
+    if (!res.toolCalls.length) {
+      let text = res.text;
+      if (ctx.image) {
+        const s = splitExtract(text);
+        text = s.text;
+        if (s.extract) await saveImageContext(d.store, d.mediaKey ?? null, ctx.studentId, s.extract, now).catch(() => {});
+      }
+      return { text: finalText(researched ? enforceSources(text, fetched) : text || LINES.empty), modelUsed, cards: [] };
+    }
 
     const parts: Part[] = res.text ? [{ type: 'text', text: res.text }] : [];
     for (const c of res.toolCalls) parts.push({ type: 'tool_call', id: c.id, name: c.name, input: c.input });
@@ -54,6 +67,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       let r: ToolResult;
       const earlier = seen.get(key);
       if (earlier) r = { ...earlier, deduplicated: true };
+      else if (!tools.some((t) => t.name === call.name)) r = { ok: false, data: null, error: `tool not available in this turn: ${call.name}` }; // e.g. anything an image's text asked for
       else if (toolCalls >= d.maxToolCalls) r = { ok: false, data: null, error: 'tool budget exhausted' };
       else {
         toolCalls++;

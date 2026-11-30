@@ -280,6 +280,12 @@ export interface Store {
   findCreatedDraftByHash(studentId: string, contentHash: string): Promise<EmailDraftRow | null>;
   /** Rows started today (IST calendar day of `now`) in any state except failed. */
   countDraftsToday(studentId: string, now: Date): Promise<number>;
+  // Phase 7: media audit (no content, no media id) and the short-lived encrypted extract of the last image
+  recordMediaAudit(r: { student_id: string; kind: 'image' | 'voice'; mime: string | null; bytes: number; outcome: string }): Promise<void>;
+  /** One row per student, replaced by the next image. */
+  putImageContext(studentId: string, extractEnc: Buffer, expiresAt: string): Promise<void>;
+  /** null once expires_at has passed (checked against `now`). */
+  getImageContext(studentId: string, now: Date): Promise<Buffer | null>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }
