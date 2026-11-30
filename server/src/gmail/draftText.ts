@@ -73,7 +73,7 @@ const PLACEHOLDER = /\[[^\]\n]{1,60}\]|\{\{|<[^>\n]{1,40}>|\bTBD\b|\bX{3,}\b|\by
 const ATTACHED = /\b(?:attached|enclosed|attachment|attaching)\b/i;
 const WILL_ATTACH = /\bI(?:'ll| will) attach\b/i;
 /** Greetings, sign-offs and common subject openers may start a line without being names. */
-const EMAIL_STARTERS = new Set('hi hello dear thanks thank regards best warm sincerely cheers could would please looking hope application applying regarding re internship interest request enquiry inquiry following kind yours'.split(' '));
+const EMAIL_STARTERS = new Set('about hi hello dear thanks thank regards best warm sincerely cheers could would please looking hope application applying regarding re internship interest request enquiry inquiry following kind yours'.split(' '));
 
 export const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
 

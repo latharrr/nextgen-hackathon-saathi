@@ -8,7 +8,7 @@ import type { Turn } from '../transcript.js';
 type Out = { calls: { name: string; input: unknown }[] } | { text: string } | null;
 const texts = (t: Turn) => t.parts.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n');
 const ROW = /^draft email row (\d+)$/i;
-const TO = /^draft email to (\S+?):\s*(.+)$/i;
+const TO = /^draft email to (.+?):\s*(.+)$/i;
 const FOLLOW = /^(no recipient|draft email again)$/i;
 
 function command(turns: Turn[]): { row?: number; to?: string; purpose: string } | null {

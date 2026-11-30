@@ -83,6 +83,11 @@ describe('tool schemas', () => {
       expect(d).toMatchSnapshot(t.name);
     }
   });
+  it('the Gmail draft tools when GMAIL_DRAFTS_ENABLED=true (both registered; create is commit level, so never offered)', () => {
+    const tools = defaultTools(testEnv({ GMAIL_DRAFTS_ENABLED: 'true' }), null).filter((t) => /email_draft/.test(t.name));
+    expect(tools.map((t) => [t.name, t.level, t.idempotent])).toEqual([['prepare_email_draft', 'draft', true], ['create_email_draft', 'commit', false]]);
+    for (const t of tools) expect(toolDef(t)).toMatchSnapshot(`${t.name} (enabled)`);
+  });
 });
 
 // ------------------------------------------------------------------ redaction

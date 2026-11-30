@@ -1245,3 +1245,126 @@ exports[`tool schemas > every tool schema is a plain object schema > web_search 
   "name": "web_search",
 }
 `;
+
+exports[`tool schemas > the Gmail draft tools when GMAIL_DRAFTS_ENABLED=true (both registered; create is commit level, so never offered) > create_email_draft (enabled) 1`] = `
+{
+  "description": "internal: create the approved Gmail draft after a Yes on its card",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "create_draft",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string",
+          },
+          "subject": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string",
+          },
+          "to": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "toSource": {
+            "anyOf": [
+              {
+                "const": "student_message",
+                "type": "string",
+              },
+              {
+                "const": "none",
+                "type": "string",
+              },
+              {
+                "pattern": "^tracker_row:\\d{1,5}$",
+                "type": "string",
+              },
+            ],
+          },
+        },
+        "required": [
+          "to",
+          "toSource",
+          "subject",
+          "body",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "maxLength": 200,
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "create_email_draft",
+}
+`;
+
+exports[`tool schemas > the Gmail draft tools when GMAIL_DRAFTS_ENABLED=true (both registered; create is commit level, so never offered) > prepare_email_draft (enabled) 1`] = `
+{
+  "description": "Draft an email into the student's Gmail Drafts (never sent). Call first with row (tracker row number) and/or to (an address the student typed) and purpose; the server checks the recipient and returns the row and rules. Then call again with subject and body written in the student's voice from confirmed facts only. If a fact you need is missing, call with ask_fact (e.g. 'your degree') instead. The server makes the Yes / Edit / No card.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "ask_fact": {
+        "maxLength": 60,
+        "minLength": 1,
+        "type": "string",
+      },
+      "body": {
+        "maxLength": 4000,
+        "type": "string",
+      },
+      "purpose": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string",
+      },
+      "row": {
+        "maximum": 10000,
+        "minimum": 2,
+        "type": "integer",
+      },
+      "subject": {
+        "maxLength": 300,
+        "type": "string",
+      },
+      "to": {
+        "maxLength": 320,
+        "type": "string",
+      },
+    },
+    "required": [
+      "purpose",
+    ],
+    "type": "object",
+  },
+  "name": "prepare_email_draft",
+}
+`;
