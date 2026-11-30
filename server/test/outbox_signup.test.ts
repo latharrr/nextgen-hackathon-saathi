@@ -64,6 +64,40 @@ describe('signup and registration', () => {
     expect(h.sender.sent).toHaveLength(2);
     expect(h.sender.sent[1]!.body).toContain('list_tasks');
   });
+  it('crash right after the atomic redeem: retry finishes signup; code used once, one student, one welcome, model never runs', async () => {
+    const h = await harness();
+    await h.addCode('KXQM-7HPN-RT');
+    await post(h.http, textPayload(STRANGER, 'kxqm-7hpn-rt'));
+    const real = h.store.enqueueOutbox.bind(h.store);
+    h.store.enqueueOutbox = async () => { throw new Error('process died'); }; // crash between register and welcome
+    await h.rt.worker.tick();
+    h.store.enqueueOutbox = real;
+    expect(h.store.students.filter((s) => s.wa_phone === STRANGER)).toHaveLength(1);
+    expect([...h.store.codes.values()][0]!.used).toBe(1);
+    expect(JSON.stringify(h.store.jobs[0]!.payload)).toBe('{}'); // code text scrubbed even on failure
+    h.store.jobs[0]!.available_at = 0; // skip the retry backoff
+    await h.drain();
+    expect(h.store.jobs[0]!.status).toBe('done');
+    expect(h.sender.sent.map((s) => s.body)).toEqual([LINES.welcome]);
+    expect([...h.store.codes.values()][0]!.used).toBe(1);
+    expect(h.store.students.filter((s) => s.wa_phone === STRANGER)).toHaveLength(1);
+    expect(h.store.messages.filter((m) => m.direction === 'in')).toHaveLength(0);
+    expect(h.stub.calls).toBe(0);
+    expect(h.store.audit.map((a) => a.result_summary)).toContain('registered_resumed');
+  });
+  it('register_with_code: an existing (even disabled) phone never burns a code; two phones racing one code -> one student', async () => {
+    const h = await harness();
+    const { hashCode } = await import('../src/redact.js');
+    await h.addCode('ZZZZ3333YY');
+    const hh = hashCode(h.env.SIGNUP_CODE_PEPPER, 'ZZZZ3333YY');
+    const disabled = await h.store.createStudent('+919833333333', null);
+    disabled.status = 'disabled';
+    expect(await h.store.registerWithCode(hh, '+919833333333', null, 'w1')).toBeNull();
+    expect([...h.store.codes.values()][0]!.used).toBe(0);
+    const r = await Promise.all([h.store.registerWithCode(hh, '+919844444441', null, 'w2'), h.store.registerWithCode(hh, '+919844444442', null, 'w3')]);
+    expect(r.filter(Boolean)).toHaveLength(1);
+    expect([...h.store.codes.values()][0]!.used).toBe(1);
+  });
   it('two concurrent redeems of one code: exactly one wins', async () => {
     const h = await harness();
     await h.addCode('ZZZZ2222YY');
@@ -75,15 +109,16 @@ describe('signup and registration', () => {
   it('invalid code: one fixed line; 6th attempt not compared; counter keys are hashed', async () => {
     const h = await harness();
     await h.addCode('RMXQCDE99X');
+    let compares = 0;
+    const real = h.store.registerWithCode.bind(h.store);
+    h.store.registerWithCode = async (...a) => (compares++, real(...a));
     for (let i = 0; i < 5; i++) await post(h.http, textPayload(STRANGER, `WRNGCDE${i + 2}XY`));
     await h.drain();
     expect(h.sender.sent.map((s) => s.body)).toEqual([LINES.badCode]);
-    let redeems = 0;
-    const real = h.store.redeemSignupCode.bind(h.store);
-    h.store.redeemSignupCode = async (x) => (redeems++, real(x));
+    expect(compares).toBe(5);
     await post(h.http, textPayload(STRANGER, 'RMXQCDE99X')); // 6th attempt today, even the right code
     await h.drain();
-    expect(redeems).toBe(0);
+    expect(compares).toBe(5); // not compared
     expect(await h.store.findActiveStudentByPhone(STRANGER)).toBeNull();
     const keys = [...h.store.counters.keys()].filter((k) => k.includes('code_attempt') || k.includes('invite_notice'));
     expect(keys.length).toBeGreaterThan(0);

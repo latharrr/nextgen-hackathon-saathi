@@ -75,9 +75,12 @@ export class Worker {
   private async process(job: Job, signal: AbortSignal) {
     let student: Student | null = null;
     try {
+      const found = await this.store.findActiveStudentByPhone(job.wa_phone);
+      // This job's code already registered the student (crash after the atomic redeem): finish the signup, never run the model on the code.
+      if (found && found.signup_wa_message_id === job.wa_message_id) return void (await this.completeSignup(job, found, 'registered_resumed'));
       const ev = job.payload as InboundEvent;
       if (!ev.waMessageId) return void (await this.finish(job, 'dropped', 'empty payload'));
-      student = await this.store.findActiveStudentByPhone(job.wa_phone);
+      student = found;
       if (!student) return void (await this.handleUnregistered(job, ev));
 
       const studentId = student.id;
@@ -120,13 +123,15 @@ export class Worker {
     const normalized = ev.kind === 'text' ? normalizeCode(ev.text ?? '') : '';
     const isCodeAttempt = looksLikeCode(normalized);
     let outcome: string;
+    let registered: Student | null = null;
 
     if (isCodeAttempt && !(await this.store.bumpDailyCounter(day, 'code_attempt', hp, this.cfg.SIGNUP_MAX_ATTEMPTS_PER_DAY))) {
       outcome = 'code_attempt_cap';
-    } else if (isCodeAttempt && (await this.store.redeemSignupCode(hashCode(this.cfg.SIGNUP_CODE_PEPPER, normalized)))) {
-      const s = await this.store.createStudent(job.wa_phone, ev.profileName ?? null);
-      await this.store.enqueueOutbox([{ student_id: s.id, job_id: job.id, chunk_index: 0, to_phone: job.wa_phone, kind: 'signup', body: LINES.welcome }]);
-      outcome = 'registered';
+    } else if (
+      isCodeAttempt &&
+      (registered = await this.store.registerWithCode(hashCode(this.cfg.SIGNUP_CODE_PEPPER, normalized), job.wa_phone, ev.profileName ?? null, job.wa_message_id))
+    ) {
+      return this.completeSignup(job, registered, 'registered');
     } else if (await this.store.bumpDailyCounter(day, 'invite_notice', hp, 1)) {
       await this.store.enqueueOutbox([{ student_id: null, job_id: job.id, chunk_index: 0, to_phone: job.wa_phone, kind: 'signup', body: isCodeAttempt ? LINES.badCode : LINES.invite }]);
       outcome = isCodeAttempt ? 'bad_code_notice' : 'invite_notice';
@@ -134,8 +139,21 @@ export class Worker {
       outcome = isCodeAttempt ? 'bad_code_silent' : 'silent';
     }
     await this.store.scrubPayload(job.id);
-    await this.store.insertAudit({ student_id: null, job_id: job.id, tool: 'signup', level: 'system', input_summary: `${maskPhone(job.wa_phone)} ${hp.slice(0, 12)}`, result_summary: outcome, ok: true });
-    await this.finish(job, outcome === 'registered' ? 'done' : 'dropped', null);
+    await this.signupAudit(job, outcome, null);
+    await this.finish(job, 'dropped', null);
+  }
+
+  /** Every step is idempotent, so a retry after a crash just repeats it. */
+  private async completeSignup(job: Job, s: Student, outcome: 'registered' | 'registered_resumed') {
+    await this.store.enqueueOutbox([{ student_id: s.id, job_id: job.id, chunk_index: 0, to_phone: job.wa_phone, kind: 'signup', body: LINES.welcome }]);
+    await this.store.scrubPayload(job.id);
+    await this.signupAudit(job, outcome, s.id);
+    await this.finish(job, 'done', null);
+  }
+
+  private signupAudit(job: Job, outcome: string, studentId: string | null) {
+    const hp = hashPhone(this.cfg.PHONE_HASH_PEPPER, job.wa_phone);
+    return this.store.insertAudit({ student_id: studentId, job_id: job.id, tool: 'signup', level: 'system', input_summary: `${maskPhone(job.wa_phone)} ${hp.slice(0, 12)}`, result_summary: outcome, ok: true });
   }
 
   private async enqueue(job: Job, studentId: string, chunks: string[]) {
@@ -155,6 +173,8 @@ export class Worker {
     const permanent = e instanceof PermanentError;
     const last = permanent || job.attempts >= this.cfg.JOB_MAX_ATTEMPTS;
     this.log.error({ job: job.id, attempt: job.attempts, permanent, err: redactText(e.message) }, 'job failed');
+    // Unregistered sender: never keep their text (it may be a code). A retry resumes from students.signup_wa_message_id or drops.
+    if (!student) await this.store.scrubPayload(job.id).catch(() => {});
     if (!last) return void (await this.finish(job, 'queued', e.message, RETRY_DELAYS[job.attempts - 1] ?? 120).catch(() => {}));
     if (student) {
       await this.store

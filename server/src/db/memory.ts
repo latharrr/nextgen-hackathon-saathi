@@ -121,6 +121,15 @@ export class MemoryStore implements Store {
     c.used++;
     return true;
   }
+  async registerWithCode(codeHash: string, phone: string, name: string | null, waMessageId: string) {
+    if (this.students.some((s) => s.wa_phone === phone)) return null;
+    const c = this.codes.get(codeHash);
+    if (!c || c.used >= c.max) return null;
+    c.used++;
+    const s: Student = { id: randomUUID(), wa_phone: phone, name, status: 'active', signup_wa_message_id: waMessageId };
+    this.students.push(s);
+    return s;
+  }
   async insertSignupCodes(hashes: string[]) {
     for (const h of hashes) if (!this.codes.has(h)) this.codes.set(h, { max: 1, used: 0 });
   }

@@ -43,17 +43,21 @@ export class SupabaseStore implements Store {
   }
 
   async findActiveStudentByPhone(phone: string) {
-    return must(await this.db.from('students').select('id, wa_phone, name, status').eq('wa_phone', phone).eq('status', 'active').maybeSingle(), 'findStudent') as Student | null;
+    return must(await this.db.from('students').select('id, wa_phone, name, status, signup_wa_message_id').eq('wa_phone', phone).eq('status', 'active').maybeSingle(), 'findStudent') as Student | null;
   }
   async createStudent(phone: string, name: string | null) {
     must(await this.db.from('students').upsert({ wa_phone: phone, name }, { onConflict: 'wa_phone', ignoreDuplicates: true }), 'createStudent');
-    return must(await this.db.from('students').select('id, wa_phone, name, status').eq('wa_phone', phone).single(), 'createStudent') as Student;
+    return must(await this.db.from('students').select('id, wa_phone, name, status, signup_wa_message_id').eq('wa_phone', phone).single(), 'createStudent') as Student;
   }
   async setStudentNameIfNull(studentId: string, name: string) {
     must(await this.db.from('students').update({ name }).eq('id', studentId).is('name', null), 'setName');
   }
   redeemSignupCode(codeHash: string) {
     return this.rpc<boolean>('redeem_signup_code', { p_code_hash: codeHash });
+  }
+  async registerWithCode(codeHash: string, phone: string, name: string | null, waMessageId: string) {
+    const rows = await this.rpc<Student[]>('register_with_code', { p_code_hash: codeHash, p_phone: phone, p_name: name, p_wa_message_id: waMessageId });
+    return rows?.[0] ?? null;
   }
   async insertSignupCodes(hashes: string[]) {
     must(await this.db.from('signup_codes').upsert(hashes.map((code_hash) => ({ code_hash })), { onConflict: 'code_hash', ignoreDuplicates: true }), 'insertSignupCodes');

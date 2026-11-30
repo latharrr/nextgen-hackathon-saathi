@@ -15,7 +15,7 @@ export type Job = {
   status: JobStatus;
   attempts: number;
 };
-export type Student = { id: string; wa_phone: string; name: string | null; status: 'active' | 'disabled' };
+export type Student = { id: string; wa_phone: string; name: string | null; status: 'active' | 'disabled'; signup_wa_message_id?: string | null };
 
 export type OutboxKind = 'text' | 'template' | 'signup';
 export type OutboxStatus = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'unknown' | 'blocked_window';
@@ -83,6 +83,8 @@ export interface Store {
   createStudent(phone: string, name: string | null): Promise<Student>; // idempotent on wa_phone
   setStudentNameIfNull(studentId: string, name: string): Promise<void>;
   redeemSignupCode(codeHash: string): Promise<boolean>;
+  /** Atomic: consume one use of the code AND create the student, or do neither. Null if the code is bad/used or the phone already exists. */
+  registerWithCode(codeHash: string, phone: string, name: string | null, waMessageId: string): Promise<Student | null>;
   insertSignupCodes(codeHashes: string[]): Promise<void>;
   bumpDailyCounter(day: string, scope: string, key: string, cap: number): Promise<boolean>;
 
