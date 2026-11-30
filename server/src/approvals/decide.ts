@@ -56,6 +56,8 @@ export async function applyDecision(d: Deps, p: Press): Promise<string> {
 }
 
 export function proofLine(dispatcher: Dispatcher, toolName: string, r: ToolResult): string {
+  const fixed = !r.ok && r.error !== 'approval_required' ? dispatcher.get(toolName)?.describeFailure?.(r) : null;
+  if (fixed) return fixed;
   if (!r.ok) return r.error === 'approval_required' ? LINES.alreadyHandled : `That didn't work: ${summarize(r.error, 150)}. Nothing else was changed.`;
   const describe = dispatcher.get(toolName)?.describe;
   return describe ? describe(r) : `Done. ${summarize(r.proof ?? r.data, 300)}`;

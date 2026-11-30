@@ -5,6 +5,7 @@
 import { LINES } from '../copy.js';
 import type { ApprovalRow, CardButtons } from '../db/store.js';
 import { factLabel } from '../profile/facts.js';
+import { cellRef, parseCellRange } from '../sheets/ranges.js';
 
 export const BODY_MAX = 1024; // WhatsApp interactive body limit
 const VALUE_MAX = 200;
@@ -33,7 +34,42 @@ const RENDERERS: Record<string, Renderer> = {
   },
   fact_forget: (a) => `Remove from your profile: ${factLabel(String(obj(a.canonical_payload.payload).key))}?`,
   google_disconnect: () => 'Disconnect Google from Saathi? Saathi will delete its saved Google access.',
+  append_sheet_row: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (!Array.isArray(p.values) || typeof p.sheet !== 'string') return genericRender(a);
+    return [`Add a row to '${clean(a.canonical_payload.target ?? 'Google Sheet', 80)}', sheet ${clean(p.sheet, 60)}:`, '```', ...cellLines(p.values.map((v, i) => [String(i + 1), v])), '```'].join('\n');
+  },
+  update_sheet_range: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    const rect = typeof p.range === 'string' ? parseCellRange(p.range) : null;
+    if (!rect || !Array.isArray(p.values) || typeof p.sheet !== 'string') return genericRender(a);
+    const rows = (p.values as unknown[]).slice(0, SHEET_ROWS_SHOWN);
+    const cells = rows.flatMap((row, r) => (Array.isArray(row) ? row : []).slice(0, SHEET_COLS_SHOWN).map((v, c) => [cellRef({ col: rect.start.col + c, row: rect.start.row + r }), v] as [string, unknown]));
+    const more = (p.values as unknown[]).length > SHEET_ROWS_SHOWN || (p.values as unknown[]).some((row) => Array.isArray(row) && row.length > SHEET_COLS_SHOWN);
+    return [`Change '${clean(a.canonical_payload.target ?? 'Google Sheet', 80)}', ${clean(p.sheet, 60)}!${clean(p.range, 20)} to:`, '```', ...cellLines(cells), ...(more ? ['(more cells not shown)'] : []), '```'].join('\n');
+  },
+  sheet_forget: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    return `Forget the sheet '${clean(p.alias, 40)}'${p.title ? ` (${clean(p.title, 80)})` : ''}? The sheet itself is not changed.`;
+  },
 };
+
+const SHEET_COLS_SHOWN = 8;
+const SHEET_ROWS_SHOWN = 6;
+const CELL_SHOWN = 40;
+/** Aligned "label  value" lines. A leading ' (literal text) is shown as the value will appear, marked (text). */
+function cellLines(cells: [string, unknown][]): string[] {
+  const shown = cells.slice(0, SHEET_COLS_SHOWN * SHEET_ROWS_SHOWN);
+  const w = Math.max(...shown.map(([k]) => k.length), 1);
+  const lines = shown.map(([k, v]) => {
+    const raw = String(v ?? '');
+    const lit = raw.startsWith("'");
+    const text = clean(lit ? raw.slice(1) : raw, 1000);
+    const capped = text.length > CELL_SHOWN ? `${text.slice(0, CELL_SHOWN - 3)}...` : text;
+    return `${k.padEnd(w)}  ${capped || '(empty)'}${lit ? ' (text)' : ''}`;
+  });
+  return cells.length > SHEET_COLS_SHOWN && cells.every(([k]) => /^\d+$/.test(k)) ? [...lines.slice(0, SHEET_COLS_SHOWN), `(+${cells.length - SHEET_COLS_SHOWN} more columns)`] : lines;
+}
 
 function genericRender(a: ApprovalRow): string {
   const c = a.canonical_payload;

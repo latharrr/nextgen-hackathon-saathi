@@ -1,5 +1,63 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`tool schemas > every tool schema is a plain object schema > append_sheet_row 1`] = `
+{
+  "description": "commit: append one row. Reached only through request_approval with payload { spreadsheetId, sheet, values: string[] }.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "append",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "sheet": {
+            "type": "string",
+          },
+          "spreadsheetId": {
+            "pattern": "^[A-Za-z0-9_-]{20,}$",
+            "type": "string",
+          },
+          "values": {
+            "items": {
+              "maxLength": 500,
+              "type": "string",
+            },
+            "maxItems": 26,
+            "minItems": 1,
+            "type": "array",
+          },
+        },
+        "required": [
+          "spreadsheetId",
+          "sheet",
+          "values",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "maxLength": 200,
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "append_sheet_row",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > connect_google 1`] = `
 {
   "description": "Make a short-lived, single-use link where the student can connect their Google account. Send them the link exactly as returned.",
@@ -168,6 +226,27 @@ exports[`tool schemas > every tool schema is a plain object schema > forget_fact
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > forget_sheet 1`] = `
+{
+  "description": "Ask to forget a remembered sheet alias. Sends a Yes / Edit / No card; nothing is removed until the student taps Yes.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias": {
+        "maxLength": 60,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "alias",
+    ],
+    "type": "object",
+  },
+  "name": "forget_sheet",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > get_profile 1`] = `
 {
   "description": "What Saathi knows about the student: confirmed facts, and separately any unconfirmed suggestions. Answer 'what do you know about me' from this only.",
@@ -225,6 +304,18 @@ exports[`tool schemas > every tool schema is a plain object schema > google_disc
     "type": "object",
   },
   "name": "google_disconnect",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > list_sheets 1`] = `
+{
+  "description": "The student's remembered sheets: alias, title and spreadsheetId.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object",
+  },
+  "name": "list_sheets",
 }
 `;
 
@@ -287,6 +378,61 @@ exports[`tool schemas > every tool schema is a plain object schema > propose_fac
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > read_sheet 1`] = `
+{
+  "description": "Read a Google Sheet by remembered alias or link. Returns rows labelled with their sheet row numbers (row 1 is the header) inside an untrusted-data block, plus the spreadsheetId needed for a write.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias_or_url": {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string",
+      },
+      "range": {
+        "maxLength": 20,
+        "type": "string",
+      },
+      "sheet": {
+        "type": "string",
+      },
+    },
+    "required": [
+      "alias_or_url",
+    ],
+    "type": "object",
+  },
+  "name": "read_sheet",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > remember_sheet 1`] = `
+{
+  "description": "Save a Google Sheets link the student sent under a short alias (like "internship tracker"), so later they can refer to it by name.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias": {
+        "maxLength": 60,
+        "minLength": 1,
+        "type": "string",
+      },
+      "url": {
+        "maxLength": 500,
+        "minLength": 20,
+        "type": "string",
+      },
+    },
+    "required": [
+      "alias",
+      "url",
+    ],
+    "type": "object",
+  },
+  "name": "remember_sheet",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > request_approval 1`] = `
 {
   "description": "Ask the student to approve an outward action. Sends them a Yes / Edit / No card. The action runs only if they tap Yes; you will not run it yourself. Use this for any send, submit, apply or write.",
@@ -344,5 +490,122 @@ exports[`tool schemas > every tool schema is a plain object schema > save_note 1
     "type": "object",
   },
   "name": "save_note",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > sheet_forget 1`] = `
+{
+  "description": "internal: forget a remembered sheet after an approved card",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "forget",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "pattern": "^[a-z0-9][a-z0-9 _-]{0,39}$",
+            "type": "string",
+          },
+          "title": {
+            "maxLength": 200,
+            "type": "string",
+          },
+        },
+        "required": [
+          "alias",
+          "title",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "maxLength": 200,
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "sheet_forget",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > update_sheet_range 1`] = `
+{
+  "description": "commit: overwrite cells. Reached only through request_approval with payload { spreadsheetId, sheet, range, values: string[][] }.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "update",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "range": {
+            "maxLength": 20,
+            "type": "string",
+          },
+          "sheet": {
+            "type": "string",
+          },
+          "spreadsheetId": {
+            "pattern": "^[A-Za-z0-9_-]{20,}$",
+            "type": "string",
+          },
+          "values": {
+            "items": {
+              "items": {
+                "maxLength": 500,
+                "type": "string",
+              },
+              "maxItems": 26,
+              "minItems": 1,
+              "type": "array",
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array",
+          },
+        },
+        "required": [
+          "spreadsheetId",
+          "sheet",
+          "range",
+          "values",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "maxLength": 200,
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "update_sheet_range",
 }
 `;

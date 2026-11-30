@@ -34,6 +34,13 @@ export interface Tool<I = unknown> {
   requestable?: boolean;
   /** Deterministic proof line for the student after an approved run. */
   describe?(result: ToolResult): string;
+  /** Fixed line for a failed approved run (instead of the generic "That didn't work"). Return null for the default. */
+  describeFailure?(result: ToolResult): string | null;
+  /**
+   * Commit tools: runs at request time, before the schema check and the hash. May normalise the payload (the
+   * card and the hash then show exactly what will run), set the card target, or refuse the request.
+   */
+  prepare?(ctx: { db: Store; studentId: string }, req: { target: string | null; payload: unknown }): Promise<{ ok: true; payload: unknown; target: string | null } | { ok: false; error: string }>;
   run(ctx: ToolCtx, input: I): Promise<{ ok: boolean; data: unknown; proof?: unknown; error?: string; approvalId?: string }>;
 }
 export type ApprovalCfg = { ttlMinutes: number; maxPending: number };

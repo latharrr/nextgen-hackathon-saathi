@@ -1,5 +1,5 @@
 import { pino } from 'pino';
-import { buildHttp, buildRuntime, defaultTools } from '../src/app.js';
+import { buildHttp, buildRuntime, defaultTools, type Extras } from '../src/app.js';
 import type { GoogleDeps } from '../src/oauth/google.js';
 import { fakeCommitWithCard } from '../scripts/fake-tools.js';
 import { StubProvider } from '../src/agent/providers/stub.js';
@@ -28,13 +28,13 @@ export const baseEnv = {
 export const testEnv = (over: Record<string, string> = {}) => loadEnv({ ...baseEnv, ...over });
 export const silent = pino({ level: 'silent' });
 
-export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps } = {}) {
+export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps; extras?: (s: MemoryStore, g: GoogleDeps | null) => Extras } = {}) {
   const env = testEnv(o.env);
   const store = new MemoryStore();
   const sender = new MockSender(false);
   const stub = (o.provider ?? new StubProvider()) as StubProvider;
   const google = o.google ? o.google(store) : null;
-  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(google), fakeCommitWithCard], google });
+  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, o.extras?.(store, google)), fakeCommitWithCard], google });
   const http = buildHttp(env, store, silent, google);
   await http.ready();
   const student = await store.createStudent(STUDENT, 'Asha');

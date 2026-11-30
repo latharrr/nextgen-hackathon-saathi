@@ -96,14 +96,12 @@ export async function exchangeAndStore(d: GoogleDeps, studentId: string, code: s
   return { ok: true };
 }
 
-/**
- * Phase 3 helper: a valid access token for the student, refreshing when expired. Not exposed to any tool in Phase 2.
- */
-export async function getGoogleAccessToken(d: GoogleDeps, studentId: string): Promise<string | null> {
+/** A valid access token for the student, refreshing when expired (or when force is set, after a 401). Server-side only. */
+export async function getGoogleAccessToken(d: GoogleDeps, studentId: string, force = false): Promise<string | null> {
   const t = await d.db.getOAuthTokens(studentId, 'google');
   if (!t) return null;
   const aad = aadFor(studentId, 'google');
-  if (t.enc_access_token && t.access_expires_at && Date.parse(t.access_expires_at) - 60_000 > Date.now()) return decrypt(d.cfg.key, t.enc_access_token, aad);
+  if (!force && t.enc_access_token && t.access_expires_at && Date.parse(t.access_expires_at) - 60_000 > Date.now()) return decrypt(d.cfg.key, t.enc_access_token, aad);
   const { status, json } = await postForm(d, (d.endpoints ?? GOOGLE_ENDPOINTS).token, {
     grant_type: 'refresh_token', refresh_token: decrypt(d.cfg.key, t.enc_refresh_token, aad), client_id: d.cfg.clientId, client_secret: d.cfg.clientSecret,
   });

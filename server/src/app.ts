@@ -14,6 +14,8 @@ import type { GoogleDeps } from './oauth/google.js';
 import { oauthRoutes } from './oauth/routes.js';
 import { parseKey } from './oauth/tokenCrypto.js';
 import { googleTools } from './tools/googleTools.js';
+import { sheetTools } from './tools/sheetTools.js';
+import type { SheetsDeps } from './sheets/client.js';
 import { PHASE1_TOOLS } from './tools/phase1.js';
 import { PROFILE_TOOLS } from './tools/phase2.js';
 import { Dispatcher, type Tool } from './tools/registry.js';
@@ -59,7 +61,14 @@ export function makeSender(env: Env, store: Store): WhatsAppSender {
   return new LiveSender({ token: env.WA_TOKEN!, phoneId: env.WA_PHONE_ID, graphVersion: env.WA_GRAPH_VERSION, timeoutMs: env.WA_FETCH_TIMEOUT_MS, store });
 }
 
-export const defaultTools = (google: GoogleDeps | null): Tool[] => [...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google)];
+export const sheetsDeps = (env: Env, google: GoogleDeps | null, log?: Log): SheetsDeps | null => (google ? { google, baseUrl: env.GOOGLE_SHEETS_BASE_URL, log } : null);
+export const sheetsCfg = (env: Env) => ({ readMaxRows: env.SHEETS_READ_MAX_ROWS, readMaxChars: env.SHEETS_READ_MAX_CHARS, writeDailyCap: env.SHEETS_WRITE_DAILY_CAP });
+
+export type Extras = { sheets?: SheetsDeps | null };
+export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => [
+  ...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google),
+  ...sheetTools(x.sheets !== undefined ? x.sheets : sheetsDeps(env, google), sheetsCfg(env)),
+];
 
 export function buildRuntime(
   env: Env,
@@ -71,7 +80,7 @@ export function buildRuntime(
   const sender = o.sender ?? makeSender(env, store);
   const router = new ModelRouter(providers.primary, providers.fallback, store, log);
   const google = o.google !== undefined ? o.google : makeGoogle(env, store);
-  const dispatcher = new Dispatcher(o.tools ?? defaultTools(google), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
+  const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log) }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
   const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS };
   const worker = new Worker(store, env, { runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p) }, log);
   const outbox = new OutboxSender(store, sender, log);

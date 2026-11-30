@@ -21,6 +21,16 @@ export const LINES = {
   googleConnected: 'Google is connected.',
   googleFailed: "Google connection didn't finish. Ask me to connect again.",
   googleCancelled: 'Google connection cancelled.',
+  // research and sheets (fixed copy from the Phase 3 spec)
+  sourcesHeader: 'Sources:',
+  noSource: "I couldn't find a reliable source for that.",
+  sheetLinkNeeded: 'Send me the Google Sheets link.',
+  sheetsReconnect: "I need new Google permission for Sheets. Say 'connect google' and we'll set it up again.",
+  sheetUncertain: "I'm not sure that landed. Check the sheet before I try again.",
 } as const;
 
 export const SIGNUP_LINES: readonly string[] = [LINES.invite, LINES.badCode, LINES.welcome];
+
+export const sheetSaved = (alias: string) => `Saved '${alias}'. I can read it whenever you ask.`;
+export const sheetAppended = (title: string, row: number, values: string) => `Done. Added to '${title}' row ${row}: ${values}.`;
+export const sheetUpdated = (title: string, range: string, before: string, after: string) => `Done. Updated '${title}' ${range}: ${before} -> ${after}.`;

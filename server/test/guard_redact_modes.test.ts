@@ -76,7 +76,7 @@ describe('commit guard', () => {
 
 describe('tool schemas', () => {
   it('every tool schema is a plain object schema', () => {
-    for (const t of defaultTools(null)) {
+    for (const t of defaultTools(testEnv(), null)) {
       const d = toolDef(t);
       expect(d.input_schema.type).toBe('object');
       expect(d.input_schema).not.toHaveProperty('$schema');

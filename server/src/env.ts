@@ -62,9 +62,23 @@ const schema = z
     GOOGLE_CLIENT_ID: opt,
     GOOGLE_CLIENT_SECRET: opt,
     GOOGLE_REDIRECT_URI: opt,
-    GOOGLE_SCOPES: z.string().default('openid email profile'),
+    GOOGLE_SCOPES: z.string().default('openid email profile https://www.googleapis.com/auth/spreadsheets'),
     TOKEN_ENC_KEY: opt,
     CONNECT_LINK_TTL_MINUTES: int(15),
+
+    // Phase 3: research (free DuckDuckGo HTML endpoint, no API key) and Google Sheets
+    SEARCH_PROVIDER: z.enum(['duckduckgo']).default('duckduckgo'),
+    SEARCH_BASE_URL: z.string().url().default('https://html.duckduckgo.com/html/'),
+    SEARCH_TIMEOUT_MS: int(10000),
+    SEARCH_MAX_RESULTS: int(8),
+    FETCH_TIMEOUT_MS: int(15000),
+    FETCH_MAX_BYTES: int(204800),
+    FETCH_MAX_REDIRECTS: z.coerce.number().int().min(0).max(10).default(3),
+    RESEARCH_DAILY_CAP: int(20),
+    SHEETS_READ_MAX_ROWS: int(200),
+    SHEETS_READ_MAX_CHARS: int(6000),
+    SHEETS_WRITE_DAILY_CAP: int(20),
+    GOOGLE_SHEETS_BASE_URL: z.string().url().default('https://sheets.googleapis.com'),
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -114,6 +128,8 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     ANTHROPIC_MODEL: e.ANTHROPIC_MODEL,
     MODEL_FALLBACK: 'off (Claude only)',
     GOOGLE_CONNECT: e.googleOn ? `on (${e.GOOGLE_SCOPES})` : 'off',
+    GOOGLE_SCOPES_include_sheets: set(e.GOOGLE_SCOPES.split(/\s+/).includes('https://www.googleapis.com/auth/spreadsheets')),
+    SEARCH_PROVIDER: e.SEARCH_PROVIDER,
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),
     ANTHROPIC_API_KEY_set: set(e.ANTHROPIC_API_KEY),

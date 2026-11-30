@@ -18,6 +18,11 @@ export async function createApprovalRequest(
 ): Promise<{ ok: true; approvalId: string; ref: string } | { ok: false; error: string }> {
   const tool = tools.get(r.tool);
   if (!tool || tool.level !== 'commit' || (r.viaRequestTool && !tool.requestable)) return { ok: false, error: `"${r.tool}" is not an action that can be approved` };
+  if (tool.prepare) {
+    const p = await tool.prepare({ db, studentId: r.studentId }, { target: r.target, payload: r.payload });
+    if (!p.ok) return p;
+    r = { ...r, payload: p.payload, target: p.target };
+  }
   const check = tool.input.safeParse({ approvalId: PLACEHOLDER_ID, action: r.action, ...(r.target !== null ? { target: r.target } : {}), payload: r.payload });
   if (!check.success) {
     return { ok: false, error: `payload does not fit ${r.tool}: ${check.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ').slice(0, 200)}` };

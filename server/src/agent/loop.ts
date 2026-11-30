@@ -67,6 +67,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
     // never continues as if the action happened.
     if (cards.length) return { text: res.text.replace(/\s+/g, ' ').trim().slice(0, 200), modelUsed, cards };
+    // The stored Google grant lacks the Sheets scope: one fixed line, no model wording.
+    if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).error === 'missing_scope')) return { text: LINES.sheetsReconnect, modelUsed, cards: [] };
     turns.push({ role: 'user', parts: results }); // all results of one assistant turn in one message, in call order
   }
   return { text: LINES.stepLimit, modelUsed, cards: [] };

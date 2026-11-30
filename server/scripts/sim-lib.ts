@@ -49,7 +49,7 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
   const google = o.google !== undefined ? o.google : simGoogle(env, store);
   const sender = new MockSender(false);
   const http = buildHttp(env, store, log, google);
-  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(google), fakeCommitWithCard] });
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google), fakeCommitWithCard] });
   await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
   const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;

@@ -1,5 +1,17 @@
 /** Deterministic fake model for tests and the simulator. Exercises the real loop and dispatcher. */
+import { LINES } from '../../copy.js';
+import type { Turn } from '../transcript.js';
 import type { ModelRequest, ModelResponse, Provider } from '../types.js';
+
+/** The student's message for this turn: the newest user turn that carries text. */
+const lastUserText = (turns: Turn[]) => {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i]!.parts.filter((p) => p.type === 'text');
+    if (turns[i]!.role === 'user' && t.length) return t[t.length - 1]!.text;
+  }
+  return '';
+};
+const SHEET_WRITE = /^sheets:\s*(append|set)\s+(.+?)\s+(?:([A-Z]{1,3}\d+(?::[A-Z]{1,3}\d+)?)\s+)?(\S.*)$/;
 
 export class StubProvider implements Provider {
   name = 'stub';
@@ -10,6 +22,38 @@ export class StubProvider implements Provider {
     const last = req.turns[req.turns.length - 1]!;
     const base = { usage: { input: 0, output: 0 }, provider: this.name, model: this.model };
     const results = last.parts.filter((p) => p.type === 'tool_result');
+    const n0 = this.calls;
+    const calls = (list: { name: string; input: unknown }[], text = ''): ModelResponse => ({
+      ...base, text, toolCalls: list.map((c, i) => ({ id: `stub_${n0}_${i}`, ...c })), stop: 'tool_use',
+      raw: list.map((c, i) => ({ type: 'tool_use', id: `stub_${n0}_${i}`, name: c.name, input: c.input })),
+    });
+    const said0 = lastUserText(req.turns);
+    // research: search -> fetch the top two -> answer from what was fetched, with a Sources block
+    const search = results.find((r) => r.name === 'web_search');
+    if (search) {
+      const out = search.output as { ok: boolean; data?: { results?: { url: string }[] } };
+      const urls = (out.ok ? out.data?.results ?? [] : []).slice(0, 2).map((r) => r.url);
+      return urls.length ? calls(urls.map((url) => ({ name: 'fetch_page', input: { url } }))) : { ...base, text: LINES.noSource, toolCalls: [], stop: 'end', raw: [] };
+    }
+    const pages = results.filter((r) => r.name === 'fetch_page' && (r.output as { ok: boolean }).ok);
+    if (results.some((r) => r.name === 'fetch_page')) {
+      if (!pages.length) return { ...base, text: LINES.noSource, toolCalls: [], stop: 'end', raw: [] };
+      const urls = pages.map((r) => (r.output as { data: { finalUrl: string } }).data.finalUrl);
+      const gist = pages.map((r) => (r.output as { data: { title: string } }).data.title).join('; ');
+      // The extra unfetched URL is deliberate: the code-side sources check must strip it.
+      const text = `MOCK answer from ${pages.length} fetched page(s): ${gist}.\n\n${LINES.sourcesHeader}\n${[...urls, 'https://not-fetched.example/made-up'].join('\n')}`;
+      return { ...base, text, toolCalls: [], stop: 'end', raw: [] };
+    }
+    // sheets writes: read the sheet first (gives spreadsheetId and sheet name), then ask for approval
+    const read = results.find((r) => r.name === 'read_sheet');
+    const w = SHEET_WRITE.exec(said0.trim());
+    if (read && w && (read.output as { ok: boolean }).ok) {
+      const d = (read.output as { data: { spreadsheetId: string; title: string; sheet: string } }).data;
+      const values = w[4]!.split(',').map((v) => v.trim());
+      return w[1] === 'append'
+        ? calls([{ name: 'request_approval', input: { tool: 'append_sheet_row', action: 'append', target: d.title, payload: { spreadsheetId: d.spreadsheetId, sheet: d.sheet, values } } }], 'Here is the row I will add.')
+        : calls([{ name: 'request_approval', input: { tool: 'update_sheet_range', action: 'update', target: d.title, payload: { spreadsheetId: d.spreadsheetId, sheet: d.sheet, range: w[3] ?? 'A1', values: [values] } } }], 'Here is the change I will make.');
+    }
     if (results.length) {
       const text = results.map((r) => `${r.name}: ${JSON.stringify(r.output)}`).join('\n');
       return { ...base, text: `MOCK reply. Tool proof:\n${text}`, toolCalls: [], stop: 'end', raw: [] };
@@ -28,9 +72,24 @@ export class StubProvider implements Provider {
       const prev = JSON.parse(edit[1]!) as { tool: string; action: string; target: string | null; payload: Record<string, unknown> };
       const change = edit[2]!.trim();
       if (prev.tool === 'fact_confirm') return call('propose_fact', { key: prev.payload.key, value: change, source: 'student_message' });
+      if (prev.tool === 'append_sheet_row') return call('request_approval', { tool: prev.tool, action: prev.action, target: prev.target ?? undefined, payload: { ...prev.payload, values: change.split(',').map((v) => v.trim()) } });
+      if (prev.tool === 'update_sheet_range') return call('request_approval', { tool: prev.tool, action: prev.action, target: prev.target ?? undefined, payload: { ...prev.payload, values: [change.split(',').map((v) => v.trim())] } });
       return call('request_approval', { tool: prev.tool, action: prev.action, ...(prev.target ? { target: prev.target } : {}), payload: { ...prev.payload, note: change } });
     }
 
+    const research = /^research:\s*(.+)$/is.exec(said.trim());
+    if (research) {
+      const urls = [...research[1]!.matchAll(/https?:\/\/\S+/g)].map((m) => m[0]).slice(0, 4);
+      return urls.length ? calls(urls.map((url) => ({ name: 'fetch_page', input: { url } }))) : call('web_search', { query: research[1]!.trim().slice(0, 200) });
+    }
+    const keep = /^sheets:\s*remember\s+(.+?)\s+(\S+)$/i.exec(said.trim());
+    if (keep) return call('remember_sheet', { alias: keep[1]!, url: keep[2]! });
+    if (/^sheets:\s*list$/i.test(said.trim())) return call('list_sheets', {});
+    const readSheet = /^sheets:\s*read\s+(.+)$/i.exec(said.trim());
+    if (readSheet) return call('read_sheet', { alias_or_url: readSheet[1]!.trim() });
+    if (w) return call('read_sheet', { alias_or_url: w[2]! });
+    const forgetSheet = /^sheets:\s*forget\s+(.+)$/i.exec(said.trim());
+    if (forgetSheet) return call('forget_sheet', { alias: forgetSheet[1]!.trim() });
     const request = /^request:\s*(.+)$/is.exec(said);
     if (request) return call('request_approval', { tool: 'fake_commit_with_card', action: 'send', target: 'demo', payload: { note: request[1]!.trim().slice(0, 200) } }, 'Here is what I will do.');
     const remember = /^remember:\s*([a-z_]+)\s*=\s*(.+)$/is.exec(said);
