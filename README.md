@@ -154,6 +154,10 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
 - **Gate A (local only):** `npm run build` (server and web), `npm test` green, simulator in mock mode.
 - **Gate B:** a local Supabase or a **separate dev Supabase project** for the migration and integration checks. Never migrate an existing production project without a reviewed diff.
 - **Gate C:** on the VPS, under pm2, bound to `127.0.0.1:3140`, in mock modes, with no nginx route. Check health over SSH: `curl 127.0.0.1:3140/healthz`. Start it with `pm2 start ecosystem.config.cjs --only saathi-server`. Do not touch any other pm2 process, container, nginx or firewall setting.
+  - Then run `cd server && npm run smoke`. It does two things:
+    - Stateless checks against the running server: health, webhook verify with the right and wrong token, unsigned POST rejected.
+    - Five simulator transcripts in-process on a fresh in-memory store: normal message, duplicate replay, two ordered messages, unregistered number, code signup.
+  - It prints PASS or FAIL for each check and exits 1 on any failure. It never writes to the database.
 - **Gate D (needs explicit approval):** route only `https://saathi.143.lat/webhook` and `/healthz` to the app. `deploy/nginx-saathi.conf.example` shows how; a human applies it.
   - Use a **separate Meta app and number for Saathi**. The free Meta test number is fine.
   - Do NOT repoint the existing business number or its webhook. It serves other live services.

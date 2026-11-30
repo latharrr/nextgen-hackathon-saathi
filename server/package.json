@@ -13,7 +13,8 @@
     "simulate": "tsx scripts/simulate.ts",
     "seed-codes": "tsx scripts/seed-codes.ts",
     "check:config": "tsx scripts/check-config.ts",
-    "check:db": "tsx scripts/check-db.ts"
+    "check:db": "tsx scripts/check-db.ts",
+    "smoke": "tsx scripts/smoke.ts"
   },
   "license": "ISC",
   "type": "module",
