@@ -1,69 +1,130 @@
-/** Shared by simulate.ts (CLI) and smoke.ts (Gate C). Boots the server in-process because MockSender keeps replies in memory. */
-import { randomUUID } from 'node:crypto';
-import { buildHttp, buildRuntime } from '../src/app.js';
+/** Shared by simulate.ts (CLI), smoke.ts (Gate C) and simulate-oauth.ts. Boots the server in-process because MockSender keeps replies in memory. */
+import { randomBytes, randomUUID } from 'node:crypto';
+import { buildHttp, buildRuntime, defaultTools } from '../src/app.js';
+import { buttonId } from '../src/approvals/card.js';
 import { MemoryStore } from '../src/db/memory.js';
-import type { Store } from '../src/db/store.js';
+import type { Decision, Store } from '../src/db/store.js';
 import type { Env } from '../src/env.js';
 import type { Log } from '../src/log.js';
+import type { GoogleDeps } from '../src/oauth/google.js';
 import { hashCode } from '../src/redact.js';
 import { MockSender } from '../src/whatsapp/send.js';
 import { signBody } from '../src/whatsapp/signature.js';
+import { fakeCommitWithCard } from './fake-tools.js';
 
+export type Step = { text: string } | { button: Decision; ref?: string };
 export type SimOptions = {
   env: Env;
   store: Store;
   log: Log;
   phone: string;
-  texts: string[];
-  replay?: boolean; // send each message twice with the same wa_message_id
+  texts?: string[];
+  steps?: Step[];
+  replay?: boolean; // send each text twice with the same wa_message_id
   register?: boolean; // pre-register the phone as a student
   code?: string; // seed this signup code (in-memory store only)
 };
 export type SimResult = {
   url: string;
   posts: { text: string; status: number; replayed: boolean }[];
-  replies: { to: string; body: string; kind: string }[];
+  replies: { to: string; body: string; kind: string; buttons?: { id: string; title: string }[] }[];
 };
 
-export async function runSimulation(o: SimOptions): Promise<SimResult> {
-  const { env, store, log } = o;
-  if (o.register) await store.createStudent(o.phone, null);
-  if (o.code && store instanceof MemoryStore) await store.insertSignupCodes([hashCode(env.SIGNUP_CODE_PEPPER, o.code)]);
+/** Google for the simulator: links use PUBLIC_BASE_URL (or a fake one); any call to Google throws. */
+export function simGoogle(env: Env, store: Store): GoogleDeps {
+  return {
+    db: store,
+    fetchImpl: (async () => {
+      throw new Error('the simulator never calls Google');
+    }) as unknown as typeof fetch,
+    cfg: {
+      clientId: 'sim-client', clientSecret: 'sim-secret', redirectUri: 'https://saathi.example/api/oauth/google/callback', scopes: ['openid', 'email', 'profile'],
+      key: randomBytes(32), publicBaseUrl: (env.PUBLIC_BASE_URL ?? 'https://saathi.example').replace(/\/$/, ''), connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES,
+    },
+  };
+}
 
+export async function startSim(o: { env: Env; store: Store; log: Log; google?: GoogleDeps | null; port?: number }) {
+  const { env, store, log } = o;
+  const google = o.google !== undefined ? o.google : simGoogle(env, store);
   const sender = new MockSender(false);
-  const http = buildHttp(env, store, log);
-  const rt = buildRuntime(env, store, log, { sender });
-  await http.listen({ port: 0, host: '127.0.0.1' });
+  const http = buildHttp(env, store, log, google);
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(google), fakeCommitWithCard] });
+  await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
-  const url = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}/webhook`;
+  const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
   rt.worker.start(50);
   rt.outbox.start(50);
+  let tick = Math.floor(Date.now() / 1000);
 
-  const posts: SimResult['posts'] = [];
-  try {
-    const base = Math.floor(Date.now() / 1000);
-    for (const [i, text] of o.texts.entries()) {
-      const body = JSON.stringify({
-        object: 'whatsapp_business_account',
-        entry: [{ id: 'WABA_SIM', changes: [{ field: 'messages', value: {
-          messaging_product: 'whatsapp',
-          metadata: { display_phone_number: '15550000000', phone_number_id: env.WA_PHONE_ID },
-          contacts: [{ profile: { name: 'Sim Student' }, wa_id: o.phone.slice(1) }],
-          messages: [{ from: o.phone.slice(1), id: `wamid.SIM.${randomUUID()}`, timestamp: String(base + i), type: 'text', text: { body: text } }],
-        } }] }],
-      });
-      for (let n = 0; n < (o.replay ? 2 : 1); n++) {
-        const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': signBody(body, env.WA_APP_SECRET) }, body });
-        posts.push({ text, status: res.status, replayed: n > 0 });
-      }
+  const postMessage = async (phone: string, message: Record<string, unknown>, replays = 1) => {
+    const body = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [{ id: 'WABA_SIM', changes: [{ field: 'messages', value: {
+        messaging_product: 'whatsapp',
+        metadata: { display_phone_number: '15550000000', phone_number_id: env.WA_PHONE_ID },
+        contacts: [{ profile: { name: 'Sim Student' }, wa_id: phone.slice(1) }],
+        messages: [{ from: phone.slice(1), id: `wamid.SIM.${randomUUID()}`, timestamp: String(tick++), ...message }],
+      } }] }],
+    });
+    const statuses: number[] = [];
+    for (let n = 0; n < replays; n++) {
+      const res = await fetch(`${base}/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': signBody(body, env.WA_APP_SECRET) }, body });
+      statuses.push(res.status);
     }
-    await waitIdle(store);
+    return statuses;
+  };
+
+  return {
+    base,
+    sender,
+    google,
+    sendText: (phone: string, text: string, replays = 1) => postMessage(phone, { type: 'text', text: { body: text } }, replays),
+    /** Presses a button on the card whose ref (first hex chars of the hash) matches, or the newest card. In-memory store only. */
+    async pressButton(phone: string, choice: Decision, ref?: string) {
+      if (!(store instanceof MemoryStore)) throw new Error('--button needs the in-memory store');
+      const student = await store.findActiveStudentByPhone(phone);
+      const cards = store.approvals.filter((a) => a.student_id === student?.id && (!ref || a.payload_hash.startsWith(ref)));
+      const a = cards[cards.length - 1];
+      if (!a) throw new Error(`no card${ref ? ` with ref ${ref}` : ''} for ${phone}`);
+      const statuses = await postMessage(phone, {
+        type: 'interactive',
+        interactive: { type: 'button_reply', button_reply: { id: buttonId(a, choice), title: choice === 'yes' ? 'Yes' : choice === 'no' ? 'No' : 'Edit' } },
+        context: { from: '15550000000', id: a.card_wa_message_id ?? 'wamid.UNKNOWN' },
+      });
+      return { statuses, ref: a.payload_hash.slice(0, 6) };
+    },
+    idle: () => waitIdle(store),
+    async stop() {
+      await rt.worker.stop(2000);
+      await rt.outbox.stop();
+      await http.close();
+    },
+  };
+}
+
+export async function runSimulation(o: SimOptions): Promise<SimResult> {
+  const { env, store } = o;
+  if (o.register) await store.createStudent(o.phone, null);
+  if (o.code && store instanceof MemoryStore) await store.insertSignupCodes([hashCode(env.SIGNUP_CODE_PEPPER, o.code)]);
+  const sim = await startSim(o);
+  const posts: SimResult['posts'] = [];
+  const steps: Step[] = o.steps ?? (o.texts ?? []).map((text) => ({ text }));
+  try {
+    for (const step of steps) {
+      if ('text' in step) {
+        const st = await sim.sendText(o.phone, step.text, o.replay ? 2 : 1);
+        st.forEach((status, n) => posts.push({ text: step.text, status, replayed: n > 0 }));
+      } else {
+        const { statuses, ref } = await sim.pressButton(o.phone, step.button, step.ref);
+        posts.push({ text: `[button ${step.button} on card ${ref}]`, status: statuses[0]!, replayed: false });
+      }
+      await sim.idle(); // cards must exist before the next button press
+    }
   } finally {
-    await rt.worker.stop(2000);
-    await rt.outbox.stop();
-    await http.close();
+    await sim.stop();
   }
-  return { url, posts, replies: sender.sent.map(({ to, body, kind }) => ({ to, body, kind })) };
+  return { url: `${sim.base}/webhook`, posts, replies: sim.sender.sent.map(({ to, body, kind, buttons }) => ({ to, body, kind, buttons })) };
 }
 
 async function waitIdle(store: Store) {
@@ -73,5 +134,5 @@ async function waitIdle(store: Store) {
     store.outbox.every((o) => !['queued', 'sending'].includes(o.status));
   const deadline = Date.now() + (store instanceof MemoryStore ? 10_000 : 6_000); // Supabase store: no cheap idle probe, fixed wait
   while (!idle() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-  await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 150));
 }

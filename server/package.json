@@ -15,7 +15,8 @@
     "check:config": "tsx scripts/check-config.ts",
     "check:db": "tsx scripts/check-db.ts",
     "smoke": "tsx scripts/smoke.ts",
-    "check:web-secrets": "tsx scripts/check-web-secrets.ts"
+    "check:web-secrets": "tsx scripts/check-web-secrets.ts",
+    "simulate:oauth": "tsx scripts/simulate-oauth.ts"
   },
   "license": "ISC",
   "type": "module",
