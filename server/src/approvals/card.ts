@@ -6,6 +6,7 @@ import { LINES } from '../copy.js';
 import type { ApprovalRow, CardButtons } from '../db/store.js';
 import { factLabel } from '../profile/facts.js';
 import { cellRef, parseCellRange } from '../sheets/ranges.js';
+import { GLINES } from '../gmail/copy.js';
 
 export const BODY_MAX = 1024; // WhatsApp interactive body limit
 const VALUE_MAX = 200;
@@ -53,6 +54,15 @@ const RENDERERS: Record<string, Renderer> = {
     if (!Array.isArray(p.answers)) return genericRender(a);
     const rows: [string, unknown][] = [...(typeof p.emailAddress === 'string' ? [['Email address', p.emailAddress] as [string, unknown]] : []), ...(p.answers as { title?: unknown; value?: unknown }[]).map((x) => [String(x.title ?? '?'), x.value] as [string, unknown])];
     return [`Submit the form '${clean(a.canonical_payload.target ?? 'Google Form', 120)}' with these answers:`, '```', ...rows.map(([q, v]) => `${clean(q, 60)}: ${answerShown(v)}`), '```', 'Submits to docs.google.com'].join('\n');
+  },
+  create_email_draft: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (typeof p.subject !== 'string' || typeof p.body !== 'string') return genericRender(a);
+    const src = String(p.toSource ?? '');
+    const to = typeof p.to === 'string' && p.to ? `${clean(p.to, 254)}${src.startsWith('tracker_row:') ? ` (from tracker row ${clean(src.split(':')[1], 6)}, check it)` : ''}` : '(empty)';
+    // the whole body, line breaks kept, control characters and code fences neutralised
+    const body = p.body.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/`{3,}/g, "'''").trim();
+    return ['Create this Gmail draft:', `To: ${to}`, `Subject: ${clean(p.subject, 200)}`, '```', body, '```', GLINES.cardFooter].join('\n');
   },
   bundle: (a) => {
     const steps = obj(a.canonical_payload.payload).steps;

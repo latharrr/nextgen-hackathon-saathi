@@ -2,6 +2,7 @@
 import { LINES } from '../../copy.js';
 import type { Turn } from '../transcript.js';
 import { stubForms } from './stubForms.js';
+import { stubGmail } from './stubGmail.js';
 import type { ModelRequest, ModelResponse, Provider } from '../types.js';
 
 /** The student's message for this turn: the newest user turn that carries text. */
@@ -29,6 +30,8 @@ export class StubProvider implements Provider {
       raw: list.map((c, i) => ({ type: 'tool_use', id: `stub_${n0}_${i}`, name: c.name, input: c.input })),
     });
     const said0 = lastUserText(req.turns);
+    const gm = req.system.includes('<edit_request') ? null : stubGmail(req.turns, req.system);
+    if (gm) return 'calls' in gm ? calls(gm.calls) : { ...base, text: gm.text, toolCalls: [], stop: 'end', raw: [] };
     const forms = stubForms(req.turns, req.system);
     if (forms) return 'calls' in forms ? calls(forms.calls) : { ...base, text: forms.text, toolCalls: [], stop: 'end', raw: [] };
     // research: search -> fetch the top two -> answer from what was fetched, with a Sources block
@@ -75,6 +78,15 @@ export class StubProvider implements Provider {
       const prev = JSON.parse(edit[1]!) as { tool: string; action: string; target: string | null; payload: Record<string, unknown> };
       const change = edit[2]!.trim();
       if (prev.tool === 'fact_confirm') return call('propose_fact', { key: prev.payload.key, value: change, source: 'student_message' });
+      if (prev.tool === 'create_email_draft') {
+        // the student's change goes in as their own words, before the sign-off; recipient and row come from the old card
+        const p = prev.payload as { to: string | null; toSource: string; subject: string; body: string };
+        const lines = p.body.split('\n');
+        const add = change.replace(/^(?:also )?(?:say|mention|add)(?: that)?\s+/i, '').replace(/[.!]?$/, '.');
+        const body = [...lines.slice(0, -2), `${add.charAt(0).toUpperCase()}${add.slice(1)}`, '', ...lines.slice(-2)].join('\n');
+        const row = /^tracker_row:(\d+)$/.exec(p.toSource)?.[1];
+        return call('prepare_email_draft', { ...(row ? { row: Number(row) } : {}), ...(p.toSource === 'student_message' && p.to ? { to: p.to } : {}), purpose: 'application', subject: p.subject, body });
+      }
       if (prev.tool === 'append_sheet_row') return call('request_approval', { tool: prev.tool, action: prev.action, target: prev.target ?? undefined, payload: { ...prev.payload, values: change.split(',').map((v) => v.trim()) } });
       if (prev.tool === 'update_sheet_range') return call('request_approval', { tool: prev.tool, action: prev.action, target: prev.target ?? undefined, payload: { ...prev.payload, values: [change.split(',').map((v) => v.trim())] } });
       return call('request_approval', { tool: prev.tool, action: prev.action, ...(prev.target ? { target: prev.target } : {}), payload: { ...prev.payload, note: change } });

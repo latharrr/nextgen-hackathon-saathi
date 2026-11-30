@@ -6,7 +6,9 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { LINES } from '../copy.js';
 import type { Log } from '../log.js';
 import { randomToken, redeemConnectToken, sha256hex } from './connectTokens.js';
-import { buildAuthUrl, exchangeAndStore, newVerifier, type GoogleDeps } from './google.js';
+import { buildAuthUrl, exchangeAndStore, GMAIL_COMPOSE, newVerifier, type GoogleDeps } from './google.js';
+import { issueConnectToken } from './connectTokens.js';
+import { consentLine } from '../gmail/copy.js';
 import { aadFor, decrypt, encrypt } from './tokenCrypto.js';
 
 const STATE_TTL_MS = 10 * 60_000;
@@ -46,6 +48,11 @@ export async function oauthRoutes(app: FastifyInstance, o: { google: GoogleDeps;
       const r = await exchangeAndStore(d, row.student_id, q.code, verifier);
       if (!r.ok) log.warn({ reason: r.reason }, 'google connect failed');
       await notify(row.student_id, r.ok ? LINES.googleConnected : LINES.googleFailed);
+      // drafts were asked for but the student unticked Gmail: say so again, with a fresh link (Sheets and Forms still work)
+      if (r.ok && d.cfg.scopes.includes(GMAIL_COMPOSE) && !r.scopes.includes(GMAIL_COMPOSE)) {
+        const t = await issueConnectToken(d.db, row.student_id, d.cfg.connectTtlMinutes);
+        await notify(row.student_id, consentLine(`${d.cfg.publicBaseUrl}/connect?t=${t}`));
+      }
       return done(reply, r.ok);
     } catch (e) {
       log.error({ err: (e as Error).name }, 'google callback error');

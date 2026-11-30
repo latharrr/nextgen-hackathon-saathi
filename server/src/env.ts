@@ -99,6 +99,10 @@ const schema = z
     REMINDER_DAILY_SEND_CAP: int(20),
     REMINDERS_PER_STUDENT_MAX: int(30),
     REMINDER_TEMPLATE_NAME: opt,
+
+    // Phase 6: Gmail drafts (create only; never send, never read). Off unless set.
+    GMAIL_DRAFTS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX: int(10),
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -123,6 +127,7 @@ const schema = z
     }
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
     need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
+    for (const s of ['gmail.readonly', 'gmail.modify', 'gmail.send', 'https://mail.google.com/']) need(!e.GOOGLE_SCOPES.includes(s), 'GOOGLE_SCOPES', 'must not include inbox or send scopes (gmail.readonly, gmail.modify, gmail.send, mail.google.com)');
     need(csv(e.REMINDER_LEADS_MIN).length > 0 && csv(e.REMINDER_LEADS_MIN).every((x) => /^\d{1,5}$/.test(x) && Number(x) > 0), 'REMINDER_LEADS_MIN', 'comma-separated minutes before the deadline, e.g. 1440,120');
     need(/^(off|\d{1,2}-\d{1,2})$/i.test(e.REMINDER_QUIET_HOURS.trim()), 'REMINDER_QUIET_HOURS', 'must be "HH-HH" in IST (e.g. 23-07) or "off"');
     need(!e.REMINDER_TEMPLATE_NAME || /^[a-z0-9_]{1,512}$/.test(e.REMINDER_TEMPLATE_NAME), 'REMINDER_TEMPLATE_NAME', 'a Meta template name: lower-case letters, digits and _');
@@ -157,6 +162,7 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     SEARCH_PROVIDER: e.SEARCH_PROVIDER,
     FORMS_DIRECT_SUBMIT: e.FORMS_DIRECT_SUBMIT ? `on for ${e.formsAllowlist.length} form(s)` : 'off (prefilled links only)',
     WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
+    GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? 'on (drafts only, never send)' : 'off',
     REMINDERS: e.REMINDERS_ENABLED ? `on (quiet ${e.REMINDER_QUIET_HOURS}, template ${e.REMINDER_TEMPLATE_NAME ? 'set' : 'none'})` : 'off',
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),

@@ -16,6 +16,14 @@ const ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
 const SCOPE_ALIASES: Record<string, string> = { email: 'https://www.googleapis.com/auth/userinfo.email', profile: 'https://www.googleapis.com/auth/userinfo.profile' };
 const normScope = (s: string) => SCOPE_ALIASES[s] ?? s;
 
+/** Lets Saathi create drafts. Google's own description is "Manage drafts and send emails" (a restricted scope): the
+ * allowlist in gmail/client.ts, not the scope, is what keeps Saathi draft-only. */
+export const GMAIL_COMPOSE = 'https://www.googleapis.com/auth/gmail.compose';
+/** Inbox and send scopes Saathi must never ask for. */
+export const FORBIDDEN_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/gmail.send', 'https://mail.google.com/'];
+const IDENTITY = ['openid', 'https://www.googleapis.com/auth/userinfo.email'];
+export const hasScope = (t: { scopes: string[] } | null, scope: string) => !!t && t.scopes.includes(scope);
+
 export type GoogleCfg = { clientId: string; clientSecret: string; redirectUri: string; scopes: string[]; key: Buffer; publicBaseUrl: string; connectTtlMinutes: number };
 export type GoogleDeps = { cfg: GoogleCfg; db: Store; fetchImpl?: typeof fetch; endpoints?: typeof GOOGLE_ENDPOINTS };
 
@@ -64,7 +72,7 @@ export function checkIdToken(idToken: string, clientId: string, nowSec = Date.no
   return { sub: c.sub, email: c.email };
 }
 
-export type ExchangeOutcome = { ok: true } | { ok: false; reason: 'token_exchange' | 'no_refresh_token' | 'scope_missing' | 'id_token' };
+export type ExchangeOutcome = { ok: true; scopes: string[] } | { ok: false; reason: 'token_exchange' | 'no_refresh_token' | 'scope_missing' | 'id_token' };
 
 /** Exchanges the code and stores the encrypted tokens for studentId (which always comes from the state row). */
 export async function exchangeAndStore(d: GoogleDeps, studentId: string, code: string, verifier: string): Promise<ExchangeOutcome> {
@@ -73,9 +81,12 @@ export async function exchangeAndStore(d: GoogleDeps, studentId: string, code: s
     code, client_id: cfg.clientId, client_secret: cfg.clientSecret, redirect_uri: cfg.redirectUri, grant_type: 'authorization_code', code_verifier: verifier,
   });
   if (status !== 200 || !json.access_token) return { ok: false, reason: 'token_exchange' };
-  if (!json.refresh_token) return { ok: false, reason: 'no_refresh_token' };
+  // Granular consent: the student can untick any scope. The token response's `scope` is the only truth; it is stored
+  // as is (never unioned with what was asked for). Only the identity scopes are required to connect at all.
   const granted = new Set((json.scope ?? '').split(/\s+/).filter(Boolean).map(normScope));
-  if (!cfg.scopes.map(normScope).every((s) => granted.has(s))) return { ok: false, reason: 'scope_missing' }; // student unticked something
+  if (!IDENTITY.every((s) => granted.has(s))) return { ok: false, reason: 'scope_missing' };
+  const previous = await d.db.getOAuthTokens(studentId, 'google');
+  if (!json.refresh_token && !previous) return { ok: false, reason: 'no_refresh_token' };
   let who: { sub: string; email: string };
   try {
     who = checkIdToken(json.id_token ?? '', cfg.clientId);
@@ -87,13 +98,14 @@ export async function exchangeAndStore(d: GoogleDeps, studentId: string, code: s
     student_id: studentId,
     provider: 'google',
     scopes: [...granted],
-    enc_refresh_token: encrypt(cfg.key, json.refresh_token, aad),
+    // a new refresh token when Google sends one; otherwise keep the one already stored
+    enc_refresh_token: json.refresh_token ? encrypt(cfg.key, json.refresh_token, aad) : previous!.enc_refresh_token,
     enc_access_token: encrypt(cfg.key, json.access_token, aad),
     access_expires_at: new Date(Date.now() + (json.expires_in ?? 3600) * 1000).toISOString(),
     google_sub: who.sub,
     google_email: who.email,
   });
-  return { ok: true };
+  return { ok: true, scopes: [...granted] };
 }
 
 /** A valid access token for the student, refreshing when expired (or when force is set, after a 401). Server-side only. */

@@ -20,6 +20,9 @@ import { researchTools, type ResearchDeps } from './tools/research.js';
 import { formTools, type FormsDeps } from './tools/formTools.js';
 import { bundleTool } from './approvals/bundle.js';
 import { reminderTools, type RemindersDeps } from './tools/reminders.js';
+import { gmailDraftTools } from './tools/gmailDrafts.js';
+import type { GmailDeps } from './gmail/client.js';
+import { GMAIL_COMPOSE } from './oauth/google.js';
 import { ReminderScheduler } from './reminders/scheduler.js';
 import { parseQuiet } from './reminders/schedule.js';
 import { PHASE1_TOOLS } from './tools/phase1.js';
@@ -35,7 +38,7 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
     db: store,
     cfg: {
       clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!, redirectUri: env.GOOGLE_REDIRECT_URI!,
-      scopes: env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
+      scopes: [...env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), ...(env.GMAIL_DRAFTS_ENABLED ? [GMAIL_COMPOSE] : [])], key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
       connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES,
     },
   };
@@ -92,7 +95,7 @@ export const remindersDeps = (env: Env, sheets: SheetsDeps | null, now: () => Da
   sheets, leads: env.reminderLeads, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), maxActive: env.REMINDERS_PER_STUDENT_MAX, readMaxRows: env.SHEETS_READ_MAX_ROWS, now,
 });
 
-export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date };
+export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null };
 export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
   const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
   const tools: Tool[] = [
@@ -101,6 +104,10 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
     ...researchTools(x.research ?? researchDeps(env)),
     ...formTools(x.forms !== undefined ? x.forms : formsDeps(env, google, sheets)),
     ...reminderTools(remindersDeps(env, sheets, x.clock)),
+    ...gmailDraftTools({
+      gmail: x.gmail !== undefined ? x.gmail : google ? { google } : null, enabled: env.GMAIL_DRAFTS_ENABLED, dailyMax: env.GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX,
+      now: x.clock ?? (() => new Date()), sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS,
+    }),
   ];
   tools.push(bundleTool((name) => tools.find((t) => t.name === name)));
   return tools;

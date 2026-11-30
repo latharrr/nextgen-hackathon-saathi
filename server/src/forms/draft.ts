@@ -34,7 +34,7 @@ export const limitText = (l: Limit) => (l.maxWords ? `at most ${l.maxWords} word
 
 const norm = (s: string) => s.normalize('NFKC').toLowerCase();
 const sentences = (s: string) => s.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
-const FIRST_PERSON = /\b(I|I'm|I've|I'd|I'll|my|me)\b/;
+export const FIRST_PERSON = /\b(I|I'm|I've|I'd|I'll|my|me)\b/;
 const I_FORMS = new Set(['i', "i'm", "i've", "i'd", "i'll"]);
 /** Common words that start a sentence; capitalised there for grammar, not because they are names. */
 const STARTERS = new Set(
@@ -42,27 +42,24 @@ const STARTERS = new Set(
 );
 const CLAIM = /\b(?:I|I've|I have|I had)\s+(?:built|created|developed|made|worked|interned|led|won|published|designed|launched|managed|founded|organised|organized|taught|shipped|completed)\b\s+((?:[\w'&+#.-]+\s*){1,3})/gi;
 
-/** null when the draft is grounded and fits; otherwise the reasons, for the model to fix. */
-export function checkDraft(text: string, q: Question, corpus: string): string | null {
+/**
+ * The grounding check shared by form drafts and email drafts: every link, email, number, capitalised name and
+ * "I built / worked / interned ..." claim in `text` must appear in `corpus`. Returns what does not (empty = grounded).
+ * Lines and sentences both count as sentence starts; `starters` adds words allowed to start one (greetings, sign-offs).
+ */
+export function inventedIn(text: string, corpus: string, starters: ReadonlySet<string> = new Set()): string[] {
   const t = text.trim();
   const c = norm(corpus);
   const words = new Set(c.split(/[^\p{L}\p{N}'&+#.-]+/u).map((w) => w.replace(/^[.'-]+|[.'-]+$/g, '')).filter(Boolean));
-  const why: string[] = [];
-  const l = lengthLimit(q);
-  const ss = sentences(t);
-  if (t.length > l.maxChars) why.push(`longer than ${l.maxChars} characters`);
-  if (l.maxSentences && ss.length > l.maxSentences) why.push(`more than ${l.maxSentences} sentences`);
-  if (l.maxWords && t.split(/\s+/).length > l.maxWords) why.push(`more than ${l.maxWords} words`);
-  if (!FIRST_PERSON.test(t)) why.push("not in the student's voice (write in the first person)");
   const invented = new Set<string>();
   for (const m of t.matchAll(/https?:\/\/\S+|[\w.+-]+@[\w-]+\.[\w.]+/g)) if (!c.includes(norm(m[0].replace(/[.,;:)]+$/, '')))) invented.add(m[0]);
   for (const m of t.replace(/https?:\/\/\S+|[\w.+-]+@[\w-]+\.[\w.]+/g, ' ').matchAll(/\d+(?:[.,]\d+)*/g)) if (!c.includes(m[0])) invented.add(m[0]);
-  for (const s of ss) {
+  for (const s of t.split(/\n+/).flatMap(sentences)) {
     const tokens = s.match(/[\p{L}][\p{L}\p{N}'&+#.-]*/gu) ?? [];
     tokens.forEach((tok, i) => {
       const w = tok.replace(/[.'-]+$/, '');
       if (!/^\p{Lu}/u.test(w) || I_FORMS.has(norm(w))) return;
-      if (i === 0 && STARTERS.has(norm(w))) return;
+      if (i === 0 && (STARTERS.has(norm(w)) || starters.has(norm(w)))) return;
       if (!words.has(norm(w))) invented.add(w);
     });
   }
@@ -70,6 +67,20 @@ export function checkDraft(text: string, q: Question, corpus: string): string | 
     const claim = norm(m[0]).replace(/^(i|i've|i have|i had)\s+/, '').trim().replace(/[.,;:!?]+$/, '');
     if (!c.includes(claim)) invented.add(m[0].trim());
   }
-  if (invented.size) why.push(`states things that are not in the student's confirmed profile, their messages, the form or the job page/tracker row read this turn: ${[...invented].slice(0, 6).join(', ')}. Leave them out, or ask the student`);
+  return [...invented];
+}
+
+/** null when the draft is grounded and fits; otherwise the reasons, for the model to fix. */
+export function checkDraft(text: string, q: Question, corpus: string): string | null {
+  const t = text.trim();
+  const why: string[] = [];
+  const l = lengthLimit(q);
+  const ss = sentences(t);
+  if (t.length > l.maxChars) why.push(`longer than ${l.maxChars} characters`);
+  if (l.maxSentences && ss.length > l.maxSentences) why.push(`more than ${l.maxSentences} sentences`);
+  if (l.maxWords && t.split(/\s+/).length > l.maxWords) why.push(`more than ${l.maxWords} words`);
+  if (!FIRST_PERSON.test(t)) why.push("not in the student's voice (write in the first person)");
+  const invented = inventedIn(t, corpus);
+  if (invented.length) why.push(`states things that are not in the student's confirmed profile, their messages, the form or the job page/tracker row read this turn: ${invented.slice(0, 6).join(', ')}. Leave them out, or ask the student`);
   return why.length ? why.join('; ') : null;
 }

@@ -162,7 +162,7 @@ describe('oauth flow', () => {
     const deps = g.deps(h.store); // one deps object (one key) for both the exchange and the refresh
     const verifier = 'v'.repeat(64);
     g.challenges.add(createHash('sha256').update(verifier).digest('base64url'));
-    expect(await exchangeAndStore(deps, h.student.id, 'good-code', verifier)).toEqual({ ok: true });
+    expect(await exchangeAndStore(deps, h.student.id, 'good-code', verifier)).toMatchObject({ ok: true });
     const before = g.calls.length;
     expect(await getGoogleAccessToken(deps, h.student.id)).toBe('ya29.access-one-xxxxxxxx');
     expect(g.calls.length).toBe(before);
