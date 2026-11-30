@@ -11,6 +11,8 @@ export const LINES = {
   // approval cards (fixed copy from the Phase 2 spec)
   cardFooter: 'Reply with a button, or type yes / edit / no.',
   declined: "Okay, I won't do that.",
+  /** A plain "ok" / "thanks" right after a card was dismissed with No. */
+  declinedAck: 'Got it, nothing added.',
   editPrompt: 'What should I change?',
   expired: 'That request expired. I can ask again if you want.',
   alreadyHandled: 'That one is already handled.',
@@ -43,8 +45,8 @@ export const LINES = {
 /** First contact after a valid code: three short messages, sent in this order as separate WhatsApp messages. */
 export const WELCOME: readonly string[] = [
   "Hey, I'm Saathi. I do the boring part of college so you don't have to.",
-  `Deadlines, forms, emails to professors, "wait, what's due this week". Send me a photo of a notice or a screenshot and I'll read it. I'll nudge you before things are due.`,
-  "One rule: I never do anything without your tap. I show you a card, you hit Yes, then it happens.\n\nWhat's your first name, and what do you have due soon?",
+"Deadlines, forms, emails to professors, 'wait, what's due this week'. Send me a photo of a notice or a screenshot and I'll read it. I'll nudge you before things are due.",
+  "One rule: I never do anything without your tap. I show you a card, you hit Yes, then it happens. What's your first name, and what do you have due soon?",
 ];
 
 export const SIGNUP_LINES: readonly string[] = [LINES.invite, LINES.badCode, ...WELCOME];

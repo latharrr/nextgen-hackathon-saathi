@@ -126,6 +126,19 @@ describe('decision', () => {
     await press(h, a, 'yes');
     expect(last(h).body).toBe(LINES.alreadyHandled);
   });
+  it('"ok" or "thanks" right after a No gets one short fixed line, no model turn; elsewhere it goes to the model', async () => {
+    const h = await harness();
+    const a = await pendingCard(h);
+    await press(h, a, 'no');
+    const calls = h.stub.calls;
+    await say(h, 'ok');
+    expect(last(h).body).toBe(LINES.declinedAck);
+    expect(LINES.declinedAck).toBe('Got it, nothing added.');
+    await say(h, 'thanks!');
+    expect(h.stub.calls).toBeGreaterThan(calls); // the last message was no longer the No line
+    expect(last(h).body).not.toBe(LINES.declinedAck);
+    expect(JSON.stringify(LINES)).not.toMatch(/the system/i);
+  });
   it('crash after decide_approval, before the reply: retry executes once and replies once, no "already handled"', async () => {
     const h = await harness();
     const a = await pendingCard(h);

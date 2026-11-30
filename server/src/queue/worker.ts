@@ -17,6 +17,7 @@ import { MEDIA_LINES, voiceHeard } from '../media/copy.js';
 import type { VoiceOut } from '../voice/transcribe.js';
 
 export const FAILURE_CHUNK = 9999;
+const ACK = /^\s*(ok|okay|okk|k|cool|fine|alright|thanks|thank you|thanks a lot|thx|ty|ok thanks|okay thanks|ok thank you)[.!]*\s*$/i;
 const RETRY_DELAYS = [5, 30, 120];
 export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
 
@@ -197,6 +198,14 @@ export class Worker {
       }
     }
 
+    // "ok" / "thanks" right after a card was dismissed with No: one short fixed line, no model turn
+    if (ev.kind === 'text' && !fromTranscript && ACK.test(ev.text ?? '')) {
+      const lastOut = (await this.store.recentMessages(student.id, ev.waMessageId, 6)).filter((m) => m.direction === 'out').at(-1)?.body ?? null;
+      if (lastOut === LINES.declined) {
+        this.typing(job, ev.waMessageId);
+        return fixed(LINES.declinedAck);
+      }
+    }
     const day = istDay();
     const studentOk = await this.store.bumpDailyCounter(day, 'turn', student.id, this.cfg.STUDENT_DAILY_TURN_CAP);
     const globalOk = studentOk && (await this.store.bumpDailyCounter(day, 'turn', 'global', this.cfg.GLOBAL_DAILY_TURN_CAP));

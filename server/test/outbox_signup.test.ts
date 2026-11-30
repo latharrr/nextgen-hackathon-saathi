@@ -140,8 +140,8 @@ describe('welcome copy', () => {
   it('is the three fixed messages, no emojis, ending with the first-name question; all allowed as signup lines', () => {
     expect(WELCOME).toEqual([
       "Hey, I'm Saathi. I do the boring part of college so you don't have to.",
-      'Deadlines, forms, emails to professors, "wait, what\'s due this week". Send me a photo of a notice or a screenshot and I\'ll read it. I\'ll nudge you before things are due.',
-      "One rule: I never do anything without your tap. I show you a card, you hit Yes, then it happens.\n\nWhat's your first name, and what do you have due soon?",
+      "Deadlines, forms, emails to professors, 'wait, what's due this week'. Send me a photo of a notice or a screenshot and I'll read it. I'll nudge you before things are due.",
+      "One rule: I never do anything without your tap. I show you a card, you hit Yes, then it happens. What's your first name, and what do you have due soon?",
     ]);
     expect(WELCOME.join('')).not.toMatch(/\p{Extended_Pictographic}/u);
     for (const w of WELCOME) expect(SIGNUP_LINES).toContain(w);

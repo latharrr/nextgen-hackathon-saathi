@@ -73,6 +73,8 @@ describe('voice: the prompt', () => {
   it('tells the model not to riff on the clock, sleep or the hackathon (inside the Voice section)', () => {
     const voice = prompt.slice(prompt.indexOf('Voice:'), prompt.indexOf('Rules:'));
     expect(voice).toContain('- Never comment on the time of day, sleep, or the hackathon unless the student brings it up.');
+    expect(voice).toContain("- Never mention the time of day, the hour, or the student's feelings or relationships unless they bring it up first.");
+    expect(voice).toContain('- Never mention "the system" to the student.');
   });
   it('keeps every rule section and its key rules', () => {
     for (const s of [
