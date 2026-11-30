@@ -48,11 +48,34 @@ const RENDERERS: Record<string, Renderer> = {
     const more = (p.values as unknown[]).length > SHEET_ROWS_SHOWN || (p.values as unknown[]).some((row) => Array.isArray(row) && row.length > SHEET_COLS_SHOWN);
     return [`Change '${clean(a.canonical_payload.target ?? 'Google Sheet', 80)}', ${clean(p.sheet, 60)}!${clean(p.range, 20)} to:`, '```', ...cellLines(cells), ...(more ? ['(more cells not shown)'] : []), '```'].join('\n');
   },
+  submit_form: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (!Array.isArray(p.answers)) return genericRender(a);
+    const rows: [string, unknown][] = [...(typeof p.emailAddress === 'string' ? [['Email address', p.emailAddress] as [string, unknown]] : []), ...(p.answers as { title?: unknown; value?: unknown }[]).map((x) => [String(x.title ?? '?'), x.value] as [string, unknown])];
+    return [`Submit the form '${clean(a.canonical_payload.target ?? 'Google Form', 120)}' with these answers:`, '```', ...rows.map(([q, v]) => `${clean(q, 60)}: ${answerShown(v)}`), '```', 'Submits to docs.google.com'].join('\n');
+  },
+  bundle: (a) => {
+    const steps = obj(a.canonical_payload.payload).steps;
+    if (!Array.isArray(steps)) return genericRender(a);
+    const blocks = steps.map((s, k) => {
+      const st = obj(s);
+      const inner = (RENDERERS[String(st.tool)] ?? genericRender)({ ...a, tool: String(st.tool), canonical_payload: { tool: String(st.tool), action: String(st.action), target: (st.target as string | null) ?? null, payload: st.payload } });
+      return `Step ${k + 1} of ${steps.length}: ${inner}`;
+    });
+    return [`One Yes runs these ${steps.length} steps in order. If a step fails, the rest do not run.`, ...blocks].join('\n\n');
+  },
   sheet_forget: (a) => {
     const p = obj(a.canonical_payload.payload);
     return `Forget the sheet '${clean(p.alias, 40)}'${p.title ? ` (${clean(p.title, 80)})` : ''}? The sheet itself is not changed.`;
   },
 };
+
+const ANSWER_SHOWN = 60;
+/** Answers on the submit card: first 60 chars (the full value is what is hashed and sent), long ones with their length. */
+function answerShown(v: unknown): string {
+  const s = clean(Array.isArray(v) ? v.join(', ') : v, 5000);
+  return s.length > ANSWER_SHOWN ? `${s.slice(0, ANSWER_SHOWN)}... (${s.length} chars)` : s || '(empty)';
+}
 
 const SHEET_COLS_SHOWN = 8;
 const SHEET_ROWS_SHOWN = 6;

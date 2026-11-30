@@ -1,6 +1,7 @@
 /** Deterministic fake model for tests and the simulator. Exercises the real loop and dispatcher. */
 import { LINES } from '../../copy.js';
 import type { Turn } from '../transcript.js';
+import { stubForms } from './stubForms.js';
 import type { ModelRequest, ModelResponse, Provider } from '../types.js';
 
 /** The student's message for this turn: the newest user turn that carries text. */
@@ -28,6 +29,8 @@ export class StubProvider implements Provider {
       raw: list.map((c, i) => ({ type: 'tool_use', id: `stub_${n0}_${i}`, name: c.name, input: c.input })),
     });
     const said0 = lastUserText(req.turns);
+    const forms = stubForms(req.turns, req.system);
+    if (forms) return 'calls' in forms ? calls(forms.calls) : { ...base, text: forms.text, toolCalls: [], stop: 'end', raw: [] };
     // research: search -> fetch the top two -> answer from what was fetched, with a Sources block
     const search = results.find((r) => r.name === 'web_search');
     if (search) {

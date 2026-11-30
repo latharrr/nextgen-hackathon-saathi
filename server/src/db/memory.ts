@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -291,6 +291,9 @@ export class MemoryStore implements Store {
     a.consumed_at = now();
     return { id: a.id, student_id: a.student_id, tool: a.tool, status: 'consumed', payload_hash: a.payload_hash };
   }
+  async consumedWithoutResult(id: string, studentId: string, tool: string, payloadHash: string) {
+    return this.approvals.some((x) => x.id === id && x.student_id === studentId && x.tool === tool && x.payload_hash === payloadHash && x.status === 'consumed' && x.result === null);
+  }
   async setApprovalResult(id: string, studentId: string, result: unknown) {
     const a = this.approvals.find((x) => x.id === id && x.student_id === studentId);
     if (a) a.result = result;
@@ -389,5 +392,73 @@ export class MemoryStore implements Store {
     if (i < 0) return false;
     this.sheets.splice(i, 1);
     return true;
+  }
+
+  forms: (FormRow & { student_id: string; created_at: number })[] = [];
+  submissions: FormSubmission[] = [];
+  async saveForm(studentId: string, f: Omit<FormRow, 'updated_at'>) {
+    const row = this.forms.find((x) => x.student_id === studentId && x.alias === f.alias);
+    const updated_at = new Date().toISOString();
+    if (row) Object.assign(row, f, { updated_at, created_at: Date.now() });
+    else this.forms.push({ ...f, student_id: studentId, updated_at, created_at: Date.now() });
+    return { replaced: !!row };
+  }
+  private formOut = (r: FormRow & { student_id: string; created_at: number }): FormRow => {
+    const { student_id: _s, created_at: _c, ...rest } = r;
+    return { ...rest };
+  };
+  async getFormByAlias(studentId: string, alias: string) {
+    const r = this.forms.find((x) => x.student_id === studentId && x.alias === alias);
+    return r ? this.formOut(r) : null;
+  }
+  async getFormByPublicId(studentId: string, publicId: string) {
+    const r = this.forms.filter((x) => x.student_id === studentId && x.form_public_id === publicId).sort((a, b) => b.created_at - a.created_at)[0];
+    return r ? this.formOut(r) : null;
+  }
+  async listForms(studentId: string) {
+    return this.forms.filter((x) => x.student_id === studentId).map(this.formOut).sort((a, b) => a.alias.localeCompare(b.alias));
+  }
+  async deleteForm(studentId: string, alias: string) {
+    const i = this.forms.findIndex((x) => x.student_id === studentId && x.alias === alias);
+    if (i < 0) return false;
+    this.forms.splice(i, 1);
+    return true;
+  }
+  private newSubmission(studentId: string, s: SubmissionInsert): FormSubmission {
+    const at = new Date(Date.now() + this.submissions.length).toISOString(); // strictly increasing, for "latest"
+    return { id: randomUUID(), student_id: studentId, confirmation_text: null, verified_row: null, response_rows_before: null, answers_enc: null, answers_expires_at: null, created_at: at, ...s };
+  }
+  async beginSubmission(studentId: string, s: SubmissionInsert & { approval_id: string }) {
+    const existing = this.submissions.find((x) => x.approval_id === s.approval_id && x.student_id === studentId);
+    if (existing) return { row: { ...existing }, created: false };
+    const row = this.newSubmission(studentId, s);
+    this.submissions.push(row);
+    return { row: { ...row }, created: true };
+  }
+  async insertHandover(studentId: string, s: SubmissionInsert) {
+    const row = this.newSubmission(studentId, s);
+    this.submissions.push(row);
+    return { ...row };
+  }
+  async finishSubmission(id: string, studentId: string, patch: SubmissionPatch) {
+    const r = this.submissions.find((x) => x.id === id && x.student_id === studentId);
+    if (r) Object.assign(r, patch);
+  }
+  async latestHandover(studentId: string, publicId: string | null) {
+    const r = this.submissions
+      .filter((x) => x.student_id === studentId && x.status === 'handed_over' && (!publicId || x.form_public_id === publicId))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    return r ? { ...r } : null;
+  }
+  async purgeExpiredFormAnswers() {
+    let n = 0;
+    for (const r of this.submissions) {
+      if (r.answers_enc && r.answers_expires_at && Date.parse(r.answers_expires_at) <= Date.now()) {
+        r.answers_enc = null;
+        r.answers_expires_at = null;
+        n++;
+      }
+    }
+    return n;
   }
 }

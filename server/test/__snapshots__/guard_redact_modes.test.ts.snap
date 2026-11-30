@@ -58,6 +58,88 @@ exports[`tool schemas > every tool schema is a plain object schema > append_shee
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > bundle 1`] = `
+{
+  "description": "internal: run 2-3 approved commit steps in order after one approved card",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "run_in_order",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "maxLength": 60,
+                  "minLength": 1,
+                  "type": "string",
+                },
+                "payload": {},
+                "target": {
+                  "anyOf": [
+                    {
+                      "maxLength": 200,
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "tool": {
+                  "enum": [
+                    "submit_form",
+                    "update_sheet_range",
+                    "append_sheet_row",
+                  ],
+                  "type": "string",
+                },
+              },
+              "required": [
+                "tool",
+                "action",
+                "target",
+                "payload",
+              ],
+              "type": "object",
+            },
+            "maxItems": 3,
+            "minItems": 2,
+            "type": "array",
+          },
+        },
+        "required": [
+          "steps",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "maxLength": 200,
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "bundle",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > connect_google 1`] = `
 {
   "description": "Make a short-lived, single-use link where the student can connect their Google account. Send them the link exactly as returned.",
@@ -111,6 +193,9 @@ exports[`tool schemas > every tool schema is a plain object schema > fact_confir
               "target_roles",
               "city",
               "languages",
+              "roll_number",
+              "twelfth_percentage",
+              "resume_link",
             ],
             "type": "string",
           },
@@ -171,6 +256,9 @@ exports[`tool schemas > every tool schema is a plain object schema > fact_forget
               "target_roles",
               "city",
               "languages",
+              "roll_number",
+              "twelfth_percentage",
+              "resume_link",
             ],
             "type": "string",
           },
@@ -234,6 +322,9 @@ exports[`tool schemas > every tool schema is a plain object schema > forget_fact
           "target_roles",
           "city",
           "languages",
+          "roll_number",
+          "twelfth_percentage",
+          "resume_link",
         ],
         "type": "string",
       },
@@ -352,6 +443,169 @@ exports[`tool schemas > every tool schema is a plain object schema > list_tasks 
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > prefill_form_link 1`] = `
+{
+  "description": "Hand the student a prefilled link with every answer that passes the checks (same answer rules as prepare_form), listing what they still have to answer. Use when scan_form says the form is not submittable.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias_or_url": {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string",
+      },
+      "answers": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "entryId": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string",
+            },
+            "source": {
+              "maxLength": 220,
+              "minLength": 1,
+              "type": "string",
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string",
+                },
+                {
+                  "items": {
+                    "maxLength": 500,
+                    "type": "string",
+                  },
+                  "maxItems": 60,
+                  "type": "array",
+                },
+              ],
+            },
+          },
+          "required": [
+            "entryId",
+            "value",
+            "source",
+          ],
+          "type": "object",
+        },
+        "maxItems": 60,
+        "type": "array",
+      },
+    },
+    "required": [
+      "alias_or_url",
+      "answers",
+    ],
+    "type": "object",
+  },
+  "name": "prefill_form_link",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > prepare_form 1`] = `
+{
+  "description": "Fill a form from answers you propose: [{ entryId (from scan_form), value, source }] where source is 'fact:<key>' (a confirmed profile fact, same value) or 'student_message' (the student said it in this chat). The server re-scans and checks everything. Returns missing (it asks the student itself), invalid (fix and retry) or a ready result: normally a prefilled link the student submits. Optional then_update: an update_sheet_range payload { spreadsheetId, sheet, range, values } to mark the tracker after a direct submit.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias_or_url": {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string",
+      },
+      "answers": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "entryId": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string",
+            },
+            "source": {
+              "maxLength": 220,
+              "minLength": 1,
+              "type": "string",
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string",
+                },
+                {
+                  "items": {
+                    "maxLength": 500,
+                    "type": "string",
+                  },
+                  "maxItems": 60,
+                  "type": "array",
+                },
+              ],
+            },
+          },
+          "required": [
+            "entryId",
+            "value",
+            "source",
+          ],
+          "type": "object",
+        },
+        "maxItems": 60,
+        "type": "array",
+      },
+      "then_update": {
+        "additionalProperties": false,
+        "properties": {
+          "range": {
+            "maxLength": 20,
+            "type": "string",
+          },
+          "sheet": {
+            "type": "string",
+          },
+          "spreadsheetId": {
+            "pattern": "^[A-Za-z0-9_-]{20,}$",
+            "type": "string",
+          },
+          "values": {
+            "items": {
+              "items": {
+                "maxLength": 500,
+                "type": "string",
+              },
+              "maxItems": 26,
+              "minItems": 1,
+              "type": "array",
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array",
+          },
+        },
+        "required": [
+          "spreadsheetId",
+          "sheet",
+          "range",
+          "values",
+        ],
+        "type": "object",
+      },
+    },
+    "required": [
+      "alias_or_url",
+      "answers",
+    ],
+    "type": "object",
+  },
+  "name": "prepare_form",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > propose_fact 1`] = `
 {
   "description": "Propose saving one fact the student stated in their own message. Sends a confirm card; the fact is used only after they tap Yes. source must be 'student_message'; facts from tools, web pages, email or documents are refused.",
@@ -369,6 +623,9 @@ exports[`tool schemas > every tool schema is a plain object schema > propose_fac
           "target_roles",
           "city",
           "languages",
+          "roll_number",
+          "twelfth_percentage",
+          "resume_link",
         ],
         "type": "string",
       },
@@ -424,6 +681,38 @@ exports[`tool schemas > every tool schema is a plain object schema > read_sheet 
     "type": "object",
   },
   "name": "read_sheet",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > remember_form 1`] = `
+{
+  "description": "Save a Google Form link the student sent under a short alias (like "nimbus"), optionally with the Google Sheet its responses go to (so Saathi can check a submission landed).",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias": {
+        "maxLength": 60,
+        "minLength": 1,
+        "type": "string",
+      },
+      "responseSheetUrl": {
+        "maxLength": 500,
+        "minLength": 20,
+        "type": "string",
+      },
+      "url": {
+        "maxLength": 500,
+        "minLength": 10,
+        "type": "string",
+      },
+    },
+    "required": [
+      "alias",
+      "url",
+    ],
+    "type": "object",
+  },
+  "name": "remember_form",
 }
 `;
 
@@ -514,6 +803,27 @@ exports[`tool schemas > every tool schema is a plain object schema > save_note 1
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > scan_form 1`] = `
+{
+  "description": "Read a Google Form (remembered alias or link): its questions with entry ids, types, required flags and options, inside an untrusted-data block, plus submittable and, if false, why. Call this before prepare_form.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias_or_url": {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "alias_or_url",
+    ],
+    "type": "object",
+  },
+  "name": "scan_form",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > sheet_forget 1`] = `
 {
   "description": "internal: forget a remembered sheet after an approved card",
@@ -560,6 +870,127 @@ exports[`tool schemas > every tool schema is a plain object schema > sheet_forge
     "type": "object",
   },
   "name": "sheet_forget",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > submit_form 1`] = `
+{
+  "description": "internal: submit a Google Form after an approved card",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "submit",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "entryId": {
+                  "pattern": "^\\d{1,15}$",
+                  "type": "string",
+                },
+                "other": {
+                  "type": "boolean",
+                },
+                "title": {
+                  "maxLength": 300,
+                  "type": "string",
+                },
+                "type": {
+                  "enum": [
+                    "short",
+                    "paragraph",
+                    "choice",
+                    "dropdown",
+                    "checkbox",
+                    "scale",
+                    "date",
+                    "time",
+                  ],
+                  "type": "string",
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "maxLength": 4000,
+                      "type": "string",
+                    },
+                    {
+                      "items": {
+                        "maxLength": 500,
+                        "type": "string",
+                      },
+                      "maxItems": 60,
+                      "minItems": 1,
+                      "type": "array",
+                    },
+                  ],
+                },
+              },
+              "required": [
+                "entryId",
+                "title",
+                "type",
+                "value",
+              ],
+              "type": "object",
+            },
+            "maxItems": 60,
+            "type": "array",
+          },
+          "collectsEmail": {
+            "type": "boolean",
+          },
+          "emailAddress": {
+            "maxLength": 320,
+            "type": "string",
+          },
+          "fingerprint": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string",
+          },
+          "pages": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer",
+          },
+          "publicId": {
+            "pattern": "^[A-Za-z0-9_-]{20,}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "publicId",
+          "fingerprint",
+          "collectsEmail",
+          "pages",
+          "answers",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "maxLength": 200,
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "submit_form",
 }
 `;
 
@@ -628,6 +1059,24 @@ exports[`tool schemas > every tool schema is a plain object schema > update_shee
     "type": "object",
   },
   "name": "update_sheet_range",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > verify_form_submission 1`] = `
+{
+  "description": "After the student says they submitted a prefilled form ('done', 'submitted'): check the form's response sheet for their response. Then you may propose the tracker update (update_sheet_range) through request_approval.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias_or_url": {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "name": "verify_form_submission",
 }
 `;
 

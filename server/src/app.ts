@@ -17,6 +17,8 @@ import { googleTools } from './tools/googleTools.js';
 import { sheetTools } from './tools/sheetTools.js';
 import type { SheetsDeps } from './sheets/client.js';
 import { researchTools, type ResearchDeps } from './tools/research.js';
+import { formTools, type FormsDeps } from './tools/formTools.js';
+import { bundleTool } from './approvals/bundle.js';
 import { PHASE1_TOOLS } from './tools/phase1.js';
 import { PROFILE_TOOLS } from './tools/phase2.js';
 import { Dispatcher, type Tool } from './tools/registry.js';
@@ -72,14 +74,29 @@ export const researchDeps = (env: Env, log?: Log): ResearchDeps => ({
   search: { provider: env.SEARCH_PROVIDER, baseUrl: env.SEARCH_BASE_URL, timeoutMs: env.SEARCH_TIMEOUT_MS, maxResults: env.SEARCH_MAX_RESULTS, log },
   fetch: { timeoutMs: env.FETCH_TIMEOUT_MS, maxBytes: env.FETCH_MAX_BYTES, maxRedirects: env.FETCH_MAX_REDIRECTS, maxChars: 12_000 },
   dailyCap: env.RESEARCH_DAILY_CAP,
+  formsBase: env.GOOGLE_FORMS_BASE_URL,
 });
 
-export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps };
-export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => [
-  ...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google),
-  ...sheetTools(x.sheets !== undefined ? x.sheets : sheetsDeps(env, google), sheetsCfg(env)),
-  ...researchTools(x.research ?? researchDeps(env)),
-];
+export const formsDeps = (env: Env, google: GoogleDeps | null, sheets: SheetsDeps | null, log?: Log): FormsDeps => ({
+  baseUrl: env.GOOGLE_FORMS_BASE_URL, shortLinkBase: 'https://forms.gle',
+  fetch: { timeoutMs: env.FETCH_TIMEOUT_MS, maxBytes: env.FETCH_MAX_BYTES, maxRedirects: env.FETCH_MAX_REDIRECTS, maxChars: 100 },
+  maxQuestions: env.FORMS_MAX_QUESTIONS, submitTimeoutMs: env.FORMS_SUBMIT_TIMEOUT_MS, verifyPollMs: env.FORMS_VERIFY_POLL_MS, pollEveryMs: 2000,
+  directSubmit: env.FORMS_DIRECT_SUBMIT, allowlist: env.formsAllowlist, submitDailyCap: env.FORMS_SUBMIT_DAILY_CAP,
+  sheets, key: google?.cfg.key ?? null, log,
+});
+
+export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null };
+export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
+  const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
+  const tools: Tool[] = [
+    ...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google),
+    ...sheetTools(sheets, sheetsCfg(env)),
+    ...researchTools(x.research ?? researchDeps(env)),
+    ...formTools(x.forms !== undefined ? x.forms : formsDeps(env, google, sheets)),
+  ];
+  tools.push(bundleTool((name) => tools.find((t) => t.name === name)));
+  return tools;
+};
 
 export function buildRuntime(
   env: Env,
@@ -91,7 +108,7 @@ export function buildRuntime(
   const sender = o.sender ?? makeSender(env, store);
   const router = new ModelRouter(providers.primary, providers.fallback, store, log);
   const google = o.google !== undefined ? o.google : makeGoogle(env, store);
-  const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log) }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
+  const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log), forms: formsDeps(env, google, sheetsDeps(env, google, log), log) }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
   const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS };
   const worker = new Worker(store, env, { runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
   const outbox = new OutboxSender(store, sender, log);

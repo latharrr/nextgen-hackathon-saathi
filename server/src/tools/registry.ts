@@ -19,9 +19,15 @@ export type ToolCtx = {
   waMessageId: string;
   /** Creates a pending approval (server computes the hash). Bound to this call's job_id:seq and the edit being answered, if any. */
   requestApproval(r: ApprovalRequest): Promise<{ ok: true; approvalId: string; ref: string } | { ok: false; error: string }>;
+  /** Only for tools with runsSteps (the bundle), on the approved path: run step k (a commit tool) under the bundle's consumed approval, replay-cached at its own seq. */
+  runStep?(k: number, call: { name: string; input: unknown }): Promise<ToolResult>;
 };
 /** approvalId set = this call produced a card; the loop stops and the card is sent. */
-export type ToolResult = { ok: boolean; data: unknown; proof?: unknown; error?: string; deduplicated?: boolean; replayed?: boolean; approvalId?: string };
+/**
+ * reply: fixed text for the student (a link, a verification line). The loop sends it instead of model wording.
+ * endTurn: stop the turn right after this result (the reply is the whole answer).
+ */
+export type ToolResult = { ok: boolean; data: unknown; proof?: unknown; error?: string; deduplicated?: boolean; replayed?: boolean; approvalId?: string; reply?: string; endTurn?: boolean };
 export type RunBase = { studentId: string; signal: AbortSignal; origin?: Origin; waMessageId?: string; editOf?: string | null };
 
 export interface Tool<I = unknown> {
@@ -34,6 +40,15 @@ export interface Tool<I = unknown> {
   audit?(input: unknown, result: ToolResult): { input: string; result: string };
   /** Result size cap in bytes (default 8 KB). */
   resultCap?: number;
+  /** Own timeout (default TOOL_TIMEOUT_MS): a form submit plus its read-back takes longer than a normal tool. */
+  timeoutMs?: number;
+  /**
+   * Commit tools that are crash-safe on their own (form submit: one submission row per approval; bundle: per-step
+   * replay). A retried job may re-enter them when the approval was consumed but no result was recorded.
+   */
+  resumable?: boolean;
+  /** The bundle: gets ctx.runStep. */
+  runsSteps?: boolean;
   /** Commit tools only: may the model ask for it through request_approval? Internal ones (facts, disconnect) are reached only via their draft tools. */
   requestable?: boolean;
   /** Deterministic proof line for the student after an approved run. */
@@ -45,7 +60,7 @@ export interface Tool<I = unknown> {
    * card and the hash then show exactly what will run), set the card target, or refuse the request.
    */
   prepare?(ctx: { db: Store; studentId: string }, req: { target: string | null; payload: unknown }): Promise<{ ok: true; payload: unknown; target: string | null } | { ok: false; error: string }>;
-  run(ctx: ToolCtx, input: I): Promise<{ ok: boolean; data: unknown; proof?: unknown; error?: string; approvalId?: string }>;
+  run(ctx: ToolCtx, input: I): Promise<{ ok: boolean; data: unknown; proof?: unknown; error?: string; approvalId?: string; reply?: string; endTurn?: boolean }>;
 }
 export type ApprovalCfg = { ttlMinutes: number; maxPending: number };
 export type ToolDef = { name: string; description: string; input_schema: { type: 'object'; [k: string]: unknown } };
@@ -56,7 +71,7 @@ export const inputHash = (input: unknown) => createHash('sha256').update(canonic
 
 function capResult(r: ToolResult, cap = RESULT_CAP): ToolResult {
   const s = JSON.stringify(r);
-  return s.length <= cap ? r : { ok: r.ok, data: `${s.slice(0, cap)}… (truncated)`, error: r.error };
+  return s.length <= cap ? r : { ok: r.ok, data: `${s.slice(0, cap)}… (truncated)`, error: r.error, approvalId: r.approvalId, reply: r.reply, endTurn: r.endTurn };
 }
 
 export function toolDef(t: Tool): ToolDef {
@@ -64,6 +79,8 @@ export function toolDef(t: Tool): ToolDef {
   if (schema.type !== 'object') throw new Error(`tool ${t.name}: input schema must be an object`);
   return { name: t.name, description: t.description, input_schema: schema as ToolDef['input_schema'] };
 }
+
+export const STEP_SEQ_BASE = 100; // bundle step k runs at seq 100 + k of the decision job (seq 0 is the bundle itself)
 
 export class Dispatcher {
   private tools = new Map<string, Tool>();
@@ -105,7 +122,7 @@ export class Dispatcher {
         result = { ok: false, data: null, error: `invalid input: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ').slice(0, 200)}` };
         errorCode = 'invalid_input';
       } else {
-        const guard = tool.level === 'commit' ? await this.consume(base.studentId, tool.name, parsed.data as CommitInput) : { ok: true as const };
+        const guard = tool.level === 'commit' ? await this.consume(base.studentId, tool, parsed.data as CommitInput) : { ok: true as const };
         if (!guard.ok) {
           result = { ok: false, data: null, error: 'approval_required' };
           errorCode = 'approval_required';
@@ -113,6 +130,7 @@ export class Dispatcher {
           const ctx: ToolCtx = {
             studentId: base.studentId, jobId, seq, signal: base.signal, idempotencyKey: `${jobId}:${seq}`, db: this.db, waMessageId: base.waMessageId ?? '',
             requestApproval: (r) => createApprovalRequest(this.db, this.approvals, this.tools, { ...r, studentId: base.studentId, idempotencyKey: `${jobId}:${seq}`, supersedesId: base.editOf ?? null }),
+            ...(tool.runsSteps ? { runStep: (k: number, c: { name: string; input: unknown }) => this.runStep(base, jobId, k, c) } : {}),
           };
           result = await this.execute(tool, parsed.data, ctx);
           if (!result.ok) errorCode = result.error ?? 'tool_failed';
@@ -121,23 +139,51 @@ export class Dispatcher {
       }
     }
 
-    result = capResult(result, tool?.resultCap);
-    const stored = JSON.parse(redactSecrets(result)) as ToolResult; // secrets out, spreadsheet/form ids kept so a replay targets the same thing
-    await this.db.saveToolExecution(jobId, base.studentId, { seq, tool: call.name, input_hash: inputHash(call.input), level: tool?.level ?? 'read', result: stored, ok: result.ok });
-    const custom = tool?.audit?.(call.input, result);
-    await this.db.insertAudit({
-      student_id: base.studentId, job_id: jobId, tool: call.name, level: tool?.level ?? 'read',
-      input_summary: custom ? summarize(custom.input) : summarize(call.input), result_summary: custom ? summarize(custom.result) : summarize(result.ok ? result.proof ?? result.data : result.error),
-      ok: result.ok, duration_ms: Date.now() - started, error_code: errorCode,
-    });
+    result = await this.record(base.studentId, jobId, seq, tool, call, result, started, errorCode);
     return { result, seq };
   }
 
+  private async record(studentId: string, jobId: number, seq: number, tool: Tool | undefined, call: { name: string; input: unknown }, r: ToolResult, started: number, errorCode: string | null) {
+    const result = capResult(r, tool?.resultCap);
+    const stored = JSON.parse(redactSecrets(result)) as ToolResult; // secrets out, spreadsheet/form ids kept so a replay targets the same thing
+    await this.db.saveToolExecution(jobId, studentId, { seq, tool: call.name, input_hash: inputHash(call.input), level: tool?.level ?? 'read', result: stored, ok: result.ok });
+    const custom = tool?.audit?.(call.input, result);
+    await this.db.insertAudit({
+      student_id: studentId, job_id: jobId, tool: call.name, level: tool?.level ?? 'read',
+      input_summary: custom ? summarize(custom.input) : summarize(call.input), result_summary: custom ? summarize(custom.result) : summarize(result.ok ? result.proof ?? result.data : result.error),
+      ok: result.ok, duration_ms: Date.now() - started, error_code: errorCode,
+    });
+    return result;
+  }
+
+  /** A bundle step: the bundle's approval was consumed once by the guard; each step replays from its own seq on a retry. */
+  private async runStep(base: RunBase, jobId: number, k: number, call: { name: string; input: unknown }): Promise<ToolResult> {
+    const seq = STEP_SEQ_BASE + k;
+    const rec = await this.db.getToolExecution(jobId, seq);
+    if (rec && rec.tool === call.name && rec.input_hash === inputHash(call.input)) return { ...(rec.result as ToolResult), replayed: true };
+    const tool = this.tools.get(call.name);
+    const started = Date.now();
+    let result: ToolResult;
+    if (!tool || tool.level !== 'commit' || tool.runsSteps) result = { ok: false, data: null, error: `step tool ${call.name} not allowed` };
+    else {
+      const parsed = tool.input.safeParse(call.input);
+      result = !parsed.success
+        ? { ok: false, data: null, error: `invalid step input: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ').slice(0, 200)}` }
+        : await this.execute(tool, parsed.data, {
+            studentId: base.studentId, jobId, seq, signal: base.signal, idempotencyKey: `${jobId}:${seq}`, db: this.db, waMessageId: base.waMessageId ?? '',
+            requestApproval: async () => ({ ok: false, error: 'a bundle step cannot ask for approval' }),
+          });
+    }
+    return this.record(base.studentId, jobId, seq, tool, call, result, started, result.ok ? null : result.error ?? 'tool_failed');
+  }
+
   /** Atomic consume before execution. Any error (including DB down) refuses. */
-  private async consume(studentId: string, tool: string, input: CommitInput): Promise<{ ok: boolean }> {
+  private async consume(studentId: string, tool: Tool, input: CommitInput): Promise<{ ok: boolean }> {
     try {
-      const hash = payloadHash(tool, { action: input.action, target: input.target, payload: input.payload });
-      return { ok: !!(await this.db.consumeApproval(input.approvalId, studentId, tool, hash)) };
+      const hash = payloadHash(tool.name, { action: input.action, target: input.target, payload: input.payload });
+      if (await this.db.consumeApproval(input.approvalId, studentId, tool.name, hash)) return { ok: true };
+      // crash-safe tools only: consumed by an earlier attempt that never recorded a result
+      return { ok: !!tool.resumable && (await this.db.consumedWithoutResult(input.approvalId, studentId, tool.name, hash)) };
     } catch {
       return { ok: false };
     }
@@ -153,7 +199,7 @@ export class Dispatcher {
         timer = setTimeout(() => {
           ac.abort();
           rej(new Error('tool timeout'));
-        }, this.timeoutMs);
+        }, tool.timeoutMs ?? this.timeoutMs);
       });
       return await Promise.race([tool.run({ ...ctx, signal: ac.signal }, input), timeout]);
     } catch (e) {

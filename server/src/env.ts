@@ -81,6 +81,15 @@ const schema = z
     SHEETS_READ_MAX_CHARS: int(6000),
     SHEETS_WRITE_DAILY_CAP: int(20),
     GOOGLE_SHEETS_BASE_URL: z.string().url().default('https://sheets.googleapis.com'),
+
+    // Phase 4: Google Forms (unofficial formResponse route; direct submit off unless flagged AND allow-listed)
+    FORMS_SUBMIT_TIMEOUT_MS: int(15000),
+    FORMS_VERIFY_POLL_MS: int(12000),
+    FORMS_SUBMIT_DAILY_CAP: int(15),
+    FORMS_MAX_QUESTIONS: int(40),
+    GOOGLE_FORMS_BASE_URL: z.string().url().default('https://docs.google.com'),
+    FORMS_DIRECT_SUBMIT: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    FORMS_DIRECT_SUBMIT_ALLOWLIST: opt,
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -104,9 +113,11 @@ const schema = z
       need(!e.GOOGLE_REDIRECT_URI || /^https?:\/\//.test(e.GOOGLE_REDIRECT_URI), 'GOOGLE_REDIRECT_URI', 'must be an absolute URL');
     }
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
+    need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
+    for (const id of csv(e.FORMS_DIRECT_SUBMIT_ALLOWLIST)) need(/^[A-Za-z0-9_-]{20,}$/.test(id), 'FORMS_DIRECT_SUBMIT_ALLOWLIST', 'every entry must be a form public id (the part after /forms/d/e/)');
   });
 
-export type Env = z.infer<typeof schema> & { allowedPhones: string[]; googleOn: boolean };
+export type Env = z.infer<typeof schema> & { allowedPhones: string[]; googleOn: boolean; formsAllowlist: string[] };
 
 /** Throws with variable NAMES only, never values. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -117,7 +128,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   const e = r.data;
   // The Coarena variables are still parsed so old .env files boot, but nothing reads them: Claude is the only model.
-  return { ...e, allowedPhones: csv(e.ALLOWED_PHONES), googleOn: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REDIRECT_URI) };
+  return { ...e, allowedPhones: csv(e.ALLOWED_PHONES), formsAllowlist: csv(e.FORMS_DIRECT_SUBMIT_ALLOWLIST), googleOn: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REDIRECT_URI) };
 }
 
 export function configSummary(e: Env): Record<string, string | number | boolean> {
@@ -132,6 +143,8 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     GOOGLE_CONNECT: e.googleOn ? `on (${e.GOOGLE_SCOPES})` : 'off',
     GOOGLE_SCOPES_include_sheets: set(e.GOOGLE_SCOPES.split(/\s+/).includes('https://www.googleapis.com/auth/spreadsheets')),
     SEARCH_PROVIDER: e.SEARCH_PROVIDER,
+    FORMS_DIRECT_SUBMIT: e.FORMS_DIRECT_SUBMIT ? `on for ${e.formsAllowlist.length} form(s)` : 'off (prefilled links only)',
+    WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),
     ANTHROPIC_API_KEY_set: set(e.ANTHROPIC_API_KEY),

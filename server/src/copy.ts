@@ -27,6 +27,14 @@ export const LINES = {
   sheetLinkNeeded: 'Send me the Google Sheets link.',
   sheetsReconnect: "I need new Google permission for Sheets. Say 'connect google' and we'll set it up again.",
   sheetUncertain: "I'm not sure that landed. Check the sheet before I try again.",
+  // forms (fixed copy from the Phase 4 spec)
+  formLinkNeeded: 'Send me the Google Form link.',
+  formMissingPrefix: 'One thing I need for this form:',
+  formChanged: "That form changed since I showed you the card. I'll prepare it again.",
+  formHandover: "I can't submit this one myself. Here's a link with your answers filled in. Check it and press Submit:",
+  formPrefill: "Your answers are ready. Open this, check them, and press Submit. Tell me 'done' after:",
+  formUncertain: "I'm not sure that went through. Check the form's responses before I try again.",
+  formNoResponseSheet: "I can't check this form's responses myself (no response sheet is linked). Did Google show you 'Your response has been recorded'?",
 } as const;
 
 export const SIGNUP_LINES: readonly string[] = [LINES.invite, LINES.badCode, LINES.welcome];
@@ -34,3 +42,9 @@ export const SIGNUP_LINES: readonly string[] = [LINES.invite, LINES.badCode, LIN
 export const sheetSaved = (alias: string) => `Saved '${alias}'. I can read it whenever you ask.`;
 export const sheetAppended = (title: string, row: number, values: string) => `Done. Added to '${title}' row ${row}: ${values}.`;
 export const sheetUpdated = (title: string, range: string, before: string, after: string) => `Done. Updated '${title}' ${range}: ${before} -> ${after}.`;
+
+export const formManualVerified = (n: number, sheet: string) => `Got it. Response row ${n} in '${sheet}' matches what we prepared.`;
+export const formManualNotFound = (sheet: string) => `I don't see your response in '${sheet}' yet. It can take a minute. Say 'done' again to recheck.`;
+export const formSubmittedVerified = (form: string, n: number, sheet: string) => `Done. Submitted '${form}'. Response row ${n} in '${sheet}' matches.`;
+export const formSubmittedConfirmed = (form: string, text: string) => `Done. Submitted '${form}'. Google showed: "${text}".`;
+export const bundlePartial = (k: number, n: number, reason: string, done: string) => `Step ${k} of ${n} failed: ${reason}. I stopped there. Steps before it are done: ${done}.`;

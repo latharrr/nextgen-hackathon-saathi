@@ -3,12 +3,14 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
 const toBytea = (b: Buffer) => `\\x${b.toString('hex')}`;
 const fromBytea = (s: string | null) => (s ? Buffer.from(s.replace(/^\\x/, ''), 'hex') : null);
+const FORM_COLS = 'alias, form_public_id, title, response_sheet_id, response_sheet_name, updated_at';
+const SUB_COLS = 'id, student_id, approval_id, job_id, form_public_id, fingerprint, answers_hash, status, confirmation_text, verified_row, response_rows_before, answers_enc, answers_expires_at, created_at';
 const APPROVAL_COLS = 'id, student_id, tool, action, target, canonical_payload, payload_hash, status, kind, expires_at, created_at, supersedes_id, decision, edit_state, edit_text';
 
 type Res<T> = { data: T | null; error: { message: string } | null };
@@ -177,6 +179,10 @@ export class SupabaseStore implements Store {
     const rows = await this.rpc<Approval[]>('consume_approval', { p_id: id, p_student: studentId, p_tool: tool, p_hash: payloadHash });
     return rows?.[0] ?? null;
   }
+  async consumedWithoutResult(id: string, studentId: string, tool: string, payloadHash: string) {
+    const r = must(await this.db.from('approvals').select('id').eq('id', id).eq('student_id', studentId).eq('tool', tool).eq('payload_hash', payloadHash).eq('status', 'consumed').is('result', null).maybeSingle(), 'consumedWithoutResult');
+    return !!r;
+  }
   async setApprovalResult(id: string, studentId: string, result: unknown) {
     must(await this.db.from('approvals').update({ result }).eq('id', id).eq('student_id', studentId), 'setApprovalResult');
   }
@@ -261,5 +267,49 @@ export class SupabaseStore implements Store {
   }
   async deleteSheet(studentId: string, alias: string) {
     return (must(await this.db.from('student_sheets').delete().eq('student_id', studentId).eq('alias', alias).select('id'), 'deleteSheet') as unknown[]).length > 0;
+  }
+
+  async saveForm(studentId: string, f: Omit<FormRow, 'updated_at'>) {
+    const before = await this.getFormByAlias(studentId, f.alias);
+    must(await this.db.from('student_forms').upsert({ student_id: studentId, ...f, updated_at: new Date().toISOString() }, { onConflict: 'student_id,alias' }), 'saveForm');
+    return { replaced: !!before };
+  }
+  async getFormByAlias(studentId: string, alias: string) {
+    return must(await this.db.from('student_forms').select(FORM_COLS).eq('student_id', studentId).eq('alias', alias).maybeSingle(), 'getFormByAlias') as FormRow | null;
+  }
+  async getFormByPublicId(studentId: string, publicId: string) {
+    return must(await this.db.from('student_forms').select(FORM_COLS).eq('student_id', studentId).eq('form_public_id', publicId).order('updated_at', { ascending: false }).limit(1).maybeSingle(), 'getFormByPublicId') as FormRow | null;
+  }
+  async listForms(studentId: string) {
+    return must(await this.db.from('student_forms').select(FORM_COLS).eq('student_id', studentId).order('alias'), 'listForms') as FormRow[];
+  }
+  async deleteForm(studentId: string, alias: string) {
+    return (must(await this.db.from('student_forms').delete().eq('student_id', studentId).eq('alias', alias).select('id'), 'deleteForm') as unknown[]).length > 0;
+  }
+  private subIn = (studentId: string, s: SubmissionInsert) => ({ ...s, student_id: studentId, answers_enc: s.answers_enc ? toBytea(s.answers_enc) : null });
+  private subOut = (r: Record<string, unknown>): FormSubmission => ({ ...(r as unknown as FormSubmission), answers_enc: fromBytea(r.answers_enc as string | null) });
+  async beginSubmission(studentId: string, s: SubmissionInsert & { approval_id: string }) {
+    // unique (approval_id): the insert is a no-op when a row exists, then we read whichever row won
+    const ins = must(await this.db.from('form_submissions').upsert(this.subIn(studentId, s), { onConflict: 'approval_id', ignoreDuplicates: true }).select('id'), 'beginSubmission') as { id: string }[];
+    const row = must(await this.db.from('form_submissions').select(SUB_COLS).eq('approval_id', s.approval_id).eq('student_id', studentId).single(), 'beginSubmission read') as Record<string, unknown>;
+    return { row: this.subOut(row), created: ins.length > 0 };
+  }
+  async insertHandover(studentId: string, s: SubmissionInsert) {
+    return this.subOut(must(await this.db.from('form_submissions').insert(this.subIn(studentId, s)).select(SUB_COLS).single(), 'insertHandover') as Record<string, unknown>);
+  }
+  async finishSubmission(id: string, studentId: string, patch: SubmissionPatch) {
+    const p: Record<string, unknown> = { ...patch, updated_at: new Date().toISOString() };
+    if ('answers_enc' in patch) p.answers_enc = patch.answers_enc ? toBytea(patch.answers_enc) : null;
+    must(await this.db.from('form_submissions').update(p).eq('id', id).eq('student_id', studentId), 'finishSubmission');
+  }
+  async latestHandover(studentId: string, publicId: string | null) {
+    let q = this.db.from('form_submissions').select(SUB_COLS).eq('student_id', studentId).eq('status', 'handed_over');
+    if (publicId) q = q.eq('form_public_id', publicId);
+    const r = must(await q.order('created_at', { ascending: false }).limit(1).maybeSingle(), 'latestHandover') as Record<string, unknown> | null;
+    return r ? this.subOut(r) : null;
+  }
+  async purgeExpiredFormAnswers() {
+    const rows = must(await this.db.from('form_submissions').update({ answers_enc: null, answers_expires_at: null }).lte('answers_expires_at', new Date().toISOString()).not('answers_enc', 'is', null).select('id'), 'purgeExpiredFormAnswers') as unknown[];
+    return rows.length;
   }
 }

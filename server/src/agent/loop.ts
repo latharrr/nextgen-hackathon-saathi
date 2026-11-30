@@ -28,6 +28,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   let modelUsed = 'none';
   let researched = false; // web_search or fetch_page ran this turn: the reply goes through the sources check
   const fetched: string[] = [];
+  const fixed: string[] = []; // tool-provided fixed replies (links, verification lines): sent instead of model wording
+  const finalText = (model: string) => (fixed.length ? fixed.join('\n\n') : model);
 
   for (let i = 0; i <= d.maxToolCalls; i++) {
     if (ctx.signal.aborted) throw new AbortedError('aborted');
@@ -39,7 +41,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       turns.push({ role: 'assistant', parts: res.text ? [{ type: 'text', text: res.text }] : [], providerRaw: res.raw, provider: res.provider });
       continue;
     }
-    if (!res.toolCalls.length) return { text: researched ? enforceSources(res.text, fetched) : res.text || LINES.empty, modelUsed, cards: [] };
+    if (!res.toolCalls.length) return { text: finalText(researched ? enforceSources(res.text, fetched) : res.text || LINES.empty), modelUsed, cards: [] };
 
     const parts: Part[] = res.text ? [{ type: 'text', text: res.text }] : [];
     for (const c of res.toolCalls) parts.push({ type: 'tool_call', id: c.id, name: c.name, input: c.input });
@@ -68,10 +70,12 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       if (call.name === 'web_search' || call.name === 'fetch_page') researched = true;
       if (call.name === 'fetch_page' && r.ok) fetched.push(String((r.data as { finalUrl?: unknown })?.finalUrl ?? ''));
       if (r.ok && r.approvalId && !cards.includes(r.approvalId)) cards.push(r.approvalId);
+      if (r.ok && r.reply && !fixed.includes(r.reply)) fixed.push(r.reply);
     }
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
     // never continues as if the action happened.
-    if (cards.length) return { text: res.text.replace(/\s+/g, ' ').trim().slice(0, 200), modelUsed, cards };
+    if (cards.length) return { text: finalText(res.text.replace(/\s+/g, ' ').trim().slice(0, 200)), modelUsed, cards };
+    if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).ok && (p.output as ToolResult).endTurn)) return { text: finalText(LINES.empty), modelUsed, cards: [] };
     // The stored Google grant lacks the Sheets scope: one fixed line, no model wording.
     if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).error === 'missing_scope')) return { text: LINES.sheetsReconnect, modelUsed, cards: [] };
     turns.push({ role: 'user', parts: results }); // all results of one assistant turn in one message, in call order

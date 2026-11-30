@@ -103,6 +103,27 @@ export type OAuthTokens = {
   google_email: string | null;
 };
 export type SheetRow = { alias: string; spreadsheet_id: string; title: string | null; updated_at: string };
+export type FormRow = { alias: string; form_public_id: string; title: string | null; response_sheet_id: string | null; response_sheet_name: string | null; updated_at: string };
+export type SubmissionStatus = 'handed_over' | 'manual_verified' | 'submitting' | 'confirmed' | 'verified' | 'uncertain' | 'failed';
+export type FormSubmission = {
+  id: string;
+  student_id: string;
+  approval_id: string | null;
+  job_id: number;
+  form_public_id: string;
+  fingerprint: string;
+  answers_hash: string;
+  status: SubmissionStatus;
+  confirmation_text: string | null;
+  verified_row: number | null;
+  response_rows_before: number | null;
+  answers_enc: Buffer | null;
+  answers_expires_at: string | null;
+  created_at: string;
+};
+export type SubmissionInsert = Pick<FormSubmission, 'approval_id' | 'job_id' | 'form_public_id' | 'fingerprint' | 'answers_hash' | 'status'> &
+  Partial<Pick<FormSubmission, 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
+export type SubmissionPatch = Partial<Pick<FormSubmission, 'status' | 'confirmation_text' | 'verified_row' | 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
 export interface Store {
@@ -162,6 +183,8 @@ export interface Store {
   captureEdit(studentId: string, text: string, waMessageId: string): Promise<ApprovalRow | null>;
   consumeApproval(id: string, studentId: string, tool: string, payloadHash: string): Promise<Approval | null>;
   setApprovalResult(id: string, studentId: string, result: unknown): Promise<void>;
+  /** Consumed, matching, and no result recorded yet (an earlier attempt crashed mid-run). */
+  consumedWithoutResult(id: string, studentId: string, tool: string, payloadHash: string): Promise<boolean>;
 
   // outbox
   enqueueOutbox(rows: OutboxInsert[]): Promise<void>; // on conflict (job_id, chunk_index) do nothing
@@ -187,4 +210,21 @@ export interface Store {
   getSheetByAlias(studentId: string, alias: string): Promise<SheetRow | null>;
   listSheets(studentId: string): Promise<SheetRow[]>;
   deleteSheet(studentId: string, alias: string): Promise<boolean>;
+
+  // remembered forms (alias normalised by the caller) and form submissions
+  saveForm(studentId: string, f: Omit<FormRow, 'updated_at'>): Promise<{ replaced: boolean }>;
+  getFormByAlias(studentId: string, alias: string): Promise<FormRow | null>;
+  /** Newest remembered form with this public id (for its linked response sheet). */
+  getFormByPublicId(studentId: string, publicId: string): Promise<FormRow | null>;
+  listForms(studentId: string): Promise<FormRow[]>;
+  deleteForm(studentId: string, alias: string): Promise<boolean>;
+  /** Insert a 'submitting' row for this approval, or return the row that already exists (created=false): never submit twice for one Yes. */
+  beginSubmission(studentId: string, s: SubmissionInsert & { approval_id: string }): Promise<{ row: FormSubmission; created: boolean }>;
+  /** A prefilled-link hand-over (no approval). */
+  insertHandover(studentId: string, s: SubmissionInsert): Promise<FormSubmission>;
+  finishSubmission(id: string, studentId: string, patch: SubmissionPatch): Promise<void>;
+  /** Latest 'handed_over' row, for this form or any form. */
+  latestHandover(studentId: string, publicId: string | null): Promise<FormSubmission | null>;
+  /** Wipe stored answers past answers_expires_at. */
+  purgeExpiredFormAnswers(): Promise<number>;
 }
