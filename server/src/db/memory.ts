@@ -461,4 +461,33 @@ export class MemoryStore implements Store {
     }
     return n;
   }
+
+  formAsks: { student_id: string; form_public_id: string; entry_id: string; job_id: number; skipped: boolean; updated_at: number }[] = [];
+  private asksFor(studentId: string, publicId: string) {
+    const since = Date.now() - 24 * 3600_000;
+    return this.formAsks.filter((a) => a.student_id === studentId && a.form_public_id === publicId && a.updated_at >= since);
+  }
+  async recordFormAsk(studentId: string, publicId: string, entryId: string, jobId: number) {
+    const a = this.formAsks.find((x) => x.student_id === studentId && x.form_public_id === publicId && x.entry_id === entryId);
+    const at = Math.max(Date.now(), ...this.formAsks.map((x) => x.updated_at + 1)); // strictly increasing, for "newest"
+    if (a) Object.assign(a, { job_id: jobId, skipped: false, updated_at: at });
+    else this.formAsks.push({ student_id: studentId, form_public_id: publicId, entry_id: entryId, job_id: jobId, skipped: false, updated_at: at });
+  }
+  async lastFormAsk(studentId: string, publicId: string) {
+    const a = this.asksFor(studentId, publicId).filter((x) => !x.skipped).sort((x, y) => y.updated_at - x.updated_at)[0];
+    return a ? { entry_id: a.entry_id, job_id: a.job_id } : null;
+  }
+  async markFormSkip(studentId: string, publicId: string, entryId: string) {
+    const a = this.formAsks.find((x) => x.student_id === studentId && x.form_public_id === publicId && x.entry_id === entryId);
+    if (a) Object.assign(a, { skipped: true, updated_at: Date.now() });
+  }
+  async listFormSkips(studentId: string, publicId: string) {
+    return this.asksFor(studentId, publicId).filter((x) => x.skipped).map((x) => x.entry_id);
+  }
+  async clearFormAsks(studentId: string, publicId: string) {
+    this.formAsks = this.formAsks.filter((x) => !(x.student_id === studentId && x.form_public_id === publicId));
+  }
+  async messageText(studentId: string, waMessageId: string) {
+    return this.messages.find((m) => m.student_id === studentId && m.wa_message_id === waMessageId && m.direction === 'in')?.body ?? null;
+  }
 }

@@ -39,7 +39,7 @@ function command(turns: Turn[]): { kind: 'fill'; ref: string } | { kind: 'chain'
     const c = CHAIN.exec(s);
     if (c) return { kind: 'chain', row: Number(c[1]) };
     const prev = turns.slice(0, i).reverse().find((t) => t.role === 'assistant' && texts(t).trim());
-    const answering = prev && texts(prev).startsWith(LINES.formMissingPrefix);
+    const answering = prev && texts(prev).includes(LINES.formMissingPrefix);
     if (!answering && !/^(done|submitted)\b/i.test(s)) return null;
   }
   return null;
@@ -50,9 +50,12 @@ function told(turns: Turn[]): { title: string; value: string }[] {
   const out: { title: string; value: string }[] = [];
   for (let i = 0; i < turns.length - 1; i++) {
     const a = texts(turns[i]!);
-    if (turns[i]!.role !== 'assistant' || !a.startsWith(LINES.formMissingPrefix)) continue;
+    const at = a.indexOf(LINES.formMissingPrefix);
+    if (turns[i]!.role !== 'assistant' || at < 0) continue;
     const next = turns.slice(i + 1).find((t) => t.role === 'user' && texts(t).trim());
-    if (next) out.push({ title: a.slice(LINES.formMissingPrefix.length).replace(/\s*\([^)]*\)\s*$/, '').trim(), value: texts(next).trim() });
+    // the question title without its "(options)" / "(optional: ...)" tails; a later answer to the same title wins
+    const title = a.slice(at + LINES.formMissingPrefix.length).replace(/(\s*\([^()]*\))+\s*$/, '').trim();
+    if (next) out.unshift({ title, value: texts(next).trim() });
   }
   return out;
 }

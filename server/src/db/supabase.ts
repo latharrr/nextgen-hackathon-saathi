@@ -312,4 +312,25 @@ export class SupabaseStore implements Store {
     const rows = must(await this.db.from('form_submissions').update({ answers_enc: null, answers_expires_at: null }).lte('answers_expires_at', new Date().toISOString()).not('answers_enc', 'is', null).select('id'), 'purgeExpiredFormAnswers') as unknown[];
     return rows.length;
   }
+
+  private asksSince = () => new Date(Date.now() - 24 * 3600_000).toISOString();
+  async recordFormAsk(studentId: string, publicId: string, entryId: string, jobId: number) {
+    must(await this.db.from('form_asks').upsert({ student_id: studentId, form_public_id: publicId, entry_id: entryId, job_id: jobId, skipped: false, updated_at: new Date().toISOString() }, { onConflict: 'student_id,form_public_id,entry_id' }), 'recordFormAsk');
+  }
+  async lastFormAsk(studentId: string, publicId: string) {
+    return must(await this.db.from('form_asks').select('entry_id, job_id').eq('student_id', studentId).eq('form_public_id', publicId).eq('skipped', false).gte('updated_at', this.asksSince()).order('updated_at', { ascending: false }).limit(1).maybeSingle(), 'lastFormAsk') as { entry_id: string; job_id: number } | null;
+  }
+  async markFormSkip(studentId: string, publicId: string, entryId: string) {
+    must(await this.db.from('form_asks').update({ skipped: true, updated_at: new Date().toISOString() }).eq('student_id', studentId).eq('form_public_id', publicId).eq('entry_id', entryId), 'markFormSkip');
+  }
+  async listFormSkips(studentId: string, publicId: string) {
+    return (must(await this.db.from('form_asks').select('entry_id').eq('student_id', studentId).eq('form_public_id', publicId).eq('skipped', true).gte('updated_at', this.asksSince()), 'listFormSkips') as { entry_id: string }[]).map((r) => r.entry_id);
+  }
+  async clearFormAsks(studentId: string, publicId: string) {
+    must(await this.db.from('form_asks').delete().eq('student_id', studentId).eq('form_public_id', publicId), 'clearFormAsks');
+  }
+  async messageText(studentId: string, waMessageId: string) {
+    const r = must(await this.db.from('messages').select('body').eq('student_id', studentId).eq('wa_message_id', waMessageId).eq('direction', 'in').maybeSingle(), 'messageText') as { body: string | null } | null;
+    return r?.body ?? null;
+  }
 }

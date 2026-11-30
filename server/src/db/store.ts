@@ -227,4 +227,14 @@ export interface Store {
   latestHandover(studentId: string, publicId: string | null): Promise<FormSubmission | null>;
   /** Wipe stored answers past answers_expires_at. */
   purgeExpiredFormAnswers(): Promise<number>;
+
+  // form questions asked one at a time, and optional ones the student skipped (last 24 h only)
+  recordFormAsk(studentId: string, publicId: string, entryId: string, jobId: number): Promise<void>;
+  /** The newest question asked for this form that was not skipped. */
+  lastFormAsk(studentId: string, publicId: string): Promise<{ entry_id: string; job_id: number } | null>;
+  markFormSkip(studentId: string, publicId: string, entryId: string): Promise<void>;
+  listFormSkips(studentId: string, publicId: string): Promise<string[]>;
+  clearFormAsks(studentId: string, publicId: string): Promise<void>;
+  /** Body of one of the student's inbound messages (the text of the current turn). */
+  messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }

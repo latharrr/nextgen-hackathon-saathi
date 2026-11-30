@@ -88,7 +88,8 @@ Forms path (Job 5; default = prefilled link, the student presses Submit):
       JSON.parse (never eval) ─▶ FormSchema + fingerprint (sha256 of entry ids, types, required flags, options)
    └▶ prepare_form(answers [{entryId, value, source}]) ─▶ fresh scan ─▶ checks in code: type rules, exact options, and a
       source that is a confirmed fact with the same value or the student's own message ─▶ missing: "One thing I need for
-      this form: <question>" (fixed, one at a time) │ invalid: reasons back to the model │ ready:
+      this form: <question>" (fixed, one at a time, for EVERY unanswered question, required and optional; optional ones add
+      "(optional: reply 'skip' to leave it empty)") │ invalid: reasons back to the model │ ready:
          default ─▶ prefilled viewform link (≤2000 chars) + form_submissions 'handed_over' (answers stored AES-GCM, 7 days)
                     ─▶ "Your answers are ready. Open this, check them, and press Submit. Tell me 'done' after:"
                     "done" ─▶ verify_form_submission: a new matching row in the linked response sheet ─▶ "Got it. Response
@@ -119,7 +120,7 @@ Each step can be repeated safely:
 
 ```
 server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
@@ -196,6 +197,8 @@ Forms and typing settings (Phase 4). All optional:
 
 **Bundles.** One card can carry 2-3 commit steps from an allowlist (`submit_form`, `update_sheet_range`, `append_sheet_row`), each checked by its own tool's rules when the card is made; the hash covers all of them. One Yes runs them in order and stops at the first failure or uncertain step (an unproven submit is never recorded as "Applied"). A bundle that does not fit the WhatsApp body limit is refused and the submit gets its own card. Known limit: a crash in the middle of an `append_sheet_row` step can append twice on resume (submit and update steps are safe).
 
+**Every question is asked, one at a time.** prepare_form's missing list holds every unanswered question in form order, required and optional (file upload, grids and other types Saathi can't fill are never asked; the student answers them on the form). An optional question can be skipped: the server records which question it asked last for that form (`form_asks`, migration `0006`), and a skip counts only when the student's own next message is exactly "skip". The model cannot skip for them, and "skip" is never written into a form. A skipped optional question stays blank. A required question cannot be skipped: "That one is required, so it can't be skipped." followed by the same question. Skips last for that fill only (cleared when the link or card is made, and ignored after 24 h).
+
 **Answers come only from confirmed facts or the student's own words.** Each answer carries a source: `fact:<key>` must be a confirmed profile fact with exactly that value; `student_message` must appear in one of the student's recent messages. Anything else (page text, sheet cells, tool output) is refused in code. Phase 4 adds three fact keys: `roll_number`, `twelfth_percentage`, `resume_link` (one https link).
 
 **Live scan-only check** (owner-run; one GET, never a submit; refuses without both flags):
@@ -211,7 +214,7 @@ Safety switches:
 
 ### Migration
 
-Apply the files in `supabase/migrations/` in order (`0001` … `0005`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
+Apply the files in `supabase/migrations/` in order (`0001` … `0006`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
 
 The migration also locks the database down:
 - RLS is enabled and forced on every table.
@@ -238,6 +241,7 @@ The check applies any migrations not yet applied. It then runs these against rea
 - single-use connect tokens and expired OAuth states
 - `student_sheets` (0004): unique alias per student, alias and spreadsheet-id checks, cascade on student delete, RLS forced
 - `student_forms`, `form_submissions` (0005): unique alias, id check, one submission row per approval (many hand-overs allowed), status check, RLS forced; `inbound_queue.typing_sent_at` set once
+- `form_asks` (0006): one row per asked question, id check, cascade on student delete, RLS forced
 - `anon` / `authenticated` denied on tables and functions, including the new OAuth tables
 - a service-role positive control
 

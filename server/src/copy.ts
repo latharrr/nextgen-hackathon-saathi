@@ -30,6 +30,8 @@ export const LINES = {
   // forms (fixed copy from the Phase 4 spec)
   formLinkNeeded: 'Send me the Google Form link.',
   formMissingPrefix: 'One thing I need for this form:',
+  formOptionalHint: "(optional: reply 'skip' to leave it empty)",
+  formRequiredNoSkip: "That one is required, so it can't be skipped.",
   formChanged: "That form changed since I showed you the card. I'll prepare it again.",
   formHandover: "I can't submit this one myself. Here's a link with your answers filled in. Check it and press Submit:",
   formPrefill: "Your answers are ready. Open this, check them, and press Submit. Tell me 'done' after:",

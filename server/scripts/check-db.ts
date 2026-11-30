@@ -31,6 +31,7 @@ const MARKERS: Record<string, string> = {
   '0003_phase2.sql': "select to_regprocedure('public.decide_approval(uuid,uuid,text,text,text)') is not null as ok",
   '0004_phase3.sql': "select to_regclass('public.student_sheets') is not null as ok",
   '0005_phase4.sql': "select to_regclass('public.form_submissions') is not null as ok",
+  '0006_form_asks.sql': "select to_regclass('public.form_asks') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -211,6 +212,7 @@ async function checkRls(c: pg.Client) {
       ['select student_sheets', 'select count(*) from public.student_sheets'],
       ['select student_forms', 'select count(*) from public.student_forms'],
       ['select form_submissions', 'select count(*) from public.form_submissions'],
+      ['select form_asks', 'select count(*) from public.form_asks'],
       ['call decide_approval', `select * from public.decide_approval('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', 'x', 'yes', 'x')`],
     ];
     const outcomes: string[] = [];
@@ -293,6 +295,24 @@ async function checkPhase4(c: pg.Client) {
   await c.query('delete from students where id = $1', [sid]);
   const rls = (await c.query(`select bool_and(relrowsecurity and relforcerowsecurity) as ok from pg_class where oid in ('public.student_forms'::regclass, 'public.form_submissions'::regclass)`)).rows[0].ok;
   record('student_forms, form_submissions: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
+}
+
+async function checkFormAsks(c: pg.Client) {
+  if (!(await c.query(MARKERS['0006_form_asks.sql']!)).rows[0].ok) return record('0006 checks', 'NOT RUN', '0006_form_asks.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const fid = '1FAIpQLSchkFormPublicId000000000000000000000000000000000';
+  const ins = (entry: string, id = fid) => c.query(`insert into form_asks (student_id, form_public_id, entry_id, job_id) values ($1, $2, $3, 1)`, [sid, id, entry]);
+  const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
+  await ins('1001');
+  const dup = await rejects(ins('1001'), '23505');
+  const badId = await rejects(ins('1002', 'short'), '23514');
+  record('form_asks: one row per question, id check', dup && badId ? 'PASS' : 'FAIL', `dup=${dup} badId=${badId}`);
+  await c.query('delete from students where id = $1', [sid]);
+  const left = Number((await c.query('select count(*) from form_asks where student_id = $1', [sid])).rows[0].count);
+  const rls = (await c.query(`select relrowsecurity and relforcerowsecurity as ok from pg_class where oid = 'public.form_asks'::regclass`)).rows[0].ok;
+  record('form_asks: cascade on student delete, RLS forced', left === 0 && rls ? 'PASS' : 'FAIL', `${left} rows left, rls=${rls}`);
 }
 
 async function checkPhase2(c: pg.Client) {
@@ -395,6 +415,7 @@ try {
     ['phase 2 (0003)', checkPhase2],
     ['phase 3 (0004)', checkPhase3],
     ['phase 4 (0005)', checkPhase4],
+    ['form asks (0006)', checkFormAsks],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {

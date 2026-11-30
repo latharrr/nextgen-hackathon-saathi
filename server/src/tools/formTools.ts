@@ -7,7 +7,7 @@
 import { z } from 'zod';
 import { formManualNotFound, formManualVerified, formSubmittedConfirmed, formSubmittedVerified, LINES } from '../copy.js';
 import type { FormSubmission, Store } from '../db/store.js';
-import { answersHash, checkAnswers, encodeSubmit, type Answer, type AnswerIn, type Checked } from '../forms/fill.js';
+import { answersHash, checkAnswers, encodeSubmit, isSkipWord, type Answer, type AnswerIn, type Checked } from '../forms/fill.js';
 import { FORM_ID, parseFormUrl } from '../forms/parseUrl.js';
 import { prefillLink } from '../forms/prefill.js';
 import { resolveShortLink, scanForm, viewformUrl, type ScanDeps, type ScanOk } from '../forms/scan.js';
@@ -127,7 +127,24 @@ export function formTools(d: FormsDeps | null): Tool[] {
     return r.ok ? r.data.rows.length : null;
   };
 
-  const missingLine = (q: Question) => `${LINES.formMissingPrefix} ${text(q.title, 200)}${q.options ? ` (${optionsOf(q)})` : q.type === 'date' ? ' (date)' : q.type === 'time' ? ' (time)' : ''}`;
+  const missingLine = (q: Question) =>
+    `${LINES.formMissingPrefix} ${text(q.title, 200)}${q.options ? ` (${optionsOf(q)})` : q.type === 'date' ? ' (date)' : q.type === 'time' ? ' (time)' : ''}${q.required ? '' : ` ${LINES.formOptionalHint}`}`;
+
+  /**
+   * Skips are decided here, never by the model: the student's own message this turn is "skip" and the question Saathi
+   * asked last (in an earlier turn) for this form is optional. A "skip" after a required question is refused.
+   */
+  const applySkip = async (ctx: ToolCtx, schema: FormSchema): Promise<{ skipped: string[]; refused: Question | null }> => {
+    const last = await ctx.db.lastFormAsk(ctx.studentId, schema.publicId);
+    const said = await ctx.db.messageText(ctx.studentId, ctx.waMessageId);
+    let refused: Question | null = null;
+    if (last && last.job_id !== ctx.jobId && said !== null && isSkipWord(said)) {
+      const q = schema.questions.find((x) => x.entryId === last.entry_id);
+      if (q && !q.required) await ctx.db.markFormSkip(ctx.studentId, schema.publicId, q.entryId);
+      else if (q) refused = q;
+    }
+    return { skipped: await ctx.db.listFormSkips(ctx.studentId, schema.publicId), refused };
+  };
 
   /** The default path: a prefilled link, recorded as a hand-over so a later "done" can be checked. */
   const handOver = async (ctx: ToolCtx, publicId: string, scan: ScanOk | null, c: Checked | null, line: string): Promise<R> => {
@@ -212,12 +229,21 @@ export function formTools(d: FormsDeps | null): Tool[] {
       if (!ref.ok) return ref.r;
       const scan = await scanForm(d, ref.publicId, ctx.signal); // always a fresh scan: answers are checked against the form as it is now
       if (!scan.ok) return scan.reason === 'requires_signin' ? handOver(ctx, ref.publicId, null, null, LINES.formHandover) : { ok: false, data: null, error: SCAN_ERR[scan.reason] };
-      const c = checkAnswers(scan.schema, i.answers, await trace(ctx));
+      const { skipped, refused } = await applySkip(ctx, scan.schema);
+      const c = checkAnswers(scan.schema, i.answers, await trace(ctx), skipped);
       if (c.status === 'invalid') return { ok: true, data: { status: 'invalid', invalid: c.invalid.map((p) => ({ ...p, title: text(p.title, 120) })), note: 'Fix these (or ask the student) and call prepare_form again with all answers.' } };
       if (c.status === 'missing') {
-        const q = c.missing[0]!;
-        return { ok: true, data: { status: 'missing', missing: c.missing.map((m) => ({ entryId: m.entryId, title: text(m.title, 120), type: m.type })), note: 'Saathi asked the student for the first one. Call prepare_form again with every answer once they reply.' }, reply: missingLine(q), endTurn: true };
+        // one question at a time, required and optional alike; after a refused skip, the same required question again
+        const q = refused && c.missing.some((m) => m.entryId === refused.entryId) ? refused : c.missing[0]!;
+        await ctx.db.recordFormAsk(ctx.studentId, scan.schema.publicId, q.entryId, ctx.jobId);
+        const reply = refused ? `${LINES.formRequiredNoSkip}\n${missingLine(q)}` : missingLine(q);
+        return {
+          ok: true,
+          data: { status: 'missing', missing: c.missing.map((m) => ({ entryId: m.entryId, title: text(m.title, 120), type: m.type, required: m.required })), skipped, note: "Saathi asked the student for the first one. Call prepare_form again with every answer once they reply (also when they reply 'skip')." },
+          reply, endTurn: true,
+        };
       }
+      await ctx.db.clearFormAsks(ctx.studentId, scan.schema.publicId); // this fill is done: a later fill asks afresh
       if (!scan.submittable) return handOver(ctx, ref.publicId, scan, c, LINES.formHandover);
       if (!directFor(ref.publicId)) return handOver(ctx, ref.publicId, scan, c, LINES.formPrefill);
 
@@ -251,7 +277,8 @@ export function formTools(d: FormsDeps | null): Tool[] {
       if (!ref.ok) return ref.r;
       const scan = await scanForm(d, ref.publicId, ctx.signal);
       if (!scan.ok) return scan.reason === 'requires_signin' ? handOver(ctx, ref.publicId, null, null, LINES.formHandover) : { ok: false, data: null, error: SCAN_ERR[scan.reason] };
-      const c = checkAnswers(scan.schema, i.answers, await trace(ctx));
+      const c = checkAnswers(scan.schema, i.answers, await trace(ctx), await ctx.db.listFormSkips(ctx.studentId, ref.publicId));
+      await ctx.db.clearFormAsks(ctx.studentId, ref.publicId);
       const left = [...c.missing, ...scan.schema.questions.filter((q) => c.invalid.some((p) => p.entryId === q.entryId))];
       return handOver(ctx, ref.publicId, scan, { ...c, cannotFill: [...c.cannotFill, ...left] }, LINES.formHandover);
     },

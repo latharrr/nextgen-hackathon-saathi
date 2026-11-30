@@ -82,7 +82,14 @@ function checkOne(q: Question, a: AnswerIn): { ok: true; answer: Answer } | { ok
   }
 }
 
-export function checkAnswers(schema: FormSchema, input: AnswerIn[], t: Trace): Checked {
+/** The reply that skips an optional question. It is never written into a form as an answer. */
+export const isSkipWord = (v: string) => /^skip$/i.test(v.trim());
+
+/**
+ * missing = every question still without an answer (required AND optional, form order), except optional ones the
+ * student skipped. Required questions cannot be skipped. Unsupported types are never asked (cannotFill).
+ */
+export function checkAnswers(schema: FormSchema, input: AnswerIn[], t: Trace, skipped: string[] = []): Checked {
   const byId = new Map(schema.questions.map((q) => [q.entryId, q]));
   const answers: Answer[] = [];
   const invalid: Problem[] = [];
@@ -99,7 +106,7 @@ export function checkAnswers(schema: FormSchema, input: AnswerIn[], t: Trace): C
       continue;
     }
     seen.add(q.entryId);
-    const empty = Array.isArray(a.value) ? a.value.length === 0 : String(a.value ?? '').trim() === '';
+    const empty = (Array.isArray(a.value) ? a.value : [a.value]).every((v) => String(v ?? '').trim() === '' || isSkipWord(String(v)));
     if (empty) continue; // treated as not answered
     const c = checkOne(q, a);
     if (!c.ok) {
@@ -117,7 +124,8 @@ export function checkAnswers(schema: FormSchema, input: AnswerIn[], t: Trace): C
   const answered = new Set([...answers.map((a) => a.entryId), ...(emailAddress ? [EMAIL_ENTRY] : [])]);
   const bad = new Set(invalid.map((p) => p.entryId));
   const cannotFill = schema.questions.filter((q) => q.type === 'unsupported');
-  const missing = schema.questions.filter((q) => q.required && q.type !== 'unsupported' && !answered.has(q.entryId) && !bad.has(q.entryId));
+  const skip = new Set(skipped);
+  const missing = schema.questions.filter((q) => q.type !== 'unsupported' && !answered.has(q.entryId) && !bad.has(q.entryId) && !(skip.has(q.entryId) && !q.required));
   // keep form order so the card and the link read like the form
   const order = new Map(schema.questions.map((q, i) => [q.entryId, i]));
   answers.sort((x, y) => order.get(x.entryId)! - order.get(y.entryId)!);
