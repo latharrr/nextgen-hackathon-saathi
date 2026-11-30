@@ -81,7 +81,7 @@ export class ReminderScheduler {
     const due = new Date(r.due_at);
     await this.store.enqueueOutbox([
       inWindow
-        ? { student_id: student.id, job_id: null, chunk_index: 0, to_phone: student.wa_phone, kind: 'text', body: `${reminderLine(r.title, due, s.lead_minutes)}\n${RLINES.nextStep}`, idempotency_key: `reminder:${s.id}` }
+        ? { student_id: student.id, job_id: null, chunk_index: 0, to_phone: student.wa_phone, kind: 'text', body: `${reminderLine(r.title, due, now)}\n${RLINES.nextStep}`, idempotency_key: `reminder:${s.id}` }
         : { student_id: student.id, job_id: null, chunk_index: 0, to_phone: student.wa_phone, kind: 'template', body: RLINES.windowClosed, template_name: this.cfg.templateName, template_params: [r.title.slice(0, 60), formatIst(due)], idempotency_key: `reminder:${s.id}` },
     ]);
     await this.store.markSendResult(s.id, { state: 'sent', sent_at: now.toISOString(), reason: inWindow ? null : 'template' });

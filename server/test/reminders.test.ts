@@ -110,6 +110,15 @@ describe('schedule: leads and quiet hours', () => {
     expect(shiftForQuiet(ist('2026-11-30T23:30'), ist('2026-12-01T06:00'), q, ist('2026-11-30T23:10'))).toBeNull(); // no allowed time left: skipped
     expect(shiftForQuiet(ist('2026-12-03T15:00'), due, q, NOW)!.toISOString()).toBe(ist('2026-12-03T15:00').toISOString());
   });
+  it('two leads moved into the same slot become one send; the reminder says the real time left', () => {
+    const q = parseQuiet('23-07');
+    const sixAm = ist('2026-12-03T06:00');
+    const plan = planSends(sixAm, [1440, 120], NOW, { lead0: true, quiet: q });
+    expect(plan.sends.map((s) => [s.lead_minutes, formatIst(s.send_at)])).toEqual([[1440, 'Wed, 2 Dec 2026, 7:00 AM IST'], [0, 'Wed, 2 Dec 2026, 10:59 PM IST']]);
+    expect(reminderLine('Acme form', sixAm, ist('2026-12-02T22:59'))).toBe('Reminder: Acme form is due Thu, 3 Dec 2026, 6:00 AM IST (in 7 hours).');
+    expect(reminderLine('Acme form', sixAm, ist('2026-12-02T06:00'))).toBe('Reminder: Acme form is due Thu, 3 Dec 2026, 6:00 AM IST (in 1 day).');
+    expect(reminderLine('Acme form', sixAm, ist('2026-12-03T04:00'))).toBe('Reminder: Acme form is due Thu, 3 Dec 2026, 6:00 AM IST (in 2 hours).');
+  });
   it('REMINDER_QUIET_HOURS=off disables shifting', () => {
     expect(parseQuiet('off')).toBeNull();
     expect(shiftForQuiet(ist('2026-12-03T02:00'), due, parseQuiet('off'), NOW)!.toISOString()).toBe(ist('2026-12-03T02:00').toISOString());
@@ -270,7 +279,8 @@ describe('scheduler', () => {
     expect(t.h.store.outbox.filter((o) => o.idempotency_key?.startsWith('reminder:') && o.status === 'queued')).toHaveLength(1);
     await t.h.drain(); // the outbox worker makes the send
     const msg = t.h.sender.sent[t.h.sender.sent.length - 1]!;
-    expect(msg.body).toBe(`${reminderLine('submit the Nimbus form', new Date(t.h.store.reminders[0]!.due_at), 0)}\n${RLINES.nextStep}`);
+    expect(msg.body).toBe(`${reminderLine('submit the Nimbus form', new Date(t.h.store.reminders[0]!.due_at), t.clock())}\n${RLINES.nextStep}`);
+    expect(msg.body).toMatch(/\(now\)\.\n/);
     expect(await t.advance(10)).toBe(0); // nothing left: queued once
     expect(t.h.store.sends[0]!.state).toBe('sent');
     expect(t.h.sender.sent.filter((m) => m.body.startsWith('Reminder:'))).toHaveLength(1);

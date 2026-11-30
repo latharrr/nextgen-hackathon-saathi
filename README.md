@@ -2,13 +2,15 @@
 
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
 
-**This repo covers Phase 1a (the core), Phase 2, Phase 3 and Phase 4.**
+**This repo covers Phase 1a (the core) and Phases 2 to 5.**
 - **Phase 1a:** the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, signup with one-time access codes, the approval schema and the fail-closed commit guard.
 - **Phase 2:** WhatsApp **approval cards** (Yes / Edit / No), a **confirmed-facts profile**, and a **Google connect** page.
 - **Phase 3:** the first two real jobs. **Research with sources** (Job 2) and **Google Sheets read and update** (Job 4), with every sheet write behind an approval card and verified by reading it back.
 - **Phase 4:** **read receipts and a typing indicator** on every accepted message, and **Google Forms fill** (Job 5). Saathi scans a form, fills it only from confirmed facts or the student's own words, asks for anything missing, and hands the student a **prefilled link** to submit. When the student says "done", it checks the form's response sheet. **Direct submit** (one approval card, or one bundled card "submit, then mark the tracker") exists behind a flag and an allowlist of form ids, and is **off by default**.
 
-Gmail, placement matching and reminders are not built yet (Phase 5).
+- **Phase 5:** **deadlines and reminders**. Saathi finds deadlines in the tracker sheet and in what the student tells it, and messages the student before each one without being asked ("Reminder: Acme form is due …").
+
+Gmail, placement matching and calendar sync are not built (deferred).
 
 All demo data is **MOCK**. By default nothing talks to WhatsApp or a model provider: `WA_SEND_MODE=mock` and `LLM_MODE=stub`.
 
@@ -101,6 +103,22 @@ Forms path (Job 5; default = prefilled link, the student presses Submit):
    sign-in / file upload / unsupported required question ─▶ "I can't submit this one myself. Here's a link …" + what is left
 ```
 
+Reminders path (Job 6; reminders only ever message the student themselves, so no card):
+
+```
+"check my tracker for deadlines" ─▶ scan_tracker_deadlines: remembered tracker ─▶ values read UNFORMATTED_VALUE + SERIAL_NUMBER
+   (date cells are serial numbers, converted in the sheet's own time zone; only text cells go through parseDates.ts, IST)
+   ─▶ list (IST, row) + "Not sure about these" + "Already passed" + the offer (once) ─▶ deadline_scans row, open 30 min
+"yes remind me" (the student's own message, any case, while the offer is open) ─▶ create_reminders from the SERVER's scan
+   (the model can only narrow it) ─▶ reminders + reminder_sends (1440 and 120 min before, future ones only, quiet hours)
+"remind me to <x> in 2 minutes / on Dec 3 at 5 PM" ─▶ create_reminder: deterministic parse (never a guess) ─▶ lead-0 send at
+   the time plus the 1-day / 2-hour sends still in the future ─▶ "Done. I'll remind you … (<IST time>)"
+scheduler (every REMINDER_POLL_SECONDS, only with REMINDERS_ENABLED=true) ─▶ claim_due_reminder_sends (SKIP LOCKED; claimed
+   rows older than 5 min are reclaimed) ─▶ skip if cancelled / opted out / stale (> 30 min past send_at) / daily cap ─▶ inside
+   the 24-hour window: fixed text; outside: the approved template, or skip (window_closed, warn audit) ─▶ ONE outbox row with
+   idempotency_key reminder:<send id> (on conflict do nothing) ─▶ the outbox worker sends it (the scheduler never sends)
+```
+
 Read receipt + typing indicator: right after a job is claimed for a registered student, and only when the message will get a reply (not stale, capped, reactions, signup or unknown numbers), the worker fires one Cloud API call (`status: read` plus `typing_indicator`) without awaiting it. `inbound_queue.typing_sent_at` makes it once per job; a failure is logged with its code only and never touches the job. Live sends only; off in mock mode, tests and the simulator, and with `WA_TYPING_INDICATOR=false`.
 
 Each step can be repeated safely:
@@ -120,7 +138,7 @@ Each step can be repeated safely:
 
 ```
 server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
@@ -199,6 +217,29 @@ Forms and typing settings (Phase 4). All optional:
 
 **Fact questions are asked; open-ended ones are drafted.** Questions split into two kinds. *Fact* questions (names, numbers, links, ids, choices, dates) are asked one at a time as below. *Open-ended* ones (paragraph questions, and short ones titled like "why…", motivation, cover note, "describe…") are never asked: the model drafts them in the student's voice, 2-3 sentences or the length the form's help text asks ("2-3 lines", "100 words", "max 500 characters"). Every draft is checked in code before the student sees it (`forms/draft.ts`): first person, within the length, and every number, link, email, capitalised name and "I built / worked / interned …" claim must appear in the confirmed facts, the student's own messages, the form, or the tracker row and job page read in that turn; anything else is refused by name and the model must leave it out or ask the student. Once every fact answer is in, the facts and drafts are shown together: "Here's what I'll put in the form:" … "Reply OK to build the link, or tell me what to change." The reviewed set is stored (`form_reviews`, migration `0007`, answers AES-GCM encrypted) and "OK" builds the link (or the card) from exactly that set, so nothing can change between review and link. Any other reply is an edit: the model redrafts and the review is shown again. Known limit: the grounding check is lexical, so an invention written entirely in plain lowercase words without a claim verb can pass.
 
+Reminder settings (Phase 5). All optional:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REMINDERS_ENABLED` | `false` | Starts the scheduler inside the `saathi` process (owner turns it on) |
+| `REMINDER_POLL_SECONDS` | 30 | How often due sends are claimed |
+| `REMINDER_LEADS_MIN` | `1440,120` | Minutes before each deadline (manual reminders also get a send at the time) |
+| `REMINDER_QUIET_HOURS` | `23-07` | IST quiet window; `off` disables it. **Test tonight with `off`; set `23-07` before the demo** |
+| `REMINDER_DAILY_SEND_CAP` | 20 | Reminder messages per student per day |
+| `REMINDERS_PER_STUDENT_MAX` | 30 | Active reminders per student |
+| `REMINDER_TEMPLATE_NAME` | (empty) | Approved Meta template for sends outside the 24-hour window; empty = those sends are skipped |
+
+**Quiet hours.** A send inside the window moves to the window's end (07:00), never past the deadline. If the deadline itself falls before 07:00 (say 06:00), the send moves to 22:59 the evening before; if that has passed, the send is skipped (`quiet_hours`). Two sends moved to the same minute become one. The message always shows the real deadline and the real time left.
+
+**24-hour window.** WhatsApp allows free-form messages only within 24 hours of the student's last message ("When the window closes, you can only send pre-approved template messages", developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages). Inside it Saathi sends the fixed reminder text. Outside it, with `REMINDER_TEMPLATE_NAME` set, it sends that template; without one it sends nothing, marks the send `skipped` (`window_closed`) and writes a warn audit row. It never fakes the window. The template path is **written but not run** against Meta.
+
+**Proposed template** (submit manually in WhatsApp Manager; category **Utility**, "follow up on user actions or requests"; language English, which must match the code the sender uses, `en`). Name: `saathi_reminder`. Body:
+
+```
+Reminder from Saathi: {{1}} is due {{2}}. Reply to this message to see it.
+```
+Example values: `{{1}}` = "Acme application form", `{{2}}` = "Thu, 3 Dec 2026, 5:00 PM IST". Saathi sends the title (≤60 chars) and the IST time as the two body parameters.
+
 **Every fact question is asked, one at a time.** prepare_form's missing list holds every unanswered fact question in form order, required and optional (file upload, grids and other types Saathi can't fill are never asked; the student answers them on the form). An optional question can be skipped: the server records which question it asked last for that form (`form_asks`, migration `0006`), and a skip counts only when the student's own next message is exactly "skip". The model cannot skip for them, and "skip" is never written into a form. A skipped optional question stays blank. A required question cannot be skipped: "That one is required, so it can't be skipped." followed by the same question. Skips last for that fill only (cleared when the link or card is made, and ignored after 24 h).
 
 **Answers come only from confirmed facts or the student's own words.** Each answer carries a source: `fact:<key>` must be a confirmed profile fact with exactly that value; `student_message` must appear in one of the student's recent messages. Anything else (page text, sheet cells, tool output) is refused in code. Phase 4 adds three fact keys: `roll_number`, `twelfth_percentage`, `resume_link` (one https link).
@@ -216,7 +257,7 @@ Safety switches:
 
 ### Migration
 
-Apply the files in `supabase/migrations/` in order (`0001` … `0007`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
+Apply the files in `supabase/migrations/` in order (`0001` … `0008`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
 
 The migration also locks the database down:
 - RLS is enabled and forced on every table.
@@ -245,6 +286,7 @@ The check applies any migrations not yet applied. It then runs these against rea
 - `student_forms`, `form_submissions` (0005): unique alias, id check, one submission row per approval (many hand-overs allowed), status check, RLS forced; `inbound_queue.typing_sent_at` set once
 - `form_asks` (0006): one row per asked question, id check, cascade on student delete, RLS forced
 - `form_reviews` (0007): one review per student and form, id check, cascade, RLS forced
+- `reminders`, `reminder_sends`, `deadline_scans` (0008): a rescan cannot duplicate a tracker reminder, unique send per lead, two connections claiming at once get disjoint rows (NOT RUN if real sends are pending), `outbox.idempotency_key` drops a second reminder row, RLS forced; `claim_due_reminder_sends` denied to `anon` / `authenticated`
 - `anon` / `authenticated` denied on tables and functions, including the new OAuth tables
 - a service-role positive control
 
@@ -311,6 +353,18 @@ npm run simulate -- "+919800000001" "$R" "form: fill nimbus" "OK" --button yes -
 npm run simulate -- "+919800000001" "form: fill <DEMO_FORM_URL>" --forms-signin                    # hand-over link
 ```
 
+Reminders in the simulator (Phase 5). `deadlines` adds a MOCK Deadline column to the MOCK tracker: a real date cell (serial number), a date with no time, an ambiguous cell, a past date, an applied row and an instruction-like cell. `--advance <minutes>` moves the clock forward and runs one scheduler tick, so the transcript shows a reminder arriving on its own. `--quiet-hours off|23-07` overrides the env.
+
+```bash
+npm run simulate -- "+919800000001" --quiet-hours off "deadlines" "yes remind me" "reminders"
+npm run simulate -- "+919800000001" --quiet-hours off "remind: submit the Nimbus form | in 2 minutes" --advance 1 --advance 1   # the demo moment
+npm run simulate -- "+919800000001" "remind: Acme form | sometime soon"                                     # one question, no guess
+npm run simulate -- "+919800000001" --quiet-hours 23-07 "remind: Acme form | 3 Dec 2026 6 AM"              # quiet-hours shift
+npm run simulate -- "+919800000001" --quiet-hours off "remind: Acme form | in 25 hours" --advance 1501     # window closed: skipped
+npm run simulate -- "+919800000001" --quiet-hours off "remind: Acme form | in 2 minutes" "stop reminders" --advance 3 "start reminders"
+npm run simulate -- "+919800000001" "remind: Acme form | Dec 3 at 5 PM" "remind: Acme interview | Dec 4 at 11 AM" "cancel reminder acme" "cancel reminder acme form"
+```
+
 The stub model is deterministic:
 - `time` → `get_time`
 - `note: …` → `save_note`
@@ -326,6 +380,7 @@ The stub model is deterministic:
 - `form: remember <alias> <url> [responses <sheet url>]`, `form: scan <ref>` → the Forms tools; `form: fill <ref>` → `scan_form`, then `prepare_form` with answers from the confirmed facts and from the student's replies to "One thing I need for this form:"
 - `research the opening in row <n> …` → `read_sheet` (alias `tracker`) → `fetch_page` on the row's job link → `scan_form` on the form link (row or page) → `prepare_form` with `then_update` for the row's status cell
 - `done` → `verify_form_submission`, and after the chain, `read_sheet` → `request_approval` to set the status cell to "Applied"
+- `deadlines` → `scan_tracker_deadlines`; `yes remind me` → `create_reminders`; `remind: <title> | <when>` → `create_reminder`; `reminders` → `list_reminders`; `cancel reminder <title>` → `cancel_reminder`; `stop reminders` / `start reminders` → `set_reminders_paused`
 - after an Edit → a new request with the change
 - anything else → a fixed echo
 
@@ -368,6 +423,7 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
   - Open signup only demos with verified numbers. For anyone else, Graph returns 131030, which is recorded as `failed` / `recipient_not_allowed` and not retried.
   - This route covers only `/webhook` and `/healthz`. (The Phase 1a note about `/oauth/callback` returning 404 is resolved by Gate F: Google redirects to `/api/oauth/google/callback` on the server, and the web stub is gone.)
 - **Gate E (needs explicit approval and a spend limit):** first `WA_SEND_MODE=live` to the allowlisted test phones. Then `LLM_MODE=live` with a low `GLOBAL_DAILY_TURN_CAP`.
+  - **Phase 5:** set `REMINDERS_ENABLED=true` (and `REMINDER_QUIET_HOURS=off` for tonight's testing) in the VPS `.env`, restart, and from a team phone say "remind me to submit the Nimbus form in 2 minutes": the phone should buzz on its own two minutes later. Set `REMINDER_QUIET_HOURS=23-07` before the demo.
   - **Phase 4:** on a team phone, check that a message to Saathi shows blue ticks and "typing…" until the reply. If it misbehaves, set `WA_TYPING_INDICATOR=false` (no other change needed).
 - **Gate F (needs explicit approval): Google OAuth.**
   1. In Google Cloud, create an OAuth client of type **Web application**. Add exactly this redirect URI: `https://saathi.143.lat/api/oauth/google/callback`.
@@ -415,6 +471,8 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | WhatsApp Business Cloud API (Meta Graph API) | Chat interface (webhook in, messages out, interactive reply-button cards) | Graph `v26.0`; limits checked 2026-11-30 at developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-reply-buttons-messages (3 buttons, title ≤20, id ≤256, body ≤1024) |
 | Google Sheets API v4 (plain `fetch`, no `googleapis`) | Job 4: read a sheet, append a row, update a range (writes only after an approval card) | Docs checked 2026-11-30: developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append, …/spreadsheets.values/get, …/spreadsheets.values/update, developers.google.com/workspace/sheets/api/guides/concepts#cell (A1 notation; the page does not say how to escape a ' inside a sheet name, so Saathi doubles it, the usual convention), developers.google.com/workspace/sheets/api/limits, developers.google.com/workspace/sheets/api/scopes. Not called live in this phase. |
 | Google Forms public pages (`docs.google.com/forms/d/e/<id>/viewform`, `…/formResponse`, `forms.gle`) | Job 5: read a public form's questions; submit it only with direct submit on and the form allow-listed (off by default); build prefilled links | **Unofficial, undocumented** respondent routes, no version, no API key, no OAuth scope. The Google Forms API (`forms.get`, `responses.list`) is not used. Parsed against synthetic fixtures; not called live in this phase (an owner-run scan-only check exists). |
+| WhatsApp Cloud API message templates and the customer service window | Job 6: reminders outside the 24-hour window (template, only if `REMINDER_TEMPLATE_NAME` is set) | Checked 2026-11-30: developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview (send shape: `type: template`, `template.name`, `language.code`, body `parameters` of `type: text`, in placeholder order), developers.facebook.com/docs/whatsapp/cloud-api/reference/messages, developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages (24-hour window), developers.facebook.com/docs/whatsapp/pricing, developers.facebook.com/docs/whatsapp/updates-to-pricing/new-template-guidelines (utility category). No template submitted; template send not run live. |
+| Google Sheets API value rendering | Job 6: tracker deadlines read as typed values | developers.google.com/workspace/sheets/api/reference/rest/v4/ValueRenderOption and …/DateTimeRenderOption (`UNFORMATTED_VALUE`, `SERIAL_NUMBER`: days since 1899-12-30 in the spreadsheet's `properties.timeZone`). Not called live. |
 | WhatsApp Cloud API typing indicators | Read receipt + "typing…" on each accepted message | Checked 2026-11-30: developers.facebook.com/docs/whatsapp/cloud-api/typing-indicators and …/cloud-api/guides/mark-message-as-read (one POST to `/<phone-id>/messages` with `status: read` and `typing_indicator: {type: text}`; dismissed on reply or after 25 s). Not called live in this phase. |
 | DuckDuckGo HTML search (`html.duckduckgo.com/html/`) | Job 2: free web search, no API key | Unofficial endpoint, no version; markup parsed conservatively. Not called live in this phase (tests and the simulator use a fake). |
 | Google OAuth 2.0 / OpenID Connect (plain `fetch`, no Google SDK) | "Connect Google": web-server flow with PKCE S256; identity scopes only in Phase 2 | Endpoints checked 2026-11-30: developers.google.com/identity/protocols/oauth2/web-server, developers.google.com/identity/openid-connect/openid-connect, accounts.google.com/.well-known/openid-configuration |

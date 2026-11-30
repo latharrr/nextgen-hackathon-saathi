@@ -144,3 +144,27 @@ Before writing the typing call I read Meta's typing-indicator and mark-as-read p
 **Follow-up (team request): ask every question, optional ones skippable.** prepare_form now lists every unanswered question (required and optional) and asks them one at a time with the fixed prefix line; optional ones say the student may reply "skip". Skips are tracked server-side in `form_asks` (migration `0006`): the last asked question per form, and a skip only when the student's own message for that turn is "skip" after an optional question. Required questions cannot be skipped (fixed line, then the same question again). "skip" is never filled into a form; skipped questions stay blank in the link and the card.
 
 **Follow-up (team request): draft open-ended answers instead of asking them.** Questions are split into fact questions (asked one at a time, skip rules unchanged) and open-ended ones (paragraphs; why / motivation / cover-note titles), which the model drafts in the student's voice within the form's length. `forms/draft.ts` checks each draft in code: first person, length, and every number, link, email, capitalised name and experience claim must appear in confirmed facts, the student's messages, the form, or the tracker row / job page read that turn. Facts and drafts are then shown together with "Reply OK to build the link, or tell me what to change."; the reviewed set is stored encrypted (`form_reviews`, migration `0007`) and OK builds from exactly that set. While building the tests I found and fixed a bug: a single "skip" could skip a second question when prepare_form ran twice in one turn; a skip now applies only to the newest asked question.
+
+## 2026-11-30 — Phase 5: deadlines and reminders
+
+**Tool:** Claude Code (coding agent in the terminal), model Claude Opus 5.5.
+
+**Prompt (summary):** The team wrote the "Saathi Phase 5 build prompt". It asked for deadlines found in the tracker sheet and in what the student says, reminders sent proactively before each deadline (1 day and 2 hours; manual reminders also at the time), one "yes remind me" confirmation validated by the server, list / cancel / stop / start, quiet hours, the 24-hour WhatsApp window with an optional template, a scheduler that queues through the outbox with exactly-once-ish guarantees, migration, tests and simulator support. Constraints: Claude only, no live calls, no new dependencies (no cron library), timebox 00:30 IST.
+
+**What the assistant generated:**
+- `server/src/reminders/{parseDates,extract,schedule,scheduler,copy}.ts`, `server/src/tools/reminders.ts`
+- edits to `db/{store,memory,supabase}.ts`, `sheets/client.ts` (typed-value read, sheet time zone), `env.ts`, `app.ts`, `index.ts`, `agent/systemPrompt.ts`, `agent/providers/stub.ts`
+- `supabase/migrations/0008_reminders.sql` and the 0008 checks in `check-db.ts`
+- `test/reminders.test.ts`, the fake Sheets API's serial-date and time-zone support, simulator `--advance` and `--quiet-hours`
+
+Before writing the template path I read Meta's template, messages-reference, service-window, pricing and template-category pages (URLs in README Declarations).
+
+**What humans changed:** the team wrote the spec and its decisions: reminders need no card (they only message the student), the server validates "yes remind me" against its own scan, queue through the outbox only, never fake the window, quiet hours, the fixed copy. Team edits after generation: _(fill in)_
+
+**Decisions made while building:**
+- **Migration number 0008.** 0007 was taken by `form_reviews` (the draft-review follow-up built just before this phase).
+- **Plain unique constraint instead of a partial unique index** on `(student_id, source, source_ref, due_at)`: PostgREST cannot upsert against a partial index, and NULLs are distinct, so manual reminders (no `source_ref`) still never collide.
+- **`retry_at` and `reason` columns on `reminder_sends`** (not in the spec): backoff needs its own time so the stale check can keep using `send_at`, and skips need a recorded reason.
+- **The reminder line says the real time left** ("in 7 hours"), computed when it is sent, so a send moved by quiet hours never claims "in 2 hours". On-time sends still read "in 1 day", "in 2 hours", "now". Two sends moved into the same minute become one.
+- **The template uses the existing `sendTemplate`** (language `en`); the approved template's language must match.
+- **Tracker reminders, manual reminders and the skip reasons** are all deterministic; the model can only narrow the scanned set, never add a date.

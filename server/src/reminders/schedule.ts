@@ -43,10 +43,26 @@ export function planSends(due: Date, leads: number[], now: Date, o: { lead0: boo
     const at = new Date(due.getTime() - lead * 60_000);
     if (at.getTime() <= now.getTime()) continue;
     const shifted = shiftForQuiet(at, due, o.quiet, now);
-    if (shifted) sends.push({ lead_minutes: lead, send_at: shifted });
+    const same = shifted && sends.find((s) => s.send_at.getTime() === shifted.getTime());
+    if (same) {
+      // two leads moved to the same slot by quiet hours: one message, from the lead closest to the deadline
+      quietDropped.push(same.lead_minutes);
+      same.lead_minutes = lead;
+    } else if (shifted) sends.push({ lead_minutes: lead, send_at: shifted });
     else quietDropped.push(lead);
   }
   return { sends, quietDropped };
+}
+
+/** "(now | in 1 day | in 2 hours)" from the real time left, so a send moved by quiet hours still tells the truth. */
+export function timeLeftLabel(due: Date, at: Date): string {
+  const m = Math.round((due.getTime() - at.getTime()) / 60_000);
+  if (m <= 1) return 'now';
+  if (Math.abs(m - 1440) <= 5) return 'in 1 day';
+  if (m >= 2880) return `in ${Math.round(m / 1440)} days`;
+  if (m >= 1440) return `in ${Math.round(m / 60)} hours`;
+  if (m >= 60) return `in ${Math.round(m / 60)} hour${Math.round(m / 60) === 1 ? '' : 's'}`;
+  return `in ${m} minutes`;
 }
 
 export const leadLabel = (lead: number) =>

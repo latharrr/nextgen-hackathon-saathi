@@ -12,7 +12,7 @@ import { MockSender } from '../src/whatsapp/send.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { fakeCommitWithCard } from './fake-tools.js';
 
-export type Step = { text: string } | { button: Decision; ref?: string } | { hook: string; run: (replies: { body: string }[]) => Promise<void> };
+export type Step = { text: string } | { button: Decision; ref?: string } | { hook: string; run: (replies: { body: string }[]) => Promise<void> } | { advance: number };
 export type SimOptions = {
   env: Env;
   store: Store;
@@ -53,7 +53,10 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
   const google = o.google !== undefined ? o.google : simGoogle(env, store);
   const sender = new MockSender(false);
   const http = buildHttp(env, store, log, google);
-  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, o.extras), fakeCommitWithCard], typing: o.typing });
+  // the simulator's clock: real time plus whatever --advance added (reminder tools and the scheduler use it)
+  let offsetMs = 0;
+  const clock = () => new Date(Date.now() + offsetMs);
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, { ...o.extras, clock }), fakeCommitWithCard], typing: o.typing, clock });
   await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
   const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
@@ -103,6 +106,11 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
       return { statuses, ref: a.payload_hash.slice(0, 6) };
     },
     idle: () => waitIdle(store),
+    /** Move the clock forward and run one scheduler tick (the outbox loop then sends what it queued). */
+    async advance(minutes: number) {
+      offsetMs += minutes * 60_000;
+      return rt.scheduler.tick();
+    },
     async stop() {
       await rt.worker.stop(2000);
       await rt.outbox.stop();
@@ -120,6 +128,12 @@ export async function runSimulation(o: SimOptions): Promise<SimResult> {
   const steps: Step[] = o.steps ?? (o.texts ?? []).map((text) => ({ text }));
   try {
     for (const step of steps) {
+      if ('advance' in step) {
+        const queued = await sim.advance(step.advance);
+        await sim.idle();
+        posts.push({ text: `[clock +${step.advance} min, scheduler tick: ${queued} reminder send(s) queued]`, status: 0, replayed: false });
+        continue;
+      }
       if ('hook' in step) {
         await step.run(sim.sender.sent);
         posts.push({ text: `[${step.hook}]`, status: 0, replayed: false });

@@ -33,6 +33,7 @@ const MARKERS: Record<string, string> = {
   '0005_phase4.sql': "select to_regclass('public.form_submissions') is not null as ok",
   '0006_form_asks.sql': "select to_regclass('public.form_asks') is not null as ok",
   '0007_form_reviews.sql': "select to_regclass('public.form_reviews') is not null as ok",
+  '0008_reminders.sql': "select to_regclass('public.reminder_sends') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -215,6 +216,8 @@ async function checkRls(c: pg.Client) {
       ['select form_submissions', 'select count(*) from public.form_submissions'],
       ['select form_asks', 'select count(*) from public.form_asks'],
       ['select form_reviews', 'select count(*) from public.form_reviews'],
+      ['select reminders', 'select count(*) from public.reminders'],
+      ['call claim_due_reminder_sends', 'select * from public.claim_due_reminder_sends(1)'],
       ['call decide_approval', `select * from public.decide_approval('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', 'x', 'yes', 'x')`],
     ];
     const outcomes: string[] = [];
@@ -334,6 +337,46 @@ async function checkFormReviews(c: pg.Client) {
   record('form_reviews: one per student and form, id check, cascade, RLS forced', dup && badId && left === 0 && rls ? 'PASS' : 'FAIL', `dup=${dup} badId=${badId} left=${left} rls=${rls}`);
 }
 
+async function checkReminders(c: pg.Client) {
+  if (!(await c.query(MARKERS['0008_reminders.sql']!)).rows[0].ok) return record('0008 checks', 'NOT RUN', '0008_reminders.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
+  const mk = (ref: string | null, source = 'tracker') => c.query(`insert into reminders (student_id, title, due_at, source, source_ref) values ($1, 'Chk', now() - interval '1 minute', $2, $3) returning id`, [sid, source, ref]);
+  const rid = (await mk('sheet:2')).rows[0].id as string;
+  const dupTracker = await rejects(mk('sheet:2'), '23505');
+  await mk(null, 'manual');
+  await mk(null, 'manual'); // NULL source_ref: manual reminders never collide
+  const badSource = await rejects(mk('x', 'email'), '23514');
+  record('reminders: rescan cannot duplicate, manual ones can repeat, source check', dupTracker && badSource ? 'PASS' : 'FAIL', `dupTracker=${dupTracker} badSource=${badSource}`);
+  const send = (lead: number) => c.query(`insert into reminder_sends (reminder_id, lead_minutes, send_at) values ($1, $2, now() - interval '1 minute') returning id`, [rid, lead]);
+  await send(0);
+  const dupSend = await rejects(send(0), '23505');
+  await send(120);
+  // two connections claim at once: disjoint rows, never the same send twice (skipped if real sends are pending: never claim them)
+  const real = Number((await c.query(`select count(*) from reminder_sends where state in ('pending','claimed') and reminder_id <> $1`, [rid])).rows[0].count);
+  if (real > 0) record('reminder_sends: concurrent claims', 'NOT RUN', `${real} real pending sends; not claiming them`);
+  else {
+    const other = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    await asService(other);
+    const [a, b] = await Promise.all([c.query('select * from claim_due_reminder_sends(1)'), other.query('select * from claim_due_reminder_sends(10)')]);
+    await other.end();
+    const ids = [...a.rows, ...b.rows].map((r) => r.id as string);
+    record('reminder_sends: unique (reminder, lead); concurrent claims are disjoint', dupSend && ids.length === 2 && new Set(ids).size === 2 ? 'PASS' : 'FAIL', `dupSend=${dupSend} claimed=${ids.length} distinct=${new Set(ids).size}`);
+  }
+  const ok1 = (await c.query(`insert into outbox (student_id, job_id, chunk_index, to_phone, kind, body, idempotency_key) values ($1, null, 0, $2, 'text', 'chk', $3) on conflict do nothing returning id`, [sid, ph, `reminder:chk-${suffix()}`])).rowCount;
+  const key = `reminder:chk-${suffix()}`;
+  await c.query(`insert into outbox (student_id, job_id, chunk_index, to_phone, kind, body, idempotency_key) values ($1, null, 0, $2, 'text', 'chk', $3)`, [sid, ph, key]);
+  const again = (await c.query(`insert into outbox (student_id, job_id, chunk_index, to_phone, kind, body, idempotency_key) values ($1, null, 0, $2, 'text', 'chk', $3) on conflict do nothing returning id`, [sid, ph, key])).rowCount;
+  record('outbox.idempotency_key: a second reminder row with the same key is dropped', ok1 === 1 && again === 0 ? 'PASS' : 'FAIL', `first=${ok1} second=${again}`);
+  await c.query('delete from outbox where student_id = $1', [sid]);
+  await c.query('delete from students where id = $1', [sid]);
+  const rls = (await c.query(`select bool_and(relrowsecurity and relforcerowsecurity) as ok from pg_class where oid in ('public.reminders'::regclass, 'public.reminder_sends'::regclass, 'public.deadline_scans'::regclass)`)).rows[0].ok;
+  record('reminders, reminder_sends, deadline_scans: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
+}
+
 async function checkPhase2(c: pg.Client) {
   if (!(await c.query(MARKERS['0003_phase2.sql']!)).rows[0].ok) return record('0003 checks', 'NOT RUN', '0003_phase2.sql not applied (pass --migrate)');
   const ph = phone();
@@ -436,6 +479,7 @@ try {
     ['phase 4 (0005)', checkPhase4],
     ['form asks (0006)', checkFormAsks],
     ['form reviews (0007)', checkFormReviews],
+    ['reminders (0008)', checkReminders],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {

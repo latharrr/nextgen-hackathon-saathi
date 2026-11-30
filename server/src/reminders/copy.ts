@@ -1,6 +1,6 @@
 /** Fixed reminder copy (Phase 5 spec). */
 import { formatIst } from './parseDates.js';
-import { leadLabel } from './schedule.js';
+import { leadLabel, timeLeftLabel } from './schedule.js';
 
 export const RLINES = {
   offer: "Want reminders for these? Say 'yes remind me' and I'll message you 1 day and 2 hours before each.",
@@ -12,7 +12,7 @@ export const RLINES = {
   nextStep: "Say 'fill this form' with the link and I'll start.",
 } as const;
 
-export const reminderLine = (title: string, due: Date, lead: number) => `Reminder: ${title} is due ${formatIst(due)} (${leadLabel(lead)}).`;
+export const reminderLine = (title: string, due: Date, sentAt: Date) => `Reminder: ${title} is due ${formatIst(due)} (${timeLeftLabel(due, sentAt)}).`;
 export const createdLine = (sendsSet: string, title: string, due: Date) => `Done. I'll remind you ${sendsSet} before ${title} (${formatIst(due)}). (I'll message you if you've chatted in the last 24 h.)`;
 export const unclearLine = (title: string) => `I'm not sure of the date for ${title}. What exact date and time should I use?`;
 export const cancelledLine = (title: string) => `Cancelled the reminder for ${title}.`;
@@ -24,5 +24,5 @@ export function sendsSet(leads: number[], due: Date, now: Date): string {
     const mins = Math.round((due.getTime() - now.getTime()) / 60_000);
     parts.push(mins <= 60 ? `in ${mins} minute${mins === 1 ? '' : 's'}` : 'at the time');
   }
-  return parts.join(' and ') || 'no time left';
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? 'no time left';
 }
