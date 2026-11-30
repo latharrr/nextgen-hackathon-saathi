@@ -14,9 +14,18 @@ export type FetchDeps = FetchCfg & {
   resolve?: Resolver;
   /** Tests and the offline simulator only (fake pages on 127.0.0.1). Production never sets it. */
   isBlocked?: (ip: string) => boolean;
+  /** Every hop's hostname must be one of these (forms: docs.google.com only). A redirect elsewhere throws HostRefused. */
+  allowHosts?: string[];
+  /** Also return the raw HTML (forms scanning reads the page's embedded data, not its text). */
+  keepHtml?: boolean;
 };
-export type Page = { url: string; finalUrl: string; title: string; text: string; truncated: boolean; fetchedAt: string };
+export type Page = { url: string; finalUrl: string; title: string; text: string; truncated: boolean; fetchedAt: string; html?: string };
 export class FetchRefused extends Error {}
+export class HostRefused extends FetchRefused {
+  constructor(readonly host: string) {
+    super(`host ${host} not allowed`);
+  }
+}
 
 // ---------------------------------------------------------------- address rules
 
@@ -139,7 +148,11 @@ export async function fetchPage(rawUrl: string, d: FetchDeps, outer?: AbortSigna
   const blocked = d.isBlocked ?? isBlockedIp;
   const lookup = vettedLookup(d.resolve ?? systemResolve, blocked);
   const signal = AbortSignal.any([AbortSignal.timeout(d.timeoutMs), ...(outer ? [outer] : [])]); // one deadline for every hop
-  let u = checkUrl(rawUrl, blocked);
+  const allowed = (url: URL) => {
+    if (d.allowHosts && !d.allowHosts.includes(url.hostname.toLowerCase())) throw new HostRefused(url.hostname.toLowerCase());
+    return url;
+  };
+  let u = allowed(checkUrl(rawUrl, blocked));
   for (let hop = 0; ; hop++) {
     let res: IncomingMessage;
     try {
@@ -153,7 +166,7 @@ export async function fetchPage(rawUrl: string, d: FetchDeps, outer?: AbortSigna
     if (status >= 300 && status < 400 && res.headers.location) {
       res.resume();
       if (hop >= d.maxRedirects) throw new FetchRefused('too many redirects');
-      u = checkUrl(new URL(res.headers.location, u).toString(), blocked);
+      u = allowed(checkUrl(new URL(res.headers.location, u).toString(), blocked));
       continue;
     }
     if (status < 200 || status >= 300) {
@@ -178,7 +191,7 @@ export async function fetchPage(rawUrl: string, d: FetchDeps, outer?: AbortSigna
     return {
       url: rawUrl, finalUrl: u.toString(), title: title.slice(0, 200),
       text: capped ? `${text.slice(0, d.maxChars)}\n… (cut at ${d.maxChars} characters)` : text,
-      truncated: capped || read.truncated, fetchedAt: new Date().toISOString(),
+      truncated: capped || read.truncated, fetchedAt: new Date().toISOString(), ...(d.keepHtml ? { html: raw } : {}),
     };
   }
 }

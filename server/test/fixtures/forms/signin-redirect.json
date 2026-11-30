@@ -1,0 +1,5 @@
+{
+ "_note": "SYNTHETIC fixture: what viewform answers for a form that requires sign-in (assumed): a 302 to accounts.google.com.",
+ "status": 302,
+ "location": "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fdocs.google.com%2Fforms%2Fd%2Fe%2FID%2Fviewform&followup=https%3A%2F%2Fdocs.google.com%2Fforms&service=wise"
+}
