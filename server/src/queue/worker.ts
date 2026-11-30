@@ -13,7 +13,8 @@ import { cardRefLine, renderCard } from '../approvals/card.js';
 import { parseButtonId, typedDecision } from '../approvals/inbound.js';
 import type { Decision } from '../db/store.js';
 import { DEFAULT_IMAGE_QUESTION, type TurnImage } from '../vision/describeImage.js';
-import { MEDIA_LINES } from '../media/copy.js';
+import { MEDIA_LINES, voiceHeard } from '../media/copy.js';
+import type { VoiceOut } from '../voice/transcribe.js';
 
 export const FAILURE_CHUNK = 9999;
 const RETRY_DELAYS = [5, 30, 120];
@@ -24,7 +25,14 @@ export type RunTurn = (ctx: TurnCtx, text: string) => Promise<TurnOut>;
 export type Decide = (p: { studentId: string; jobId: number; approvalId: string; hash12: string | null; choice: Decision; waMessageId: string; signal: AbortSignal }) => Promise<string>;
 /** image: null/absent = IMAGE_ENABLED off. Loads one image for this turn (cap, download, type checks); bytes stay in memory. */
 export type LoadImage = (p: { studentId: string; mediaId: string | undefined; mime: string | undefined; signal: AbortSignal }) => Promise<{ ok: true; image: TurnImage } | { ok: false; text: string }>;
-export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null };
+/** voice: null/absent = VOICE_ENABLED off. */
+export type VoiceDeps = {
+  load(p: { studentId: string; mediaId: string | undefined; mime: string | undefined; signal: AbortSignal }): Promise<VoiceOut>;
+  hold(studentId: string, text: string, language: string | null): Promise<void>;
+  /** Consumes any pending transcript; returns it only for a fresh yes answering the confirm line. */
+  confirm(studentId: string, typed: string, lastOut: string | null): Promise<string | null>;
+};
+export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null };
 type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
@@ -95,11 +103,22 @@ export class Worker {
 
       const studentId = student.id;
       if (ev.profileName) await this.store.setStudentNameIfNull(studentId, ev.profileName);
+      // A yes right after "Reply yes to use this" runs the held transcript as the student's own text; any other message
+      // expires it. The stored message body becomes the transcript, so a retried job sees it again (the pending row is gone).
+      let fromTranscript: string | null = null;
+      if (ev.kind === 'text' && this.deps.voice) {
+        const stored = await this.store.messageText(studentId, ev.waMessageId);
+        if (stored !== null && stored !== (ev.text ?? '')) fromTranscript = stored;
+        else if (stored === null) {
+          const lastOut = (await this.store.recentMessages(studentId, ev.waMessageId, 6)).filter((m) => m.direction === 'out').at(-1)?.body ?? null;
+          fromTranscript = await this.deps.voice.confirm(studentId, ev.text ?? '', lastOut);
+        }
+      }
       await this.store.insertMessage({
         student_id: studentId, direction: 'in', wa_message_id: ev.waMessageId, kind: ev.kind === 'text' || ev.kind === 'button' || ev.kind === 'image' || ev.kind === 'audio' ? ev.kind : ev.unsupportedType ?? 'unsupported',
         // history keeps a placeholder for an image (never bytes) plus the student's caption
-        body: ev.kind === 'text' ? ev.text ?? '' : ev.kind === 'image' ? `[image sent, ${ev.mime ?? 'unknown type'}]${ev.text ? ` ${ev.text}` : ''}` : null,
-        meta: ev.kind === 'text' ? { truncated: !!ev.truncated } : ev.kind === 'button' ? { title: ev.buttonTitle ?? null, context: ev.contextId ?? null } : ev.kind === 'image' || ev.kind === 'audio' ? { mime: ev.mime ?? null } : { mediaId: ev.mediaId ?? null },
+        body: ev.kind === 'text' ? fromTranscript ?? ev.text ?? '' : ev.kind === 'image' ? `[image sent, ${ev.mime ?? 'unknown type'}]${ev.text ? ` ${ev.text}` : ''}` : null,
+        meta: ev.kind === 'text' ? { truncated: !!ev.truncated, ...(fromTranscript ? { fromVoice: true } : {}) } : ev.kind === 'button' ? { title: ev.buttonTitle ?? null, context: ev.contextId ?? null } : ev.kind === 'image' || ev.kind === 'audio' ? { mime: ev.mime ?? null } : { mediaId: ev.mediaId ?? null },
         at: ev.waTimestamp,
       });
 
@@ -108,7 +127,7 @@ export class Worker {
 
       let state = await this.store.getTurnState(job.id); // a reply already generated is reused: never re-decide or re-run the model
       if (!state) {
-        const out = await this.respond(job, student, ev, signal);
+        const out = await this.respond(job, student, ev, signal, fromTranscript);
         if (!out) return; // daily cap: job already finished
         if (signal.aborted) throw new AbortedError('lease lost');
         await this.store.saveTurnState(job.id, studentId, out.text, out.modelUsed, out.cards);
@@ -141,7 +160,7 @@ export class Worker {
     })().catch((e: Error) => this.log.warn({ job: job.id, code: e.name }, 'read receipt / typing indicator failed'));
   }
 
-  private async respond(job: Job, student: Student, ev: InboundEvent, signal: AbortSignal): Promise<TurnOut | null> {
+  private async respond(job: Job, student: Student, ev: InboundEvent, signal: AbortSignal, fromTranscript: string | null = null): Promise<TurnOut | null> {
     const fixed = (text: string): TurnOut => ({ text, modelUsed: 'none', cards: [] });
     const press = (approvalId: string, hash12: string | null, choice: Decision) => {
       this.typing(job, ev.waMessageId);
@@ -155,7 +174,7 @@ export class Worker {
     }
 
     let edit: EditContext | null = null;
-    if (ev.kind === 'text') {
+    if (ev.kind === 'text' && !fromTranscript) {
       const text = ev.text ?? '';
       await this.store.lapseStaleEdits();
       const captured = await this.store.captureEdit(student.id, text, ev.waMessageId);
@@ -188,7 +207,17 @@ export class Worker {
     }
     this.typing(job, ev.waMessageId); // past the cap: this message will get a reply
     if (ev.kind === 'unsupported') return fixed(LINES.unsupported);
-    if (ev.kind === 'audio') return fixed(MEDIA_LINES.voiceOff);
+    if (ev.kind === 'audio') {
+      if (!this.deps.voice) return fixed(MEDIA_LINES.voiceOff); // nothing is downloaded
+      const v = await this.deps.voice.load({ studentId: student.id, mediaId: ev.mediaId, mime: ev.mime, signal });
+      if (!v.ok) return fixed(v.text);
+      const out = await this.deps.runTurn({ studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit: null, fromVoice: true }, v.text);
+      if (out.held || out.cards.length) {
+        await this.deps.voice.hold(student.id, v.text, v.language);
+        return { text: `${voiceHeard(v.text)}\n\n${MEDIA_LINES.voiceConfirm}`, modelUsed: out.modelUsed, cards: [] };
+      }
+      return { ...out, text: `${voiceHeard(v.text)}\n\n${out.text}` };
+    }
     let image: TurnImage | null = null;
     if (ev.kind === 'image') {
       if (!this.deps.image) return fixed(MEDIA_LINES.imagesOff);
@@ -197,7 +226,7 @@ export class Worker {
       image = { ...got.image, captioned: !!ev.text };
     }
     const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image };
-    return this.deps.runTurn(ctx, ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? '');
+    return this.deps.runTurn(ctx, fromTranscript ?? (ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? ''));
   }
 
   private async enqueueCards(job: Job, studentId: string, approvalIds: string[]) {

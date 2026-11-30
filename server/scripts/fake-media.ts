@@ -2,6 +2,14 @@
 export const PNG_1PX = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
 export const GIF_1PX = Uint8Array.from(Buffer.from('R0lGODlhAQABAAAAACw=', 'base64'));
 
+/** A tiny Ogg page header carrying the granule position (seconds * 48 kHz), then the fake STT payload. */
+export const fakeVoice = (text: string, lang = 'hi-IN', seconds = 5) => {
+  const head = Buffer.alloc(27);
+  head.write('OggS', 0, 'ascii');
+  head.writeBigUInt64LE(BigInt(seconds * 48_000), 6);
+  return Uint8Array.from(Buffer.concat([head, Buffer.from(`FAKEVOICE:${lang}:${text}`, 'utf8')]));
+};
+
 type Item = { bytes: Uint8Array; mime: string; fileSize?: number; urlHost?: string };
 export class FakeMedia {
   items = new Map<string, Item>();

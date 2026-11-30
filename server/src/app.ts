@@ -34,7 +34,10 @@ import { Dispatcher, type Tool } from './tools/registry.js';
 import { LiveSender, MockSender, type WhatsAppSender } from './whatsapp/send.js';
 import { webhookRoutes } from './whatsapp/webhook.js';
 import { loadImage } from './vision/describeImage.js';
-import type { LoadImage } from './queue/worker.js';
+import { loadVoice } from './voice/transcribe.js';
+import { fakeProvider, sarvamProvider, type SttProvider } from './voice/stt.js';
+import { holdTranscript, takeIfConfirmed } from './voice/pending.js';
+import type { LoadImage, VoiceDeps } from './queue/worker.js';
 
 /** null when GOOGLE_* is not configured. */
 export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
@@ -130,7 +133,7 @@ export function buildRuntime(
   env: Env,
   store: Store,
   log: Log,
-  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date; mediaFetch?: typeof fetch } = {},
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date; mediaFetch?: typeof fetch; stt?: SttProvider } = {},
 ) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
@@ -141,7 +144,18 @@ export function buildRuntime(
   const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS, mediaKey, now: o.clock };
   const media = { token: env.WA_TOKEN ?? '', graphVersion: env.WA_GRAPH_VERSION, timeoutMs: 15_000, fetch: o.mediaFetch };
   const image: LoadImage | null = env.IMAGE_ENABLED ? (p) => loadImage(store, { media, maxBytes: env.IMAGE_MAX_BYTES, dailyMax: env.IMAGE_PER_STUDENT_DAILY_MAX }, p.studentId, p.mediaId, p.mime, p.signal) : null;
-  const worker = new Worker(store, env, { image, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
+  const now = () => (o.clock ?? (() => new Date()))();
+  const stt = o.stt ?? (env.VOICE_PROVIDER === 'sarvam' ? sarvamProvider({ apiKey: env.SARVAM_API_KEY ?? '', mode: env.SARVAM_MODE }) : fakeProvider());
+  const voice: VoiceDeps | null = env.VOICE_ENABLED && mediaKey ? {
+    load: async (p) => {
+      // keyterms: only values already in the student's confirmed profile (never anything fetched)
+      const keyterms = (await store.confirmedFacts(p.studentId)).map((f) => f.value).filter((v) => v.length <= 60);
+      return loadVoice(store, { media, stt, maxBytes: env.VOICE_MAX_BYTES, maxSeconds: env.VOICE_MAX_SECONDS, dailyMax: env.VOICE_PER_STUDENT_DAILY_MAX }, { ...p, keyterms });
+    },
+    hold: (studentId, text, language) => holdTranscript(store, mediaKey, studentId, text, language, now()),
+    confirm: (studentId, typed, lastOut) => takeIfConfirmed(store, mediaKey, studentId, typed, lastOut, now()),
+  } : null;
+  const worker = new Worker(store, env, { image, voice, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
   const outbox = new OutboxSender(store, sender, log);
   // built always, started only by index.ts when REMINDERS_ENABLED=true
   const scheduler = new ReminderScheduler(store, { pollSeconds: env.REMINDER_POLL_SECONDS, dailyCap: env.REMINDER_DAILY_SEND_CAP, templateName: env.REMINDER_TEMPLATE_NAME ?? null, now: o.clock ?? (() => new Date()) }, log);

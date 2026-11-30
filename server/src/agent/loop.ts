@@ -11,8 +11,9 @@ import { IMAGE_RULES, IMAGE_TURN_TOOLS, imageContextBlock, imagePart, readImageC
 
 export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number; mediaKey?: Buffer | null; now?: () => Date };
 export type EditContext = { approvalId: string; canonical: CanonicalPayload; text: string };
-export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null };
-export type TurnOut = { text: string; modelUsed: string; cards: string[] };
+export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null; fromVoice?: boolean };
+/** held: a voice turn wanted a non-read tool; the worker asks the student to confirm the transcript first. */
+export type TurnOut = { text: string; modelUsed: string; cards: string[]; held?: boolean };
 
 export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Promise<TurnOut> {
   const [history, facts, tasks] = await Promise.all([
@@ -72,7 +73,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       else {
         toolCalls++;
         const out = await d.dispatcher.run(
-          { studentId: ctx.studentId, signal: ctx.signal, origin: 'model', waMessageId: ctx.waMessageId, editOf: ctx.edit?.approvalId ?? null },
+          { studentId: ctx.studentId, signal: ctx.signal, origin: 'model', waMessageId: ctx.waMessageId, editOf: ctx.edit?.approvalId ?? null, fromVoice: !!ctx.fromVoice },
           call,
           { jobId: ctx.jobId, seq },
         );
@@ -86,6 +87,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       if (r.ok && r.approvalId && !cards.includes(r.approvalId)) cards.push(r.approvalId);
       if (r.ok && r.reply && !fixed.includes(r.reply)) fixed.push(r.reply);
     }
+    if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'voice_needs_confirm')) return { text: '', modelUsed, cards: [], held: true };
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
     // never continues as if the action happened.
     if (cards.length) return { text: finalText(res.text.replace(/\s+/g, ' ').trim().slice(0, 200)), modelUsed, cards };

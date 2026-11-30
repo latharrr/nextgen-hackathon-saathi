@@ -113,6 +113,13 @@ const schema = z
     CALENDAR_EVENTS_PER_STUDENT_DAILY_MAX: int(10),
     JOBSEARCH_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     JOBSEARCH_PER_STUDENT_DAILY_MAX: int(15),
+    VOICE_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    VOICE_PROVIDER: z.string().optional(), // closed set checked below, only when voice is on
+    SARVAM_API_KEY: z.string().optional(),
+    SARVAM_MODE: z.enum(['codemix', 'transcribe', 'translit']).default('codemix'),
+    VOICE_MAX_SECONDS: z.coerce.number().int().positive().max(30).default(30), // Sarvam REST takes at most 30 s
+    VOICE_MAX_BYTES: int(2_000_000),
+    VOICE_PER_STUDENT_DAILY_MAX: int(20),
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -134,6 +141,12 @@ const schema = z
       need(!!e.TOKEN_ENC_KEY && Buffer.from(e.TOKEN_ENC_KEY, 'base64').length === 32, 'TOKEN_ENC_KEY', 'must be 32 bytes, base64 (openssl rand -base64 32) when Google is enabled');
       need(!!e.PUBLIC_BASE_URL && /^https?:\/\//.test(e.PUBLIC_BASE_URL), 'PUBLIC_BASE_URL', 'required when Google is enabled');
       need(!e.GOOGLE_REDIRECT_URI || /^https?:\/\//.test(e.GOOGLE_REDIRECT_URI), 'GOOGLE_REDIRECT_URI', 'must be an absolute URL');
+    }
+    if (e.VOICE_ENABLED) {
+      need(e.VOICE_PROVIDER === 'sarvam' || e.VOICE_PROVIDER === 'fake', 'VOICE_PROVIDER', "must be 'sarvam' or 'fake' when VOICE_ENABLED=true");
+      need(e.VOICE_PROVIDER !== 'sarvam' || !!e.SARVAM_API_KEY, 'SARVAM_API_KEY', 'required when VOICE_PROVIDER=sarvam');
+      need(e.VOICE_PROVIDER !== 'fake' || e.NODE_ENV !== 'production', 'VOICE_PROVIDER', "'fake' is for tests and the simulator only");
+      need(!!e.TOKEN_ENC_KEY && Buffer.from(e.TOKEN_ENC_KEY, 'base64').length === 32, 'TOKEN_ENC_KEY', 'must be 32 bytes, base64, when VOICE_ENABLED=true (pending transcripts are encrypted)');
     }
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
     need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
@@ -175,6 +188,8 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? 'on (drafts only, never send)' : 'off',
     IMAGES: e.IMAGE_ENABLED ? `on (max ${e.IMAGE_MAX_BYTES} bytes, ${e.IMAGE_PER_STUDENT_DAILY_MAX}/day)` : 'off',
     CALENDAR: e.CALENDAR_ENABLED ? `on (add events only${e.CALENDAR_LIST_ENABLED ? ', list next 7 days' : ''})` : 'off',
+    VOICE: e.VOICE_ENABLED ? `on (${e.VOICE_PROVIDER} ${e.SARVAM_MODE}, max ${e.VOICE_MAX_SECONDS}s)` : 'off',
+    SARVAM_API_KEY_set: set(e.SARVAM_API_KEY),
     JOBSEARCH: e.JOBSEARCH_ENABLED ? `on (${e.JOBSEARCH_PER_STUDENT_DAILY_MAX}/day, via ${e.SEARCH_PROVIDER})` : 'off',
     REMINDERS: e.REMINDERS_ENABLED ? `on (quiet ${e.REMINDER_QUIET_HOURS}, template ${e.REMINDER_TEMPLATE_NAME ? 'set' : 'none'})` : 'off',
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
@@ -189,6 +204,6 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
 
 /** Literal secret values, so redactText() can scrub them from free text. */
 export const secretValues = (e: Env) =>
-  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER, e.GOOGLE_CLIENT_SECRET, e.TOKEN_ENC_KEY].filter(
+  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER, e.GOOGLE_CLIENT_SECRET, e.TOKEN_ENC_KEY, e.SARVAM_API_KEY].filter(
     (v): v is string => !!v && v.length >= 8,
   );

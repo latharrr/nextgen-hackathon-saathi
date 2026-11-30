@@ -599,6 +599,15 @@ export class MemoryStore implements Store {
     const r = this.jobResults.get(studentId);
     return r && Date.parse(r.expires_at) > now.getTime() ? structuredClone(r.results) : null;
   }
+  voicePending = new Map<string, { transcript_enc: Buffer; language: string | null; expires_at: string }>();
+  async putPendingTranscript(studentId: string, transcriptEnc: Buffer, language: string | null, expiresAt: string) {
+    this.voicePending.set(studentId, { transcript_enc: Buffer.from(transcriptEnc), language, expires_at: expiresAt });
+  }
+  async takePendingTranscript(studentId: string, now: Date) {
+    const r = this.voicePending.get(studentId);
+    this.voicePending.delete(studentId);
+    return r && Date.parse(r.expires_at) > now.getTime() ? { transcript_enc: r.transcript_enc, language: r.language } : null;
+  }
   calendarEvents: CalendarEventRow[] = [];
   async beginCalendarEvent(studentId: string, e: CalendarEventInsert) {
     const existing = this.calendarEvents.find((x) => x.idempotency_key === e.idempotency_key);

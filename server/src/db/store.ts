@@ -295,6 +295,10 @@ export interface Store {
   /** The last job search list (<= 8, from the research tool), one per student, replaced by the next search. */
   putJobResults(studentId: string, results: { url: string; title: string; snippet: string; domain: string }[], expiresAt: string): Promise<void>;
   getJobResults(studentId: string, now: Date): Promise<{ url: string; title: string; snippet: string; domain: string }[] | null>;
+  /** A voice transcript waiting for yes: one per student, replaced by the next voice note. */
+  putPendingTranscript(studentId: string, transcriptEnc: Buffer, language: string | null, expiresAt: string): Promise<void>;
+  /** Deletes on read; returns null when absent or past expires_at. */
+  takePendingTranscript(studentId: string, now: Date): Promise<{ transcript_enc: Buffer; language: string | null } | null>;
   // Google Calendar events (Phase 7). google_event_id is deterministic and saved before the Google call.
   /** Insert a 'creating' row for this key, or return the row that already exists (created=false). */
   beginCalendarEvent(studentId: string, e: CalendarEventInsert): Promise<{ row: CalendarEventRow; created: boolean }>;

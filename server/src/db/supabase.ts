@@ -425,6 +425,14 @@ export class SupabaseStore implements Store {
     const rows = must(await this.db.from('job_results').select('results').eq('student_id', studentId).gt('expires_at', now.toISOString()).limit(1), 'getJobResults') as { results: { url: string; title: string; snippet: string; domain: string }[] }[];
     return rows[0]?.results ?? null;
   }
+  async putPendingTranscript(studentId: string, transcriptEnc: Buffer, language: string | null, expiresAt: string) {
+    must(await this.db.from('voice_pending').upsert({ student_id: studentId, transcript_enc: toBytea(transcriptEnc), language, expires_at: expiresAt, created_at: new Date().toISOString() }, { onConflict: 'student_id' }), 'putPendingTranscript');
+  }
+  async takePendingTranscript(studentId: string, now: Date) {
+    const rows = must(await this.db.from('voice_pending').delete().eq('student_id', studentId).select('transcript_enc, language, expires_at'), 'takePendingTranscript') as { transcript_enc: string; language: string | null; expires_at: string }[];
+    const r = rows[0];
+    return r && Date.parse(r.expires_at) > now.getTime() ? { transcript_enc: fromBytea(r.transcript_enc)!, language: r.language } : null;
+  }
   private eventOut(r: Record<string, unknown>): CalendarEventRow {
     return { ...(r as CalendarEventRow), title_enc: fromBytea(r.title_enc as string)! };
   }

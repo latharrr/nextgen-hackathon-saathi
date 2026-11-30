@@ -28,7 +28,8 @@ export type ToolCtx = {
  * endTurn: stop the turn right after this result (the reply is the whole answer).
  */
 export type ToolResult = { ok: boolean; data: unknown; proof?: unknown; error?: string; deduplicated?: boolean; replayed?: boolean; approvalId?: string; reply?: string; endTurn?: boolean };
-export type RunBase = { studentId: string; signal: AbortSignal; origin?: Origin; waMessageId?: string; editOf?: string | null };
+/** fromVoice: a turn run straight from a voice transcript. Only read-level tools may run; anything else is held for the student's yes. */
+export type RunBase = { studentId: string; signal: AbortSignal; origin?: Origin; waMessageId?: string; editOf?: string | null; fromVoice?: boolean };
 
 export interface Tool<I = unknown> {
   name: string;
@@ -113,6 +114,9 @@ export class Dispatcher {
     if (!tool) {
       result = { ok: false, data: null, error: `unknown tool: ${call.name}` };
       errorCode = 'unknown_tool';
+    } else if (base.fromVoice && tool.level !== 'read') {
+      result = { ok: false, data: null, error: 'voice_needs_confirm' }; // fail closed: a misheard word never reaches a card or a write
+      errorCode = 'voice_needs_confirm';
     } else if (tool.level === 'commit' && base.origin !== 'approval') {
       result = { ok: false, data: null, error: 'approval_required' }; // only the deterministic Yes path may call a commit tool
       errorCode = 'commit_from_model';

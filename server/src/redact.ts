@@ -15,6 +15,7 @@ const SPECIFIC: RegExp[] = [
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /\bEAA[A-Za-z0-9]{20,}/g, // Meta access tokens
   /\bsk-[A-Za-z0-9_-]{16,}/g, // API keys (sk-..., sk-ant-...)
+  /\bsk_[A-Za-z0-9_]{16,}/g, // sk_... keys (shape assumed for Sarvam; the literal SARVAM_API_KEY is scrubbed too via secretValues)
   /\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, // JWT-looking
   /(\bfbzx["']?\s*[:=]\s*["']?)-?\d{4,}/gi, // Google Forms hidden submit token
 ];
