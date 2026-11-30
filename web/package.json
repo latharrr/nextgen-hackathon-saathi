@@ -2,9 +2,9 @@
   "name": "saathi-web",
   "version": "1.0.0",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 3101",
+    "dev": "next dev -H 127.0.0.1 -p 3141",
     "build": "next build",
-    "start": "next start -H 127.0.0.1 -p 3101"
+    "start": "next start -H 127.0.0.1 -p 3141"
   },
   "license": "ISC",
   "dependencies": {

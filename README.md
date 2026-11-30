@@ -55,7 +55,7 @@ npm install
 cp ../.env.example .env        # fill in; for local mock runs, fake values are fine
 npm run check:config           # modes, model ids, Graph version, which keys are set (never values)
 npm test                       # offline: no network, no DB
-npm run build && npm start     # binds 127.0.0.1:3100
+npm run build && npm start     # binds 127.0.0.1:3140
 ```
 
 These are required in every mode:
@@ -153,7 +153,7 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
 
 - **Gate A (local only):** `npm run build` (server and web), `npm test` green, simulator in mock mode.
 - **Gate B:** a local Supabase or a **separate dev Supabase project** for the migration and integration checks. Never migrate an existing production project without a reviewed diff.
-- **Gate C:** on the VPS, under pm2, bound to `127.0.0.1:3100`, in mock modes, with no nginx route. Check health over SSH: `curl 127.0.0.1:3100/healthz`. Start it with `pm2 start ecosystem.config.cjs --only saathi-server`. Do not touch any other pm2 process, container, nginx or firewall setting.
+- **Gate C:** on the VPS, under pm2, bound to `127.0.0.1:3140`, in mock modes, with no nginx route. Check health over SSH: `curl 127.0.0.1:3140/healthz`. Start it with `pm2 start ecosystem.config.cjs --only saathi-server`. Do not touch any other pm2 process, container, nginx or firewall setting.
 - **Gate D (needs explicit approval):** route only `https://saathi.143.lat/webhook` and `/healthz` to the app. `deploy/nginx-saathi.conf.example` shows how; a human applies it.
   - Use a **separate Meta app and number for Saathi**. The free Meta test number is fine.
   - Do NOT repoint the existing business number or its webhook. It serves other live services.

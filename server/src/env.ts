@@ -11,7 +11,7 @@ export const LLM_CONFIRM = 'I_UNDERSTAND_THIS_SPENDS_MONEY';
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    PORT: int(3100),
+    PORT: int(3140),
     HOST: z.string().default('127.0.0.1'),
     PUBLIC_BASE_URL: opt,
     LOG_LEVEL: z.string().default('info'),
