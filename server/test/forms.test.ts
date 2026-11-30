@@ -536,6 +536,13 @@ describe('bundled card: submit, then mark the tracker', () => {
     expect(t.tracker()[3]![4]).toBe('Applied');
     expect(t.forms.posts).toHaveLength(1);
   });
+  it('audit rows never hold answer values (forms, bundle and step rows)', async () => {
+    const t = await bundled();
+    await t.press('yes');
+    const rows = JSON.stringify(t.h.store.audit);
+    for (const secret of [WHY, 'Asha Rao', '12345678', 'asha-cv']) expect(rows).not.toContain(secret);
+    expect(t.h.store.audit.some((a) => a.tool === 'bundle' && a.input_summary === '2 steps: submit_form, update_sheet_range')).toBe(true);
+  });
   it('step 1 uncertain or failed stops step 2', async () => {
     for (const mode of ['hang-lost', 'error500'] as const) {
       const t = await bundled();

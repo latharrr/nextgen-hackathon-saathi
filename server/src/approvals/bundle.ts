@@ -37,6 +37,12 @@ export function bundleTool(get: (name: string) => Tool | undefined): Tool<Bundle
     resumable: true,
     runsSteps: true,
     timeoutMs: 60_000,
+    // step tools and their values stay out of the audit log (each step writes its own privacy-safe row)
+    audit: (input, r) => {
+      const steps = ((input as { payload?: { steps?: { tool?: unknown }[] } })?.payload?.steps ?? []).map((s) => String(s.tool));
+      const d = (r.data ?? {}) as { step?: number };
+      return { input: `${steps.length} steps: ${steps.join(', ')}`, result: r.ok ? 'ok all steps' : `stopped at step ${d.step ?? '?'}: ${String(r.error).split(':')[0]}` };
+    },
     input: z.object({ approvalId: z.string().uuid(), action: z.literal('run_in_order'), target: z.string().max(200).optional(), payload: bundlePayload }).strict(),
     /** Each step goes through its own tool's prepare and schema, so the hash covers exactly what each step will run. */
     prepare: async (ctx, req) => {
