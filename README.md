@@ -196,7 +196,7 @@ Each step can be repeated safely:
 
 ```
 server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql, 0009_email_drafts.sql
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql, 0009_email_drafts.sql, 0010_media_voice_calendar.sql, 0011_calendar_event_id_check.sql (fixes the 0010 event-id check: Postgres caps regex repeat counts at 255)
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2

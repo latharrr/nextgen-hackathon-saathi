@@ -36,6 +36,7 @@ const MARKERS: Record<string, string> = {
   '0008_reminders.sql': "select to_regclass('public.reminder_sends') is not null as ok",
   '0009_email_drafts.sql': "select to_regclass('public.email_drafts') is not null as ok",
   '0010_media_voice_calendar.sql': "select to_regclass('public.calendar_events') is not null as ok",
+  '0011_calendar_event_id_check.sql': "select exists (select 1 from pg_constraint where conname = 'calendar_events_google_event_id_check' and pg_get_constraintdef(oid) like '%char_length%') as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -411,6 +412,8 @@ async function checkEmailDrafts(c: pg.Client) {
 
 async function checkPhase7(c: pg.Client) {
   if (!(await c.query(MARKERS['0010_media_voice_calendar.sql']!)).rows[0].ok) return record('0010 checks', 'NOT RUN', '0010_media_voice_calendar.sql not applied (pass --migrate)');
+  // without 0011 every calendar_events insert fails ("invalid repetition count"): the checks below would be meaningless
+  if (!(await c.query(MARKERS['0011_calendar_event_id_check.sql']!)).rows[0].ok) return record('0010/0011 checks', 'NOT RUN', '0011_calendar_event_id_check.sql not applied (pass --migrate)');
   const ph = phone();
   created.phones.push(ph);
   const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
@@ -427,6 +430,12 @@ async function checkPhase7(c: pg.Client) {
   const sameContentOk = await ins(a2, `calendar_event:${a2}`, 'abcdefgh0123', 'created').then(() => true, () => false);
   const badId = await rejects(ins(await appr(), `calendar_event:x-${suffix()}`, 'UPPER_case!'), '23514');
   const badState = await rejects(ins(await appr(), `calendar_event:y-${suffix()}`, 'abcdefgh0123', 'sent'), '23514');
+  // 0011: real Google id lengths (52 chars from eventIdFor, up to 1024) are accepted; 4 and 1025 are refused
+  const longOk = await ins(await appr(), `calendar_event:l-${suffix()}`, 'a'.repeat(1024)).then(() => true, () => false);
+  const realOk = await ins(await appr(), `calendar_event:r-${suffix()}`, 'cn9mdmjmvau420te9cse1ammjltgb40rpovvuoi7ki36nqed0qjg').then(() => true, () => false);
+  const tooShort = await rejects(ins(await appr(), `calendar_event:s-${suffix()}`, 'abcd'), '23514');
+  const tooLong = await rejects(ins(await appr(), `calendar_event:t-${suffix()}`, 'a'.repeat(1025)), '23514');
+  record('calendar_events.google_event_id (0011): 5-1024 chars of a-v and 0-9', longOk && realOk && tooShort && tooLong ? 'PASS' : 'FAIL', `1024=${longOk} real52=${realOk} short=${tooShort} long=${tooLong}`);
   const bothTimes = await rejects(c.query(`insert into calendar_events (student_id, approval_id, idempotency_key, content_hash, google_event_id, title_enc, start_at, all_day_date) values ($1, $2, $3, $4, 'abcdefgh0123', '\\x00', $5, '2026-12-05')`, [sid, await appr(), `calendar_event:z-${suffix()}`, hash, start]), '23514');
   record('calendar_events: one row per approval key, identical content allowed, id/state/time checks', dupKey && sameContentOk && badId && badState && bothTimes ? 'PASS' : 'FAIL', `dupKey=${dupKey} sameContent=${sameContentOk} badId=${badId} badState=${badState} bothTimes=${bothTimes}`);
   const tooMany = await rejects(c.query(`insert into job_results (student_id, results, expires_at) values ($1, $2, '2026-12-05T10:00:00Z')`, [sid, JSON.stringify(Array.from({ length: 9 }, () => ({})))]), '23514');
@@ -542,7 +551,7 @@ try {
     ['form reviews (0007)', checkFormReviews],
     ['reminders (0008)', checkReminders],
     ['email drafts (0009)', checkEmailDrafts],
-    ['phase 7 (0010)', checkPhase7],
+    ['phase 7 (0010, 0011)', checkPhase7],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {
