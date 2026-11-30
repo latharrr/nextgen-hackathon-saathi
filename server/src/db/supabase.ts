@@ -3,7 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
@@ -318,7 +318,7 @@ export class SupabaseStore implements Store {
     must(await this.db.from('form_asks').upsert({ student_id: studentId, form_public_id: publicId, entry_id: entryId, job_id: jobId, skipped: false, updated_at: new Date().toISOString() }, { onConflict: 'student_id,form_public_id,entry_id' }), 'recordFormAsk');
   }
   async lastFormAsk(studentId: string, publicId: string) {
-    return must(await this.db.from('form_asks').select('entry_id, job_id').eq('student_id', studentId).eq('form_public_id', publicId).eq('skipped', false).gte('updated_at', this.asksSince()).order('updated_at', { ascending: false }).limit(1).maybeSingle(), 'lastFormAsk') as { entry_id: string; job_id: number } | null;
+    return must(await this.db.from('form_asks').select('entry_id, job_id, skipped').eq('student_id', studentId).eq('form_public_id', publicId).gte('updated_at', this.asksSince()).order('updated_at', { ascending: false }).limit(1).maybeSingle(), 'lastFormAsk') as { entry_id: string; job_id: number; skipped: boolean } | null;
   }
   async markFormSkip(studentId: string, publicId: string, entryId: string) {
     must(await this.db.from('form_asks').update({ skipped: true, updated_at: new Date().toISOString() }).eq('student_id', studentId).eq('form_public_id', publicId).eq('entry_id', entryId), 'markFormSkip');
@@ -332,5 +332,16 @@ export class SupabaseStore implements Store {
   async messageText(studentId: string, waMessageId: string) {
     const r = must(await this.db.from('messages').select('body').eq('student_id', studentId).eq('wa_message_id', waMessageId).eq('direction', 'in').maybeSingle(), 'messageText') as { body: string | null } | null;
     return r?.body ?? null;
+  }
+
+  async saveFormReview(studentId: string, publicId: string, r: FormReview) {
+    must(await this.db.from('form_reviews').upsert({ student_id: studentId, form_public_id: publicId, ...r, answers_enc: r.answers_enc ? toBytea(r.answers_enc) : null, updated_at: new Date().toISOString() }, { onConflict: 'student_id,form_public_id' }), 'saveFormReview');
+  }
+  async getFormReview(studentId: string, publicId: string) {
+    const r = must(await this.db.from('form_reviews').select('fingerprint, answers_hash, answers_enc, job_id').eq('student_id', studentId).eq('form_public_id', publicId).gte('updated_at', this.asksSince()).maybeSingle(), 'getFormReview') as (Omit<FormReview, 'answers_enc'> & { answers_enc: string | null }) | null;
+    return r ? { ...r, answers_enc: fromBytea(r.answers_enc) } : null;
+  }
+  async clearFormReview(studentId: string, publicId: string) {
+    must(await this.db.from('form_reviews').delete().eq('student_id', studentId).eq('form_public_id', publicId), 'clearFormReview');
   }
 }

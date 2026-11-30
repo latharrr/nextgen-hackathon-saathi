@@ -120,7 +120,7 @@ Each step can be repeated safely:
 
 ```
 server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
@@ -197,7 +197,9 @@ Forms and typing settings (Phase 4). All optional:
 
 **Bundles.** One card can carry 2-3 commit steps from an allowlist (`submit_form`, `update_sheet_range`, `append_sheet_row`), each checked by its own tool's rules when the card is made; the hash covers all of them. One Yes runs them in order and stops at the first failure or uncertain step (an unproven submit is never recorded as "Applied"). A bundle that does not fit the WhatsApp body limit is refused and the submit gets its own card. Known limit: a crash in the middle of an `append_sheet_row` step can append twice on resume (submit and update steps are safe).
 
-**Every question is asked, one at a time.** prepare_form's missing list holds every unanswered question in form order, required and optional (file upload, grids and other types Saathi can't fill are never asked; the student answers them on the form). An optional question can be skipped: the server records which question it asked last for that form (`form_asks`, migration `0006`), and a skip counts only when the student's own next message is exactly "skip". The model cannot skip for them, and "skip" is never written into a form. A skipped optional question stays blank. A required question cannot be skipped: "That one is required, so it can't be skipped." followed by the same question. Skips last for that fill only (cleared when the link or card is made, and ignored after 24 h).
+**Fact questions are asked; open-ended ones are drafted.** Questions split into two kinds. *Fact* questions (names, numbers, links, ids, choices, dates) are asked one at a time as below. *Open-ended* ones (paragraph questions, and short ones titled like "why…", motivation, cover note, "describe…") are never asked: the model drafts them in the student's voice, 2-3 sentences or the length the form's help text asks ("2-3 lines", "100 words", "max 500 characters"). Every draft is checked in code before the student sees it (`forms/draft.ts`): first person, within the length, and every number, link, email, capitalised name and "I built / worked / interned …" claim must appear in the confirmed facts, the student's own messages, the form, or the tracker row and job page read in that turn; anything else is refused by name and the model must leave it out or ask the student. Once every fact answer is in, the facts and drafts are shown together: "Here's what I'll put in the form:" … "Reply OK to build the link, or tell me what to change." The reviewed set is stored (`form_reviews`, migration `0007`, answers AES-GCM encrypted) and "OK" builds the link (or the card) from exactly that set, so nothing can change between review and link. Any other reply is an edit: the model redrafts and the review is shown again. Known limit: the grounding check is lexical, so an invention written entirely in plain lowercase words without a claim verb can pass.
+
+**Every fact question is asked, one at a time.** prepare_form's missing list holds every unanswered fact question in form order, required and optional (file upload, grids and other types Saathi can't fill are never asked; the student answers them on the form). An optional question can be skipped: the server records which question it asked last for that form (`form_asks`, migration `0006`), and a skip counts only when the student's own next message is exactly "skip". The model cannot skip for them, and "skip" is never written into a form. A skipped optional question stays blank. A required question cannot be skipped: "That one is required, so it can't be skipped." followed by the same question. Skips last for that fill only (cleared when the link or card is made, and ignored after 24 h).
 
 **Answers come only from confirmed facts or the student's own words.** Each answer carries a source: `fact:<key>` must be a confirmed profile fact with exactly that value; `student_message` must appear in one of the student's recent messages. Anything else (page text, sheet cells, tool output) is refused in code. Phase 4 adds three fact keys: `roll_number`, `twelfth_percentage`, `resume_link` (one https link).
 
@@ -214,7 +216,7 @@ Safety switches:
 
 ### Migration
 
-Apply the files in `supabase/migrations/` in order (`0001` … `0006`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
+Apply the files in `supabase/migrations/` in order (`0001` … `0007`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
 
 The migration also locks the database down:
 - RLS is enabled and forced on every table.
@@ -242,6 +244,7 @@ The check applies any migrations not yet applied. It then runs these against rea
 - `student_sheets` (0004): unique alias per student, alias and spreadsheet-id checks, cascade on student delete, RLS forced
 - `student_forms`, `form_submissions` (0005): unique alias, id check, one submission row per approval (many hand-overs allowed), status check, RLS forced; `inbound_queue.typing_sent_at` set once
 - `form_asks` (0006): one row per asked question, id check, cascade on student delete, RLS forced
+- `form_reviews` (0007): one review per student and form, id check, cascade, RLS forced
 - `anon` / `authenticated` denied on tables and functions, including the new OAuth tables
 - a service-role positive control
 
@@ -302,9 +305,9 @@ Forms in the simulator (Phase 4). A fake Forms server on 127.0.0.1 (used as `GOO
 ```bash
 R='form: remember nimbus <DEMO_FORM_URL> responses <DEMO_RESPONSES_URL>'
 npm run simulate -- "+919800000001" "form: scan <DEMO_FORM_URL>" --show-typing                       # schema; typing call in the MockSender record
-npm run simulate -- "+919800000001" "$R" "research the opening in row 4 and prepare the application" "I love turning user problems into product specs" --student-submits "done" --button yes   # default demo path
-npm run simulate -- "+919800000001" "$R" "research the opening in row 4 and prepare the application" "I love turning user problems into product specs" --button yes --forms-direct           # one bundled card
-npm run simulate -- "+919800000001" "$R" "form: fill nimbus" "I love turning user problems into product specs" --button yes --forms-direct [--forms-timeout-landed | --forms-timeout-lost | --forms-changed | --forms-error]
+npm run simulate -- "+919800000001" "$R" "research the opening in row 4 and prepare the application" "OK" --student-submits "done" --button yes   # default demo path (review of facts + drafted "Why this role?", then OK)
+npm run simulate -- "+919800000001" "$R" "research the opening in row 4 and prepare the application" "OK" --button yes --forms-direct           # one bundled card
+npm run simulate -- "+919800000001" "$R" "form: fill nimbus" "OK" --button yes --forms-direct [--forms-timeout-landed | --forms-timeout-lost | --forms-changed | --forms-error]
 npm run simulate -- "+919800000001" "form: fill <DEMO_FORM_URL>" --forms-signin                    # hand-over link
 ```
 

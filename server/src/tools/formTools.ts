@@ -12,6 +12,7 @@ import { FORM_ID, parseFormUrl } from '../forms/parseUrl.js';
 import { prefillLink } from '../forms/prefill.js';
 import { resolveShortLink, scanForm, viewformUrl, type ScanDeps, type ScanOk } from '../forms/scan.js';
 import { fingerprint, type FormSchema, type Question } from '../forms/schema.js';
+import { lengthLimit, limitText } from '../forms/draft.js';
 import { postFormResponse } from '../forms/submit.js';
 import { findResponse, readResponses, rowMatches } from '../forms/verify.js';
 import type { Log } from '../log.js';
@@ -109,10 +110,34 @@ export function formTools(d: FormsDeps | null): Tool[] {
     return row ? { ok: true, publicId: row.form_public_id } : { ok: false, r: { ok: false, data: null, error: `no remembered form called "${text(normAlias(ref), 40)}". ${LINES.formLinkNeeded}` } };
   };
 
-  const trace = async (ctx: ToolCtx) => ({
-    facts: await ctx.db.confirmedFacts(ctx.studentId),
-    messages: (await ctx.db.recentMessages(ctx.studentId, '', 40)).filter((m) => m.direction === 'in').map((m) => m.body),
-  });
+  /**
+   * What answers may draw on: confirmed facts, the student's own recent messages, and (for drafts) the form's own text
+   * plus the tracker row and job page read earlier in this same turn (this job's recorded tool results).
+   */
+  const trace = async (ctx: ToolCtx, schema?: FormSchema) => {
+    const context: string[] = [];
+    if (schema) {
+      context.push(schema.title, schema.description, ...schema.questions.flatMap((q) => [q.title, q.help ?? '', ...(q.options ?? [])]));
+      for (let s = 0; s < ctx.seq; s++) {
+        const rec = await ctx.db.getToolExecution(ctx.jobId, s);
+        if (rec && rec.ok && (rec.tool === 'read_sheet' || rec.tool === 'fetch_page')) context.push(JSON.stringify((rec.result as { data?: unknown }).data ?? ''));
+      }
+    }
+    return {
+      facts: await ctx.db.confirmedFacts(ctx.studentId),
+      messages: (await ctx.db.recentMessages(ctx.studentId, '', 40)).filter((m) => m.direction === 'in').map((m) => m.body),
+      context,
+    };
+  };
+  const OK_WORD = /^\s*(ok|okay|ok build it|looks good|go ahead|build it|build the link)\s*[.!]?\s*$/i;
+  const reviewAad = (studentId: string, publicId: string) => aadFor(studentId, `form_review:${publicId}`);
+  const reviewText = (c: Checked) =>
+    [
+      LINES.formReviewHeader,
+      ...(c.emailAddress ? [`Email address: ${c.emailAddress}`] : []),
+      ...c.answers.map((a) => `${text(a.title, 120)}${a.drafted ? ' (I drafted this)' : ''}: ${Array.isArray(a.value) ? a.value.join(', ') : a.value}`),
+      LINES.formReviewAsk,
+    ].join('\n');
 
   /** Response sheet linked to this form (remember_form), when the grant can read it. */
   const responseSheet = async (db: Store, studentId: string, publicId: string) => {
@@ -138,7 +163,7 @@ export function formTools(d: FormsDeps | null): Tool[] {
     const last = await ctx.db.lastFormAsk(ctx.studentId, schema.publicId);
     const said = await ctx.db.messageText(ctx.studentId, ctx.waMessageId);
     let refused: Question | null = null;
-    if (last && last.job_id !== ctx.jobId && said !== null && isSkipWord(said)) {
+    if (last && !last.skipped && last.job_id !== ctx.jobId && said !== null && isSkipWord(said)) { // one "skip" skips one question, even if prepare_form runs twice this turn
       const q = schema.questions.find((x) => x.entryId === last.entry_id);
       if (q && !q.required) await ctx.db.markFormSkip(ctx.studentId, schema.publicId, q.entryId);
       else if (q) refused = q;
@@ -218,7 +243,7 @@ export function formTools(d: FormsDeps | null): Tool[] {
   const prepareForm: Tool<{ alias_or_url: string; answers: AnswerIn[]; then_update?: z.infer<typeof updatePayload> }> = {
     name: 'prepare_form',
     description:
-      "Fill a form from answers you propose: [{ entryId (from scan_form), value, source }] where source is 'fact:<key>' (a confirmed profile fact, same value) or 'student_message' (the student said it in this chat). The server re-scans and checks everything. Returns missing (it asks the student itself), invalid (fix and retry) or a ready result: normally a prefilled link the student submits. Optional then_update: an update_sheet_range payload { spreadsheetId, sheet, range, values } to mark the tracker after a direct submit.",
+      "Fill a form from answers you propose: [{ entryId (from scan_form), value, source }] where source is 'fact:<key>' (a confirmed profile fact, same value), 'student_message' (the student said it in this chat) or 'draft' (your draft of an open-ended question, checked against the profile). The server re-scans and checks everything. Returns missing (it asks the student itself), invalid (fix and retry) or a ready result: normally a prefilled link the student submits. Optional then_update: an update_sheet_range payload { spreadsheetId, sheet, range, values } to mark the tracker after a direct submit.",
     level: 'draft',
     idempotent: false,
     audit: formAudit,
@@ -230,10 +255,30 @@ export function formTools(d: FormsDeps | null): Tool[] {
       const scan = await scanForm(d, ref.publicId, ctx.signal); // always a fresh scan: answers are checked against the form as it is now
       if (!scan.ok) return scan.reason === 'requires_signin' ? handOver(ctx, ref.publicId, null, null, LINES.formHandover) : { ok: false, data: null, error: SCAN_ERR[scan.reason] };
       const { skipped, refused } = await applySkip(ctx, scan.schema);
-      const c = checkAnswers(scan.schema, i.answers, await trace(ctx), skipped);
+      // "OK" to a review shown in an earlier turn: build from exactly the reviewed set, not from anything the model sends now
+      const review = await ctx.db.getFormReview(ctx.studentId, ref.publicId);
+      const saidNow = await ctx.db.messageText(ctx.studentId, ctx.waMessageId);
+      const okNow = !!review && review.job_id !== ctx.jobId && saidNow !== null && OK_WORD.test(saidNow) && review.fingerprint === fingerprint(scan.schema);
+      let c: Checked;
+      if (okNow && review.answers_enc && d.key) {
+        const stored = JSON.parse(decrypt(d.key, review.answers_enc, reviewAad(ctx.studentId, ref.publicId))) as { answers: Answer[]; email: string | null };
+        c = { status: 'ready', answers: stored.answers, emailAddress: stored.email, missing: [], invalid: [], cannotFill: scan.schema.questions.filter((q) => q.type === 'unsupported'), toDraft: [] };
+      } else c = checkAnswers(scan.schema, i.answers, await trace(ctx, scan.schema), skipped);
       if (c.status === 'invalid') return { ok: true, data: { status: 'invalid', invalid: c.invalid.map((p) => ({ ...p, title: text(p.title, 120) })), note: 'Fix these (or ask the student) and call prepare_form again with all answers.' } };
+      if (c.status === 'missing' && !c.missing.length) {
+        // only open-ended questions left: they are drafted, never asked
+        return {
+          ok: true,
+          data: {
+            status: 'needs_drafts',
+            questions: c.toDraft.map((q) => ({ entryId: q.entryId, title: text(q.title, 160), help: q.help ? text(q.help, 160) : null, required: q.required, length: limitText(lengthLimit(q)) })),
+            note:
+              "Do not ask the student these. Draft each answer in the student's voice (first person) from their confirmed facts, the role and job page, and the tracker row, within the length given. Use only confirmed facts; never invent experience, numbers, names or links. If a fact you need is missing, ask the student for it instead. Then call prepare_form again with every answer plus each draft as { entryId, value, source: 'draft' } (value '' leaves an optional one empty).",
+          },
+        };
+      }
       if (c.status === 'missing') {
-        // one question at a time, required and optional alike; after a refused skip, the same required question again
+        // fact questions one at a time, required and optional alike; after a refused skip, the same required question again
         const q = refused && c.missing.some((m) => m.entryId === refused.entryId) ? refused : c.missing[0]!;
         await ctx.db.recordFormAsk(ctx.studentId, scan.schema.publicId, q.entryId, ctx.jobId);
         const reply = refused ? `${LINES.formRequiredNoSkip}\n${missingLine(q)}` : missingLine(q);
@@ -243,6 +288,19 @@ export function formTools(d: FormsDeps | null): Tool[] {
           reply, endTurn: true,
         };
       }
+      if (c.answers.some((a) => a.drafted)) {
+        const hash = answersHash(c.answers, c.emailAddress);
+        const approved = okNow && (!!review.answers_enc ? true : review.answers_hash === hash);
+        if (!approved) {
+          // show facts and drafts together; the student says OK or what to change
+          await ctx.db.saveFormReview(ctx.studentId, ref.publicId, {
+            fingerprint: fingerprint(scan.schema), answers_hash: hash, job_id: ctx.jobId,
+            answers_enc: d.key ? encrypt(d.key, JSON.stringify({ answers: c.answers, email: c.emailAddress }), reviewAad(ctx.studentId, ref.publicId)) : null,
+          });
+          return { ok: true, data: { status: 'review', note: "Shown to the student. On 'OK', call prepare_form again; on a change, redraft or update the answer and call it again." }, reply: reviewText(c), endTurn: true };
+        }
+        await ctx.db.clearFormReview(ctx.studentId, ref.publicId);
+      }
       await ctx.db.clearFormAsks(ctx.studentId, scan.schema.publicId); // this fill is done: a later fill asks afresh
       if (!scan.submittable) return handOver(ctx, ref.publicId, scan, c, LINES.formHandover);
       if (!directFor(ref.publicId)) return handOver(ctx, ref.publicId, scan, c, LINES.formPrefill);
@@ -250,7 +308,7 @@ export function formTools(d: FormsDeps | null): Tool[] {
       // Direct submit (flag on, form allow-listed): one approval card, bound to the public id and fingerprint.
       const payload: SubmitP = {
         publicId: ref.publicId, fingerprint: fingerprint(scan.schema), collectsEmail: scan.schema.collectsEmail,
-        ...(c.emailAddress ? { emailAddress: c.emailAddress } : {}), pages: scan.schema.pages, answers: c.answers as SubmitP['answers'],
+        ...(c.emailAddress ? { emailAddress: c.emailAddress } : {}), pages: scan.schema.pages, answers: c.answers.map(({ drafted: _d, ...a }) => a) as SubmitP['answers'],
       };
       const target = `${scan.schema.title} (${ref.publicId})`.slice(0, 200);
       const submitStep = { tool: 'submit_form', action: 'submit', target, payload };

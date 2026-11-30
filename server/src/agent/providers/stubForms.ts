@@ -39,7 +39,7 @@ function command(turns: Turn[]): { kind: 'fill'; ref: string } | { kind: 'chain'
     const c = CHAIN.exec(s);
     if (c) return { kind: 'chain', row: Number(c[1]) };
     const prev = turns.slice(0, i).reverse().find((t) => t.role === 'assistant' && texts(t).trim());
-    const answering = prev && texts(prev).includes(LINES.formMissingPrefix);
+    const answering = prev && (texts(prev).includes(LINES.formMissingPrefix) || texts(prev).includes(LINES.formReviewAsk));
     if (!answering && !/^(done|submitted)\b/i.test(s)) return null;
   }
   return null;
@@ -61,6 +61,30 @@ function told(turns: Turn[]): { title: string; value: string }[] {
 }
 
 const facts = (system: string) => Object.fromEntries([...(/<profile_facts[^>]*>([\s\S]*?)<\/profile_facts>/.exec(system)?.[1] ?? '').matchAll(/^- ([a-z_]+): (.*)$/gm)].map((m) => [m[1]!, m[2]!.trim()]));
+
+/** Student replies to a review that are not "OK": edit requests for the drafts, oldest first. */
+function edits(turns: Turn[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < turns.length - 1; i++) {
+    if (turns[i]!.role !== 'assistant' || !texts(turns[i]!).includes(LINES.formReviewAsk)) continue;
+    const next = turns.slice(i + 1).find((t) => t.role === 'user' && texts(t).trim());
+    const s = next ? texts(next).trim() : '';
+    if (s && !/^(ok|okay)\b/i.test(s)) out.push(s);
+  }
+  return out;
+}
+
+/** A grounded draft in the student's voice from confirmed facts only, with the student's requested changes applied. */
+function draftFor(system: string, turns: Turn[]): string {
+  const f = facts(system);
+  let text = `I'm ${f.name_preferred ?? 'a student'}${f.branch ? `, a ${f.branch} student` : ''}${f.cgpa ? ` with a CGPA of ${f.cgpa}` : ''}. I want this role because it matches what I want to learn next, and I will bring steady, careful work to the team.`;
+  for (const e of edits(turns)) {
+    const add = /^(?:also )?(?:say|mention|add)(?: that)? (.+?)[.!]?$/i.exec(e);
+    if (add) text += ` Also, ${add[1]}.`;
+    else if (/shorter/i.test(e)) text = text.split(/(?<=\.)\s+/)[0]!;
+  }
+  return text;
+}
 
 function answersFor(block: string, system: string, turns: Turn[]) {
   const f = facts(system);
@@ -144,6 +168,13 @@ export function stubForms(turns: Turn[], system: string): Out {
     return { calls: [{ name: 'prepare_form', input: { alias_or_url: link, answers: answersFor(String(scan.data.questions ?? ''), system, turns), ...then } }] };
   }
   const prep = now.find((x) => x.name === 'prepare_form');
+  if (prep?.ok && prep.data.status === 'needs_drafts') {
+    const lastScan = latest('scan_form');
+    const link = cmd.kind === 'fill' ? ref! : r?.form || (latest('fetch_page')?.data.formLinks as string[] | undefined)?.[0] || '';
+    const then = cmd.kind === 'chain' && read && r?.statusCell ? { then_update: { spreadsheetId: read.data.spreadsheetId, sheet: read.data.sheet, range: r.statusCell, values: [['Applied']] } } : {};
+    const drafts = (prep.data.questions as { entryId: string }[]).map((q) => ({ entryId: q.entryId, value: draftFor(system, turns), source: 'draft' }));
+    return { calls: [{ name: 'prepare_form', input: { alias_or_url: link, answers: [...answersFor(String(lastScan?.data.questions ?? ''), system, turns), ...drafts], ...then } }] };
+  }
   if (prep) return { text: prep.ok ? `MOCK: prepare_form says ${String(prep.data.status)}: ${JSON.stringify(prep.data.invalid ?? '').slice(0, 300)}` : `MOCK: prepare_form failed.` };
   return null;
 }

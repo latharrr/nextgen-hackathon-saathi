@@ -5,12 +5,14 @@
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../tools/approvalGuard.js';
+import { checkDraft, isOpenEnded } from './draft.js';
 import { EMAIL_ENTRY, type FormSchema, type Hidden, type QType, type Question } from './schema.js';
 
 export type AnswerIn = { entryId: string; value: string | string[]; source: string };
 /** What goes into the approval payload and the prefilled link. title is for the card only (the fingerprint ignores titles). */
-export type Answer = { entryId: string; title: string; type: QType; value: string | string[]; other?: boolean };
-export type Trace = { facts: { key: string; value: string }[]; messages: string[] };
+export type Answer = { entryId: string; title: string; type: QType; value: string | string[]; other?: boolean; drafted?: boolean };
+/** context: the form's own text plus the tracker row and job page read this turn (what a draft may draw on besides facts and messages). */
+export type Trace = { facts: { key: string; value: string }[]; messages: string[]; context?: string[] };
 export type Problem = { entryId: string; title: string; reason: string };
 export type Checked = {
   status: 'ready' | 'missing' | 'invalid';
@@ -20,6 +22,8 @@ export type Checked = {
   invalid: Problem[];
   /** Questions Saathi cannot fill (file upload, grids, unknown types): the student answers them on the form. */
   cannotFill: Question[];
+  /** Open-ended questions with no answer yet: drafted by the model (source 'draft'), never asked. */
+  toDraft: Question[];
 };
 
 const CAP: Partial<Record<QType, number>> = { short: 500, paragraph: 4000, email: 320 };
@@ -27,7 +31,11 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** null = ok, otherwise the reason. */
-function traced(a: AnswerIn, values: string[], t: Trace): string | null {
+function traced(q: Question, a: AnswerIn, values: string[], t: Trace): string | null {
+  if (a.source === 'draft') {
+    if (!isOpenEnded(q)) return 'only open-ended questions (why this role, motivation, cover note) can be drafted; ask the student for this one';
+    return checkDraft(values[0] ?? '', q, [...t.facts.map((f) => `${f.key.replace(/_/g, ' ')} ${f.value}`), ...t.messages, ...(t.context ?? [])].join('\n'));
+  }
   const fact = /^fact:([a-z_]+)$/.exec(a.source);
   if (fact) {
     const f = t.facts.find((x) => x.key === fact[1]);
@@ -38,7 +46,7 @@ function traced(a: AnswerIn, values: string[], t: Trace): string | null {
     const said = t.messages.map(norm);
     return values.every((v) => said.some((m) => m.includes(norm(v)))) ? null : "the value does not appear in the student's recent messages; ask them";
   }
-  return "source must be fact:<key> or student_message; page, sheet and tool text can't be used as an answer";
+  return "source must be fact:<key>, student_message, or draft (open-ended questions only); page, sheet and tool text can't be used as an answer";
 }
 
 function checkOne(q: Question, a: AnswerIn): { ok: true; answer: Answer } | { ok: false; reason: string } {
@@ -95,6 +103,7 @@ export function checkAnswers(schema: FormSchema, input: AnswerIn[], t: Trace, sk
   const invalid: Problem[] = [];
   const seen = new Set<string>();
   let emailAddress: string | null = null;
+  const leftBlank = new Set<string>();
   for (const a of input) {
     const q = byId.get(String(a.entryId));
     if (!q) {
@@ -107,33 +116,36 @@ export function checkAnswers(schema: FormSchema, input: AnswerIn[], t: Trace, sk
     }
     seen.add(q.entryId);
     const empty = (Array.isArray(a.value) ? a.value : [a.value]).every((v) => String(v ?? '').trim() === '' || isSkipWord(String(v)));
+    if (empty && a.source === 'draft' && !q.required && isOpenEnded(q)) leftBlank.add(q.entryId); // the student asked to leave an optional essay empty
     if (empty) continue; // treated as not answered
     const c = checkOne(q, a);
     if (!c.ok) {
       invalid.push({ entryId: q.entryId, title: q.title, reason: c.reason });
       continue;
     }
-    const why = traced(a, Array.isArray(c.answer.value) ? c.answer.value : [c.answer.value], t);
+    const why = traced(q, a, Array.isArray(c.answer.value) ? c.answer.value : [c.answer.value], t);
     if (why) {
       invalid.push({ entryId: q.entryId, title: q.title, reason: why });
       continue;
     }
     if (q.entryId === EMAIL_ENTRY) emailAddress = c.answer.value as string;
-    else answers.push(c.answer);
+    else answers.push(a.source === 'draft' ? { ...c.answer, drafted: true } : c.answer);
   }
   const answered = new Set([...answers.map((a) => a.entryId), ...(emailAddress ? [EMAIL_ENTRY] : [])]);
   const bad = new Set(invalid.map((p) => p.entryId));
   const cannotFill = schema.questions.filter((q) => q.type === 'unsupported');
   const skip = new Set(skipped);
-  const missing = schema.questions.filter((q) => q.type !== 'unsupported' && !answered.has(q.entryId) && !bad.has(q.entryId) && !(skip.has(q.entryId) && !q.required));
+  const open = (q: Question) => q.type !== 'unsupported' && !answered.has(q.entryId) && !bad.has(q.entryId);
+  const missing = schema.questions.filter((q) => open(q) && !isOpenEnded(q) && !(skip.has(q.entryId) && !q.required));
+  const toDraft = schema.questions.filter((q) => open(q) && isOpenEnded(q) && !leftBlank.has(q.entryId));
   // keep form order so the card and the link read like the form
   const order = new Map(schema.questions.map((q, i) => [q.entryId, i]));
   answers.sort((x, y) => order.get(x.entryId)! - order.get(y.entryId)!);
-  return { status: invalid.length ? 'invalid' : missing.length ? 'missing' : 'ready', answers, emailAddress, missing, invalid, cannotFill };
+  return { status: invalid.length ? 'invalid' : missing.length || toDraft.length ? 'missing' : 'ready', answers, emailAddress, missing, invalid, cannotFill, toDraft };
 }
 
 export const answersHash = (answers: Answer[], emailAddress: string | null) =>
-  createHash('sha256').update(canonicalJson({ answers: answers.map(({ entryId, value, other }) => ({ entryId, value, other: !!other })), emailAddress })).digest('hex');
+  createHash('sha256').update(canonicalJson({ answers: answers.map(({ entryId, value, other, drafted }) => ({ entryId, value, other: !!other, drafted: !!drafted })), emailAddress })).digest('hex');
 
 /**
  * formResponse body (application/x-www-form-urlencoded). Conventions assumed from the fixtures: checkbox values repeat

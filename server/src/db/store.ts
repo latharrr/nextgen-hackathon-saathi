@@ -124,6 +124,7 @@ export type FormSubmission = {
 export type SubmissionInsert = Pick<FormSubmission, 'approval_id' | 'job_id' | 'form_public_id' | 'fingerprint' | 'answers_hash' | 'status'> &
   Partial<Pick<FormSubmission, 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
 export type SubmissionPatch = Partial<Pick<FormSubmission, 'status' | 'confirmation_text' | 'verified_row' | 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
+export type FormReview = { fingerprint: string; answers_hash: string; answers_enc: Buffer | null; job_id: number };
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
 export interface Store {
@@ -230,11 +231,15 @@ export interface Store {
 
   // form questions asked one at a time, and optional ones the student skipped (last 24 h only)
   recordFormAsk(studentId: string, publicId: string, entryId: string, jobId: number): Promise<void>;
-  /** The newest question asked for this form that was not skipped. */
-  lastFormAsk(studentId: string, publicId: string): Promise<{ entry_id: string; job_id: number } | null>;
+  /** The newest question asked for this form (skipped tells whether the student already skipped it). */
+  lastFormAsk(studentId: string, publicId: string): Promise<{ entry_id: string; job_id: number; skipped: boolean } | null>;
   markFormSkip(studentId: string, publicId: string, entryId: string): Promise<void>;
   listFormSkips(studentId: string, publicId: string): Promise<string[]>;
   clearFormAsks(studentId: string, publicId: string): Promise<void>;
+  /** The answer set shown for review (one per student and form, last 24 h). */
+  saveFormReview(studentId: string, publicId: string, r: FormReview): Promise<void>;
+  getFormReview(studentId: string, publicId: string): Promise<FormReview | null>;
+  clearFormReview(studentId: string, publicId: string): Promise<void>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }

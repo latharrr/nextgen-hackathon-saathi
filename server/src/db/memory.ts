@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -474,12 +474,12 @@ export class MemoryStore implements Store {
     else this.formAsks.push({ student_id: studentId, form_public_id: publicId, entry_id: entryId, job_id: jobId, skipped: false, updated_at: at });
   }
   async lastFormAsk(studentId: string, publicId: string) {
-    const a = this.asksFor(studentId, publicId).filter((x) => !x.skipped).sort((x, y) => y.updated_at - x.updated_at)[0];
-    return a ? { entry_id: a.entry_id, job_id: a.job_id } : null;
+    const a = this.asksFor(studentId, publicId).sort((x, y) => y.updated_at - x.updated_at)[0];
+    return a ? { entry_id: a.entry_id, job_id: a.job_id, skipped: a.skipped } : null;
   }
   async markFormSkip(studentId: string, publicId: string, entryId: string) {
     const a = this.formAsks.find((x) => x.student_id === studentId && x.form_public_id === publicId && x.entry_id === entryId);
-    if (a) Object.assign(a, { skipped: true, updated_at: Date.now() });
+    if (a) Object.assign(a, { skipped: true, updated_at: Math.max(Date.now(), ...this.formAsks.map((x) => x.updated_at + 1)) });
   }
   async listFormSkips(studentId: string, publicId: string) {
     return this.asksFor(studentId, publicId).filter((x) => x.skipped).map((x) => x.entry_id);
@@ -489,5 +489,19 @@ export class MemoryStore implements Store {
   }
   async messageText(studentId: string, waMessageId: string) {
     return this.messages.find((m) => m.student_id === studentId && m.wa_message_id === waMessageId && m.direction === 'in')?.body ?? null;
+  }
+
+  formReviews = new Map<string, FormReview & { at: number }>();
+  async saveFormReview(studentId: string, publicId: string, r: FormReview) {
+    this.formReviews.set(`${studentId}:${publicId}`, { ...r, at: Date.now() });
+  }
+  async getFormReview(studentId: string, publicId: string) {
+    const r = this.formReviews.get(`${studentId}:${publicId}`);
+    if (!r || r.at < Date.now() - 24 * 3600_000) return null;
+    const { at: _at, ...rest } = r;
+    return rest;
+  }
+  async clearFormReview(studentId: string, publicId: string) {
+    this.formReviews.delete(`${studentId}:${publicId}`);
   }
 }

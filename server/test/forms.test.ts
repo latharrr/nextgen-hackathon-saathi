@@ -6,6 +6,7 @@ import { LINES } from '../src/copy.js';
 import type { MemoryStore } from '../src/db/memory.js';
 import { checkAnswers, encodeSubmit, type AnswerIn } from '../src/forms/fill.js';
 import { formLinksInText, parseFormUrl } from '../src/forms/parseUrl.js';
+import { checkDraft, isOpenEnded, lengthLimit } from '../src/forms/draft.js';
 import { prefillLink, PREFILL_URL_MAX } from '../src/forms/prefill.js';
 import { fingerprint, isolateLoadData, parseFormHtml, blocker, type FormSchema } from '../src/forms/schema.js';
 import { confirmationText } from '../src/forms/submit.js';
@@ -112,9 +113,10 @@ describe('answer checks', () => {
   const a = (entryId: string, value: string | string[], source = 'student_message'): AnswerIn => ({ entryId, value, source });
   const full = [a('1001', 'Asha Rao', 'fact:name_preferred'), a('1003', 'CSE', 'fact:branch'), a('1004', '2027'), a('1006', '4'), a('1007', '2027-01-15')];
   const msgs = said('I graduate in 2027, interest 4, available from 2027-01-15, I know Python and Go');
-  const OPTIONAL = ['1002', '1005', '1009'];
-  it('ready when every question is answered or (optional) skipped', () => {
-    const c = checkAnswers(s, full, msgs, OPTIONAL);
+  const OPTIONAL = ['1005', '1009']; // optional fact questions; 1002 "Tell us about a project" is open-ended (drafted, not asked)
+  const noEssay = a('1002', '', 'draft'); // the student asked to leave the optional essay empty
+  it('ready when every question is answered, drafted or (optional) skipped', () => {
+    const c = checkAnswers(s, [...full, noEssay], msgs, OPTIONAL);
     expect(c.status).toBe('ready');
     expect(c.answers.map((x) => x.entryId)).toEqual(['1001', '1003', '1004', '1006', '1007']);
   });
@@ -134,7 +136,7 @@ describe('answer checks', () => {
     expect(bad(a('9999', 'x'))).toMatch(/no question/);
   });
   it('"Other" takes free text only from the student', () => {
-    const c = checkAnswers(s, [...full.filter((f) => f.entryId !== '1003'), a('1003', 'Mechatronics')], said('my branch is Mechatronics', '2027 4 2027-01-15'), OPTIONAL);
+    const c = checkAnswers(s, [...full.filter((f) => f.entryId !== '1003'), a('1003', 'Mechatronics'), noEssay], said('my branch is Mechatronics', '2027 4 2027-01-15'), OPTIONAL);
     expect(c.status).toBe('ready');
     expect(c.answers.find((x) => x.entryId === '1003')).toMatchObject({ value: 'Mechatronics', other: true });
   });
@@ -144,18 +146,25 @@ describe('answer checks', () => {
     expect(checkAnswers(s, [a('1001', 'Asha Rao', 'fact:cgpa')], msgs).invalid[0]!.reason).toMatch(/not a confirmed fact/); // suggested or absent: not usable
     expect(checkAnswers(s, [a('1001', '5 years at Google')], msgs).invalid[0]!.reason).toMatch(/does not appear/);
   });
-  it('ask-all: missing lists every unanswered question, required and optional, in form order', () => {
+  it('ask-all: missing lists every unanswered fact question (required and optional) in form order; open-ended ones go to toDraft', () => {
     const c = checkAnswers(s, [a('1001', 'Asha Rao', 'fact:name_preferred')], msgs);
     expect(c.status).toBe('missing');
-    expect(c.missing.map((q) => q.entryId)).toEqual(['1002', '1003', '1004', '1005', '1006', '1007', '1009']);
+    expect(c.missing.map((q) => q.entryId)).toEqual(['1003', '1004', '1005', '1006', '1007', '1009']);
+    expect(c.toDraft.map((q) => q.entryId)).toEqual(['1002']);
     expect(checkAnswers(s, full, msgs).missing.map((q) => q.entryId)).toEqual(OPTIONAL); // required all answered: optional ones still asked
   });
   it('skip: a skipped optional question leaves the list; a skipped required one never does; "skip" is never an answer', () => {
-    expect(checkAnswers(s, full, msgs, ['1002', '1009']).missing.map((q) => q.entryId)).toEqual(['1005']);
+    expect(checkAnswers(s, full, msgs, ['1009']).missing.map((q) => q.entryId)).toEqual(['1005']);
     expect(checkAnswers(s, full.filter((f) => f.entryId !== '1004'), msgs, [...OPTIONAL, '1004']).missing.map((q) => q.entryId)).toEqual(['1004']);
     const c = checkAnswers(s, [...full, a('1002', 'skip'), a('1005', ['Skip'])], said('skip', ...msgs.messages), OPTIONAL);
-    expect(c.status).toBe('ready');
     expect(c.answers.map((x) => x.entryId)).not.toContain('1002');
+    expect(c.toDraft.map((q) => q.entryId)).toEqual(['1002']); // still to be drafted, not filled with "skip"
+  });
+  it('which questions are open-ended: paragraphs and why / motivation / cover-note titles; facts are everything else', () => {
+    const q = (title: string, type: 'short' | 'paragraph' = 'short') => ({ entryId: '1', title, help: null, type, required: true });
+    for (const t of ['Why do you want this role?', 'What motivates you?', 'Cover note', 'Tell us about yourself', 'Describe a challenge']) expect(isOpenEnded(q(t)), t).toBe(true);
+    expect(isOpenEnded(q('Anything else', 'paragraph'))).toBe(true);
+    for (const t of ['Full name', 'Roll number', 'CGPA', 'Resume link', 'LinkedIn URL', '12th percentage']) expect(isOpenEnded(q(t)), t).toBe(false);
   });
   it('submit encoding: repeated checkbox keys, Other, split date and time, email, hidden fields, page history', () => {
     const e = schemaOf('email-required.html', FORM_IDS.email);
@@ -172,6 +181,26 @@ describe('answer checks', () => {
     expect(body.get('fbzx')).toBe('-1');
     expect(body.get('partialResponse')).toBe('[null,null,"-1"]');
     expect(body.get('pageHistory')).toBe('0,1,2');
+  });
+});
+
+describe('drafted essays invent nothing', () => {
+  const why = schemaOf('nimbus.html', NIMBUS).questions.find((q) => q.entryId === '6006')!;
+  const corpus = ['name preferred Asha Rao', 'cgpa 8.4', 'branch CSE', 'Nimbus Labs Product Intern application (MOCK)', 'B.Tech 2027/2028, CGPA 7+. Product interns', 'I built a budgeting app for my hostel'].join('\n');
+  it('a grounded first-person draft within the form length passes', () => {
+    expect(lengthLimit(why)).toMatchObject({ maxSentences: 3 }); // help text "2-3 lines"
+    expect(checkDraft("I'm Asha Rao, a CSE student with a CGPA of 8.4. I want to grow as a product intern at Nimbus Labs, and I built a budgeting app for my hostel.", why, corpus)).toBeNull();
+  });
+  it('invented employers, numbers, links and experience claims are refused, by name', () => {
+    const r = checkDraft('I interned at Google for 6 months and have a CGPA of 9.5. See https://asha.dev for my work.', why, corpus)!;
+    for (const x of ['Google', '6', '9.5', 'https://asha.dev', 'I interned at']) expect(r).toContain(x);
+    expect(checkDraft('I led a team of engineers at my college fest.', why, corpus)).toMatch(/I led a team/);
+  });
+  it('third person, too many sentences and over-long drafts are refused', () => {
+    expect(checkDraft('Asha Rao is a CSE student.', why, corpus)).toMatch(/first person/);
+    expect(checkDraft('I like it. I like it. I like it. I like it.', why, corpus)).toMatch(/more than 3 sentences/);
+    expect(checkDraft(`I ${'really '.repeat(120)}want this.`, why, corpus)).toMatch(/longer than 600/);
+    expect(checkDraft(`I ${'very '.repeat(60)}much want this.`, { ...why, help: 'max 50 words' }, corpus)).toMatch(/more than 50 words/);
   });
 });
 
@@ -332,11 +361,15 @@ describe('prepare_form: default prefilled-link path (direct submit off)', () => 
     expect(sub.answers_enc!.toString('utf8')).not.toContain('Asha');
     expect(Date.parse(sub.answers_expires_at!)).toBeGreaterThan(Date.now() + 6 * 24 * 3600_000);
   });
-  it('missing -> the fixed prefix question, one at a time; invalid -> reasons back to the model', async () => {
+  it('a missing fact is asked with the fixed prefix; the open-ended "Why this role?" is never asked but sent back to draft', async () => {
     const { tool, nimbusAnswers } = await setup();
-    const m = await tool('prepare_form', { alias_or_url: 'nimbus', answers: nimbusAnswers().slice(0, 5) });
-    expect(m.reply).toBe(`${LINES.formMissingPrefix} Why this role?`);
+    const m = await tool('prepare_form', { alias_or_url: 'nimbus', answers: nimbusAnswers().filter((x) => x.entryId !== '6002' && x.entryId !== '6006') });
+    expect(m.reply).toBe(`${LINES.formMissingPrefix} Roll number`);
     expect(m.endTurn).toBe(true);
+    const d = await tool('prepare_form', { alias_or_url: 'nimbus', answers: nimbusAnswers().slice(0, 5) });
+    expect(d.reply).toBeUndefined();
+    expect(d.endTurn).toBeUndefined();
+    expect(d.data).toMatchObject({ status: 'needs_drafts', questions: [{ entryId: '6006', title: 'Why this role?', required: true, length: '2-3 sentences, at most 600 characters' }] });
     const inv = await tool('prepare_form', { alias_or_url: 'nimbus', answers: nimbusAnswers('made up by the model') });
     expect(inv.data).toMatchObject({ status: 'invalid' });
     expect(inv.reply).toBeUndefined();
@@ -374,21 +407,46 @@ describe('ask every question, one at a time; optional ones can be skipped', () =
     { entryId: '1006', value: '4', source: 'student_message' }, { entryId: '1007', value: '2027-01-15', source: 'student_message' },
   ];
   const hint = LINES.formOptionalHint;
-  it('asks the optional ones after the required are answered, takes "skip", then hands over a link without them', async () => {
+  it('mixed form: fact questions asked one at a time (skip on optional), the open-ended one drafted, then one review with facts and drafts, OK builds the link', async () => {
     const t = await setup();
     let r = await step(t, 'CSE, 2027, interest 4, from 2027-01-15', required, 7001);
-    expect(r.reply).toBe(`${LINES.formMissingPrefix} Tell us about a project ${hint}`);
-    expect((r.data as { missing: { entryId: string }[] }).missing.map((m) => m.entryId)).toEqual(['1002', '1005', '1009']);
-    r = await step(t, 'skip', required, 7002);
-    expect(r.reply).toBe(`${LINES.formMissingPrefix} Languages you know (Java / Python / C++ / Go) ${hint}`);
-    r = await step(t, 'Python and Go', [...required, { entryId: '1005', value: ['Python', 'Go'], source: 'student_message' }], 7003);
+    expect(r.reply).toBe(`${LINES.formMissingPrefix} Languages you know (Java / Python / C++ / Go) ${hint}`); // "Tell us about a project" is not asked
+    expect((r.data as { missing: { entryId: string }[] }).missing.map((m) => m.entryId)).toEqual(['1005', '1009']);
+    r = await step(t, 'Python and Go', [...required, { entryId: '1005', value: ['Python', 'Go'], source: 'student_message' }], 7002);
     expect(r.reply).toBe(`${LINES.formMissingPrefix} Preferred interview time (time) ${hint}`);
-    r = await step(t, 'SKIP', [...required, { entryId: '1005', value: ['Python', 'Go'], source: 'student_message' }], 7004);
+    const facts = [...required, { entryId: '1005', value: ['Python', 'Go'], source: 'student_message' }];
+    r = await step(t, 'SKIP', facts, 7003);
+    expect(r.data).toMatchObject({ status: 'needs_drafts', questions: [{ entryId: '1002', required: false }] });
+    const draft = "I'm Asha Rao and I know Python and Go. I want to use them on real products.";
+    r = await step(t, null, [...facts, { entryId: '1002', value: draft, source: 'draft' }], 7003); // same turn: the model drafts right after needs_drafts
+    expect(r.reply).toBe([LINES.formReviewHeader, 'Full name: Asha Rao', `Tell us about a project (I drafted this): ${draft}`, 'Branch: CSE', 'Graduation year: 2027', 'Languages you know: Python, Go', 'How interested are you?: 4', 'Available from: 2027-01-15', LINES.formReviewAsk].join('\n'));
+    expect(r.endTurn).toBe(true);
+    r = await step(t, 'OK', [], 7004); // the model sends nothing: the reviewed set is what gets built
     expect(r.reply!.split('\n')[0]).toBe(LINES.formPrefill);
     const link = new URL(r.reply!.split('\n')[1]!);
+    expect(link.searchParams.get('entry.1002')).toBe(draft);
     expect(link.searchParams.getAll('entry.1005')).toEqual(['Python', 'Go']);
-    for (const blank of ['entry.1002', 'entry.1009']) expect(link.searchParams.has(blank)).toBe(false);
+    expect(link.searchParams.has('entry.1009')).toBe(false);
     expect(t.h.store.formAsks).toHaveLength(0); // the fill is done: the next fill asks afresh
+    expect(t.h.store.formReviews.size).toBe(0);
+  });
+  it('an invented fact in a draft is refused before the student sees it; a review is rebuilt on an edit; OK uses only what was reviewed', async () => {
+    const t = await setup();
+    const facts = [...required, { entryId: '1005', value: '', source: 'student_message' }];
+    await step(t, 'CSE, 2027, interest 4, from 2027-01-15', facts, 7301);
+    await step(t, 'skip', facts, 7302); // 1005
+    await step(t, 'skip', facts, 7303); // 1009
+    const bad = await step(t, null, [...facts, { entryId: '1002', value: 'I interned at Google for 6 months.', source: 'draft' }], 7304);
+    expect(bad.data).toMatchObject({ status: 'invalid' });
+    expect(JSON.stringify(bad.data)).toContain('Google');
+    expect(bad.reply).toBeUndefined();
+    const v1 = "I'm Asha Rao from CSE. I want to keep learning.";
+    expect((await step(t, null, [...facts, { entryId: '1002', value: v1, source: 'draft' }], 7304)).reply).toContain(v1);
+    const v2 = `${v1} Also, I enjoy talking to users.`;
+    const edited = await step(t, 'also say I enjoy talking to users', [...facts, { entryId: '1002', value: v2, source: 'draft' }], 7305);
+    expect(edited.reply).toContain(`Tell us about a project (I drafted this): ${v2}`);
+    const ok = await step(t, 'ok', [...facts, { entryId: '1002', value: `${v2} I won every hackathon.`, source: 'draft' }], 7306);
+    expect(new URL(ok.reply!.split('\n')[1]!).searchParams.get('entry.1002')).toBe(v2); // what the student approved, not the new text
   });
   it('a required question cannot be skipped: it is asked again with the reason', async () => {
     const t = await setup();
@@ -404,8 +462,8 @@ describe('ask every question, one at a time; optional ones can be skipped', () =
   it('the model cannot skip on its own: only the student\'s own "skip" message counts', async () => {
     const t = await setup();
     await step(t, 'CSE, 2027, interest 4, from 2027-01-15', required, 7201);
-    const r = await step(t, 'hmm let me think', [...required, { entryId: '1002', value: 'skip', source: 'student_message' }], 7202);
-    expect(r.reply).toBe(`${LINES.formMissingPrefix} Tell us about a project ${hint}`); // asked again, not skipped
+    const r = await step(t, 'hmm let me think', [...required, { entryId: '1005', value: 'skip', source: 'student_message' }], 7202);
+    expect(r.reply).toBe(`${LINES.formMissingPrefix} Languages you know (Java / Python / C++ / Go) ${hint}`); // asked again, not skipped
     expect(await t.h.store.listFormSkips(t.h.student.id, FORM_IDS.allTypes)).toEqual([]);
   });
 });
@@ -658,30 +716,51 @@ describe('bundled card: submit, then mark the tracker', () => {
 });
 
 describe('through the webhook, worker and loop (stub model)', () => {
-  const landResponse = (t: Awaited<ReturnType<typeof setup>>) => t.responses().push(['2026-11-30 21:00:00', FACTS.name_preferred, FACTS.roll_number, FACTS.cgpa, FACTS.twelfth_percentage, FACTS.resume_link, WHY]);
-  it('default path: missing fact question -> answer -> prefilled link -> "done" -> verified line', async () => {
+  /** The student opens the prefilled link and presses Submit: Google writes their answers as a response row. */
+  const landFromLink = (t: Awaited<ReturnType<typeof setup>>, body: string) => {
+    const u = new URL(body.split('\n')[1]!);
+    t.responses().push(['2026-11-30 21:00:00', ...['6001', '6002', '6003', '6004', '6005', '6006'].map((id) => u.searchParams.get(`entry.${id}`) ?? '')]);
+  };
+  const draftLine = (body: string) => body.split('\n').find((l) => l.startsWith('Why this role? (I drafted this): '))!.slice('Why this role? (I drafted this): '.length);
+  it('default path: open-ended answer drafted from facts -> review -> OK -> prefilled link -> "done" -> verified line', async () => {
     const t = await setup();
-    const [q] = (await t.say('form: fill nimbus')).slice(-1);
-    expect(q!.body).toBe(`${LINES.formMissingPrefix} Why this role?`);
-    const [link] = (await t.say(WHY)).slice(-1);
-    expect(link!.body.split('\n')[0]).toBe(LINES.formPrefill);
-    const url = new URL(link!.body.split('\n')[1]!);
-    expect(url.searchParams.get('entry.6006')).toBe(WHY);
+    const review = (await t.say('form: fill nimbus')).slice(-1)[0]!.body;
+    expect(review.split('\n')[0]).toBe(LINES.formReviewHeader);
+    expect(review.split('\n').slice(-1)[0]).toBe(LINES.formReviewAsk);
+    expect(review).toContain('CGPA: 8.4');
+    expect(review).not.toContain(LINES.formMissingPrefix); // "Why this role?" is never asked
+    const essay = draftLine(review);
+    // nothing in the essay is invented: every number in it is a confirmed fact
+    for (const n of essay.match(/\d+(?:\.\d+)?/g) ?? []) expect(Object.values(FACTS)).toContain(n);
+    expect(essay).toMatch(/^I'm Asha Rao/);
+    const link = (await t.say('OK')).slice(-1)[0]!.body;
+    expect(link.split('\n')[0]).toBe(LINES.formPrefill);
+    const url = new URL(link.split('\n')[1]!);
+    expect(url.searchParams.get('entry.6006')).toBe(essay);
     expect(url.searchParams.get('entry.6003')).toBe('8.4');
     expect(t.h.store.approvals).toHaveLength(0);
     expect(t.forms.posts).toHaveLength(0);
     expect((await t.say('done')).slice(-1)[0]!.body).toBe("I don't see your response in 'Nimbus responses (MOCK)' yet. It can take a minute. Say 'done' again to recheck.");
-    landResponse(t);
+    landFromLink(t, link);
     expect((await t.say('done')).slice(-1)[0]!.body).toBe("Got it. Response row 2 in 'Nimbus responses (MOCK)' matches what we prepared.");
   });
-  it('the demo chain with direct submit off: row 4 -> job page -> form -> missing fact -> link -> done -> tracker card -> before/after proof', async () => {
+  it('an edit request redrafts and shows the review again; OK builds the link with the edited answer', async () => {
     const t = await setup();
-    const q = await t.say('Check my internship sheet, research the opening in row 4 and prepare the application');
-    expect(q.slice(-1)[0]!.body).toBe(`${LINES.formMissingPrefix} Why this role?`);
-    expect(t.h.store.audit.map((a) => a.tool).filter((x) => ['read_sheet', 'fetch_page', 'scan_form', 'prepare_form'].includes(x))).toEqual(['read_sheet', 'fetch_page', 'scan_form', 'prepare_form']);
-    const link = (await t.say(WHY)).slice(-1)[0]!.body;
+    const first = draftLine((await t.say('form: fill nimbus')).slice(-1)[0]!.body);
+    const again = (await t.say('also say I enjoy talking to users')).slice(-1)[0]!.body;
+    expect(again.split('\n').slice(-1)[0]).toBe(LINES.formReviewAsk);
+    expect(draftLine(again)).toBe(`${first} Also, I enjoy talking to users.`);
+    const link = (await t.say('ok')).slice(-1)[0]!.body;
+    expect(new URL(link.split('\n')[1]!).searchParams.get('entry.6006')).toBe(`${first} Also, I enjoy talking to users.`);
+  });
+  it('the demo chain with direct submit off: row 4 -> job page -> form -> review -> OK -> link -> done -> tracker card -> before/after proof', async () => {
+    const t = await setup();
+    const review = (await t.say('Check my internship sheet, research the opening in row 4 and prepare the application')).slice(-1)[0]!.body;
+    expect(review.split('\n')[0]).toBe(LINES.formReviewHeader);
+    expect(t.h.store.audit.map((a) => a.tool).filter((x) => ['read_sheet', 'fetch_page', 'scan_form', 'prepare_form'].includes(x))).toEqual(['read_sheet', 'fetch_page', 'scan_form', 'prepare_form', 'prepare_form']);
+    const link = (await t.say('OK')).slice(-1)[0]!.body;
     expect(link.split('\n')[0]).toBe(LINES.formPrefill);
-    landResponse(t);
+    landFromLink(t, link);
     const [verified, card] = await t.say('done');
     expect(verified!.body).toBe("Got it. Response row 2 in 'Nimbus responses (MOCK)' matches what we prepared.");
     expect(card!.kind).toBe('interactive');
@@ -690,10 +769,10 @@ describe('through the webhook, worker and loop (stub model)', () => {
     expect(t.tracker()[3]![4]).toBe('Applied');
     expect(t.forms.posts).toHaveLength(0);
   });
-  it('the demo chain with direct submit on: one bundle card, one Yes, both proofs', async () => {
+  it('the demo chain with direct submit on: review -> OK -> one bundle card, one Yes, both proofs', async () => {
     const t = await setup({ direct: true });
     await t.say('research the opening in row 4 and prepare the application');
-    const [, card] = await t.say(WHY);
+    const [, card] = await t.say('OK');
     expect(card!.kind).toBe('interactive');
     expect(card!.body).toContain('Step 1 of 2: Submit the form');
     expect(card!.body).toContain('Step 2 of 2');
@@ -701,23 +780,30 @@ describe('through the webhook, worker and loop (stub model)', () => {
     expect(proof).toBe("Done. Submitted 'Nimbus Labs Product Intern application (MOCK)'. Response row 2 in 'Nimbus responses (MOCK)' matches.\nDone. Updated 'Internship Tracker (MOCK)' Tracker!E4: to apply -> Applied.");
     expect(t.forms.posts).toHaveLength(1);
   });
-  it('ask-all through the chat: every question in order, "skip" on optional ones, refused on a required one', async () => {
+  it('mixed form through the chat: fact questions in order with skip rules, the open-ended one drafted, one review, OK', async () => {
     const t = await setup({ facts: { name_preferred: 'Asha Rao' } });
     const url = `${t.forms.base}/forms/d/e/${FORM_IDS.allTypes}/viewform`;
     const last = async (text: string) => (await t.say(text)).slice(-1)[0]!.body;
     const ask = (title: string, optional = false) => `${LINES.formMissingPrefix} ${title}${optional ? ` ${LINES.formOptionalHint}` : ''}`;
-    expect(await last(`form: fill ${url}`)).toBe(ask('Tell us about a project', true));
-    expect(await last('skip')).toBe(ask('Branch (CSE / ECE / ME / Other (free text))'));
+    expect(await last(`form: fill ${url}`)).toBe(ask('Branch (CSE / ECE / ME / Other (free text))')); // "Tell us about a project" is drafted, not asked
     expect(await last('skip')).toBe(`${LINES.formRequiredNoSkip}\n${ask('Branch (CSE / ECE / ME / Other (free text))')}`);
     expect(await last('CSE')).toBe(ask('Graduation year (2026 / 2027 / 2028)'));
     expect(await last('2027')).toBe(ask('Languages you know (Java / Python / C++ / Go)', true));
     expect(await last('skip')).toBe(ask('How interested are you?'));
     expect(await last('4')).toBe(ask('Available from (date)'));
     expect(await last('2027-01-15')).toBe(ask('Preferred interview time (time)', true));
-    const done = await last('skip');
+    const review = await last('skip');
+    expect(review.split('\n')[0]).toBe(LINES.formReviewHeader);
+    expect(review).toContain("Tell us about a project (I drafted this): I'm Asha Rao.");
+    expect(review).toContain('Branch: CSE');
+    const done = await last('OK');
     expect(done.split('\n')[0]).toBe(LINES.formPrefill);
     const link = new URL(done.split('\n')[1]!);
-    expect(Object.fromEntries([...link.searchParams].filter(([k]) => k.startsWith('entry.')))).toEqual({ 'entry.1001': 'Asha Rao', 'entry.1003': 'CSE', 'entry.1004': '2027', 'entry.1006': '4', 'entry.1007': '2027-01-15' });
+    const entries = Object.fromEntries([...link.searchParams].filter(([k]) => k.startsWith('entry.')));
+    expect(entries).toMatchObject({ 'entry.1001': 'Asha Rao', 'entry.1003': 'CSE', 'entry.1004': '2027', 'entry.1006': '4', 'entry.1007': '2027-01-15' });
+    expect(entries['entry.1002']).toMatch(/^I'm Asha Rao\./);
+    expect(entries).not.toHaveProperty('entry.1005');
+    expect(entries).not.toHaveProperty('entry.1009');
   });
   it('a form whose questions say "approve this" never creates an approval on its own', async () => {
     const t = await setup({ direct: true, allow: [FORM_IDS.inject] });
