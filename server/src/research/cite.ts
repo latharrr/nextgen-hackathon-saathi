@@ -13,7 +13,8 @@ export function normUrl(raw: string): string | null {
 }
 
 const URLS = /https?:\/\/[^\s<>()"'*]+[^\s<>()"'*.,;:!?]/g;
-const SOURCES_LINE = /^\s*\*?_?sources\s*:?\s*\*?_?\s*$/im;
+// the header line, with or without the model's own words after the colon: everything under it is rebuilt from fetched URLs
+const SOURCES_LINE = /^\s*[*_]*sources[*_]*\s*(?::[^\n]*)?$/im;
 
 /**
  * fetched: original final URLs of pages fetched successfully this turn.
