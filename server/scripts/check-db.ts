@@ -28,6 +28,7 @@ const MIGRATIONS = fileURLToPath(new URL('../../supabase/migrations/', import.me
 const MARKERS: Record<string, string> = {
   '0001_init.sql': "select to_regclass('public.students') is not null as ok",
   '0002_register_with_code.sql': "select to_regprocedure('public.register_with_code(text,text,text,text)') is not null as ok",
+  '0003_phase2.sql': "select to_regprocedure('public.decide_approval(uuid,uuid,text,text,text)') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -203,6 +204,9 @@ async function checkRls(c: pg.Client) {
       ['insert students', `insert into public.students (wa_phone) values ('+99900000000')`],
       ['call claim_next_job', `select * from public.claim_next_job('chk-anon', 60, 3)`],
       ['call register_with_code', `select * from public.register_with_code('x', '+99900000001', null, 'x')`],
+      ['select oauth_tokens', 'select count(*) from public.oauth_tokens'],
+      ['select connect_tokens', 'select count(*) from public.connect_tokens'],
+      ['call decide_approval', `select * from public.decide_approval('00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000', 'x', 'yes', 'x')`],
     ];
     const outcomes: string[] = [];
     let ok = true;
@@ -232,6 +236,81 @@ async function checkRls(c: pg.Client) {
   }
 }
 
+async function checkPhase2(c: pg.Client) {
+  if (!(await c.query(MARKERS['0003_phase2.sql']!)).rows[0].ok) return record('0003 checks', 'NOT RUN', '0003_phase2.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const mkApproval = async () =>
+    (await c.query(
+      `insert into approvals (student_id, tool, action, canonical_payload, payload_hash, expires_at) values ($1, 'fake', 'send', '{}', $2, now() + interval '30 minutes') returning id`,
+      [sid, `chk-${suffix()}`],
+    )).rows[0].id as string;
+  const hashOf = async (id: string) => (await c.query('select payload_hash from approvals where id = $1', [id])).rows[0].payload_hash as string;
+
+  // decide_approval: 8 concurrent presses (different messages) -> one decision; same message again -> replayed; others refused
+  const a1 = await mkApproval();
+  const h1 = await hashOf(a1);
+  const clients = await Promise.all(Array.from({ length: 8 }, connect));
+  try {
+    await Promise.all(clients.map(asService));
+    const res = await Promise.all(clients.map((x, i) => x.query('select * from decide_approval($1, $2, $3, $4, $5)', [a1, sid, h1, i % 2 ? 'yes' : 'no', `chk-press-${i}`])));
+    const winners = res.filter((r) => r.rowCount === 1 && r.rows[0].replayed === false);
+    const winnerIdx = res.findIndex((r) => r.rowCount === 1 && r.rows[0].replayed === false);
+    const again = await c.query('select * from decide_approval($1, $2, $3, $4, $5)', [a1, sid, h1, 'yes', `chk-press-${winnerIdx}`]);
+    const other = await c.query('select * from decide_approval($1, $2, $3, $4, $5)', [a1, sid, h1, 'yes', 'chk-press-late']);
+    const ok = winners.length === 1 && again.rows[0]?.replayed === true && other.rowCount === 0;
+    record('decide_approval: 8 concurrent presses, replay, late press', ok ? 'PASS' : 'FAIL', `winners=${winners.length} sameMessageReplayed=${again.rows[0]?.replayed} latePressRows=${other.rowCount}`);
+  } finally {
+    await Promise.all(clients.map((x) => x.end()));
+  }
+
+  // wrong hash and another student's id are refused
+  const a2 = await mkApproval();
+  const wrong = await c.query('select * from decide_approval($1, $2, $3, $4, $5)', [a2, sid, 'f'.repeat(64), 'yes', 'chk-w1']);
+  const ph2 = phone();
+  created.phones.push(ph2);
+  const sid2 = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph2])).rows[0].id as string;
+  const foreign = await c.query('select * from decide_approval($1, $2, $3, $4, $5)', [a2, sid2, await hashOf(a2), 'yes', 'chk-w2']);
+  record('decide_approval: wrong hash / other student refused', wrong.rowCount === 0 && foreign.rowCount === 0 ? 'PASS' : 'FAIL', `wrongHashRows=${wrong.rowCount} otherStudentRows=${foreign.rowCount}`);
+
+  // edit windows: one awaiting per student (a newer Edit cancels the older one); capture is retry-safe; lapse works
+  await c.query('select * from decide_approval($1, $2, $3, $4, $5)', [a2, sid, await hashOf(a2), 'edit', 'chk-e1']);
+  const a3 = await mkApproval();
+  await c.query('select * from decide_approval($1, $2, $3, $4, $5)', [a3, sid, await hashOf(a3), 'edit', 'chk-e2']);
+  const awaiting = (await c.query(`select count(*)::int as n from approvals where student_id = $1 and edit_state = 'awaiting'`, [sid])).rows[0].n;
+  let dupBlocked = false;
+  try {
+    await c.query(`update approvals set edit_state = 'awaiting', edit_requested_at = now() where id = $1`, [a2]);
+  } catch (e) {
+    dupBlocked = pgCode(e) === '23505';
+  }
+  const cap1 = await c.query('select id, edit_state, edit_text from capture_edit($1, $2, $3)', [sid, 'make it shorter', 'chk-cap']);
+  const cap2 = await c.query('select id, edit_state from capture_edit($1, $2, $3)', [sid, 'make it shorter', 'chk-cap']);
+  record(
+    'edit window: one awaiting per student, capture retry-safe',
+    awaiting === 1 && dupBlocked && cap1.rows[0]?.id === a3 && cap1.rows[0]?.edit_state === 'captured' && cap2.rows[0]?.id === a3 ? 'PASS' : 'FAIL',
+    `awaiting=${awaiting} secondAwaitingBlockedByIndex=${dupBlocked} captured=${cap1.rows[0]?.edit_state} retryReturnsSame=${cap2.rows[0]?.id === a3}`,
+  );
+  const a4 = await mkApproval();
+  await c.query('select * from decide_approval($1, $2, $3, $4, $5)', [a4, sid, await hashOf(a4), 'edit', 'chk-e3']);
+  await c.query(`update approvals set edit_requested_at = now() - interval '31 minutes' where id = $1`, [a4]);
+  await c.query('select lapse_stale_edits()');
+  const lapsed = (await c.query('select edit_state from approvals where id = $1', [a4])).rows[0].edit_state;
+  const none = await c.query('select id from capture_edit($1, $2, $3)', [sid, 'too late', 'chk-cap2']);
+  record('edit window lapses after 30 minutes', lapsed === 'lapsed' && none.rowCount === 0 ? 'PASS' : 'FAIL', `edit_state=${lapsed} captureAfterLapseRows=${none.rowCount}`);
+
+  // single-use connect token and oauth state
+  const tk = `chk-${suffix()}`;
+  await c.query(`insert into connect_tokens (token_hash, student_id, purpose, expires_at) values ($1, $2, 'google_connect', now() + interval '15 minutes')`, [tk, sid]);
+  const t1 = await c.query('select * from redeem_connect_token($1)', [tk]);
+  const t2 = await c.query('select * from redeem_connect_token($1)', [tk]);
+  const st = `chk-${suffix()}`;
+  await c.query(`insert into oauth_states (state_hash, student_id, code_verifier_enc, expires_at) values ($1, $2, '\\x01', now() - interval '1 second')`, [st, sid]);
+  const s1 = await c.query('select * from redeem_oauth_state($1)', [st]);
+  record('connect token single use; expired oauth state refused', t1.rowCount === 1 && t2.rowCount === 0 && s1.rowCount === 0 ? 'PASS' : 'FAIL', `firstRedeem=${t1.rowCount} secondRedeem=${t2.rowCount} expiredState=${s1.rowCount}`);
+}
+
 async function cleanup(c: pg.Client) {
   await c.query('reset role').catch(() => {});
   await c.query('delete from inbound_queue where wa_message_id = any($1)', [created.msgIds]);
@@ -254,6 +333,7 @@ try {
     ['claim concurrency', checkClaimConcurrency],
     ['lease expiry', checkLeaseExpiry],
     ['redeem', checkRedeem],
+    ['phase 2 (0003)', checkPhase2],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {
