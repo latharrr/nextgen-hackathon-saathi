@@ -6,6 +6,10 @@ export const setLiteralSecrets = (values: string[]) => {
 };
 
 const PATTERNS: RegExp[] = [
+  /([?&](?:t|code|state|token)=)[^&\s"'#]+/gi, // connect tokens, OAuth code/state in URLs
+  /\bya29\.[A-Za-z0-9._-]{10,}/g, // Google access tokens
+  /\b1\/\/[A-Za-z0-9._-]{10,}/g, // Google refresh tokens
+  /\bGOCSPX-[A-Za-z0-9_-]{10,}/g, // Google client secrets
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /\bEAA[A-Za-z0-9]{20,}/g, // Meta access tokens
   /\bsk-[A-Za-z0-9_-]{16,}/g, // API keys (sk-..., sk-ant-...)
@@ -17,7 +21,7 @@ const PATTERNS: RegExp[] = [
 export function redactText(input: unknown): string {
   let s = typeof input === 'string' ? input : JSON.stringify(input) ?? '';
   for (const v of literalSecrets) s = s.split(v).join('[REDACTED]');
-  for (const re of PATTERNS) s = s.replace(re, '[REDACTED]');
+  for (const re of PATTERNS) s = s.replace(re, (_m, keep: unknown) => (typeof keep === 'string' ? `${keep}[REDACTED]` : '[REDACTED]'));
   return s;
 }
 

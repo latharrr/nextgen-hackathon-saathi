@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { makeProviders } from '../src/app.js';
+import { defaultTools, makeProviders } from '../src/app.js';
 import { MemoryStore } from '../src/db/memory.js';
 import { LINES } from '../src/copy.js';
 import { canonicalJson, payloadHash } from '../src/tools/approvalGuard.js';
@@ -76,7 +76,7 @@ describe('commit guard', () => {
 
 describe('tool schemas', () => {
   it('every tool schema is a plain object schema', () => {
-    for (const t of PHASE1_TOOLS) {
+    for (const t of defaultTools(null)) {
       const d = toolDef(t);
       expect(d.input_schema.type).toBe('object');
       expect(d.input_schema).not.toHaveProperty('$schema');

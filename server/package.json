@@ -14,7 +14,8 @@
     "seed-codes": "tsx scripts/seed-codes.ts",
     "check:config": "tsx scripts/check-config.ts",
     "check:db": "tsx scripts/check-db.ts",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "check:web-secrets": "tsx scripts/check-web-secrets.ts"
   },
   "license": "ISC",
   "type": "module",
