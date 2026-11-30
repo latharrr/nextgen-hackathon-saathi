@@ -24,6 +24,7 @@ const ERR: Record<SheetsErrorCode, string> = {
   missing_scope: 'missing_scope',
   not_found: "not_found: Saathi can't open that sheet. It may not be shared with the connected Google account.",
   permission: "permission: Saathi can't open that sheet. It may not be shared with the connected Google account.",
+  api_disabled: "api_disabled: the Google Sheets API is not enabled in Saathi's Google Cloud project. This is a server setup problem for the Saathi team, not a sharing problem; the student can't fix it.",
   rate_limited: 'rate_limited: Google is rate-limiting requests; try again in a minute',
   auth: "auth: the Google connection isn't working; the student may need to say 'connect google' again",
   invalid_range: 'invalid_range: that range is not valid for this sheet',

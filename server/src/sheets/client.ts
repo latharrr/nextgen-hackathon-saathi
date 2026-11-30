@@ -7,7 +7,7 @@ import { getGoogleAccessToken, type GoogleDeps } from '../oauth/google.js';
 import { redactText } from '../redact.js';
 
 export const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
-export type SheetsErrorCode = 'not_found' | 'permission' | 'rate_limited' | 'auth' | 'invalid_range' | 'unknown' | 'missing_scope';
+export type SheetsErrorCode = 'not_found' | 'permission' | 'api_disabled' | 'rate_limited' | 'auth' | 'invalid_range' | 'unknown' | 'missing_scope';
 export type SheetsResult<T> = { ok: true; data: T } | { ok: false; code: SheetsErrorCode };
 export type SheetsDeps = {
   google: GoogleDeps;
@@ -21,6 +21,17 @@ export type Meta = { title: string; sheets: { title: string; rowCount: number; c
 export type ValueRange = { range: string; values: string[][] };
 
 const BACKOFF = [1000, 4000];
+
+/**
+ * Google answers 403 for several unrelated reasons; only a plain PERMISSION_DENIED means "this account can't open
+ * the spreadsheet". https://cloud.google.com/apis/design/errors (ErrorInfo.reason)
+ */
+export function classify403(body: string): SheetsErrorCode {
+  if (/SERVICE_DISABLED|has not been used|is disabled/i.test(body)) return 'api_disabled'; // Sheets API off in the Cloud project
+  if (/ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(body)) return 'missing_scope';
+  if (/PERMISSION_DENIED/.test(body)) return 'permission';
+  return 'unknown';
+}
 const sleepReal = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Missing row or missing scope: short-circuit before any HTTP call. */
@@ -76,7 +87,7 @@ async function call<T>(d: SheetsDeps, studentId: string, r: Req): Promise<Sheets
       continue;
     }
     if (res.status === 401) return { ok: false, code: 'auth' };
-    if (res.status === 403) return { ok: false, code: 'permission' };
+    if (res.status === 403) return { ok: false, code: classify403(text) };
     if (res.status === 404) return { ok: false, code: 'not_found' };
     if (res.status === 429) return { ok: false, code: 'rate_limited' };
     if (res.status === 400 && /range/i.test(text)) return { ok: false, code: 'invalid_range' };

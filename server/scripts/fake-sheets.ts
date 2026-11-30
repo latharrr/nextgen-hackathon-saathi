@@ -28,8 +28,8 @@ function parseRange(range: string): { sheet: string | null; c1: number; r1: numb
 export class FakeSheets {
   books = new Map<string, Book>();
   calls: string[] = [];
-  /** Statuses to answer with, in order, before handling normally (e.g. [401] or [429, 429]). */
-  forced: number[] = [];
+  /** Statuses to answer with, in order, before handling normally (e.g. [401] or [429, 429]), or a status with an exact error body. */
+  forced: (number | { status: number; body: unknown })[] = [];
   /** 'after-write': the next append is applied but the response never comes (client sees a timeout). 'before-write': nothing applied, no answer. */
   appendHang: 'after-write' | 'before-write' | null = null;
   appendHangTimes = 1;
@@ -67,6 +67,8 @@ export class FakeSheets {
     const m = /^\/v4\/spreadsheets\/([^/]+)(?:\/values\/(.+?))?(:append)?$/.exec(url.pathname);
     this.calls.push(`${method} ${m?.[2] ? `values${m[3] ?? ''}` : 'meta'}`);
     const forced = this.forced.shift();
+    if (typeof forced === 'object') return json(forced.status, forced.body);
+    if (forced === 403) return json(403, { error: { code: 403, message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } });
     if (forced) return json(forced, { error: { code: forced, message: forced === 400 ? 'Unable to parse range' : 'forced', status: 'FORCED' } });
     if (!m) return json(404, { error: { code: 404 } });
     const book = this.books.get(decodeURIComponent(m[1]!));

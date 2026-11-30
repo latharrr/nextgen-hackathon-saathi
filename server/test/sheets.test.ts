@@ -5,7 +5,7 @@ import { LINES } from '../src/copy.js';
 import type { MemoryStore } from '../src/db/memory.js';
 import type { GoogleDeps } from '../src/oauth/google.js';
 import { aadFor, encrypt } from '../src/oauth/tokenCrypto.js';
-import { SHEETS_SCOPE } from '../src/sheets/client.js';
+import { classify403, SHEETS_SCOPE } from '../src/sheets/client.js';
 import { parseSheetRef, sheetIdsInText } from '../src/sheets/parseUrl.js';
 import { parseCellRange, quoteSheet } from '../src/sheets/ranges.js';
 import { appendPayload } from '../src/tools/sheetTools.js';
@@ -409,3 +409,35 @@ describe('Forget sheet', () => {
     for (const commit of ['append_sheet_row', 'update_sheet_range', 'sheet_forget']) expect(defs).not.toContain(commit);
   });
 });
+
+// Error bodies in the shape Google returns them (google.rpc.Status with ErrorInfo details).
+const SERVICE_DISABLED = {
+  error: {
+    code: 403,
+    message: 'Google Sheets API has not been used in project 123456789 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/sheets.googleapis.com/overview?project=123456789 then retry.',
+    status: 'PERMISSION_DENIED',
+    details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED', domain: 'googleapis.com', metadata: { service: 'sheets.googleapis.com', consumer: 'projects/123456789' } }],
+  },
+};
+const NOT_SHARED = { error: { code: 403, message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } };
+
+describe('Sheets 403 classification', () => {
+  it('reads the Google error body: API disabled, spreadsheet not shared, insufficient scope, unrecognised', () => {
+    expect(classify403(JSON.stringify(SERVICE_DISABLED))).toBe('api_disabled');
+    expect(classify403('{"error":{"code":403,"message":"Google Sheets API is disabled.","status":"PERMISSION_DENIED"}}')).toBe('api_disabled');
+    expect(classify403(JSON.stringify(NOT_SHARED))).toBe('permission');
+    expect(classify403('{"error":{"code":403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}')).toBe('missing_scope');
+    expect(classify403('')).toBe('unknown');
+  });
+  it('read_sheet says the API is not enabled for SERVICE_DISABLED, and "not shared" only for PERMISSION_DENIED on the spreadsheet', async () => {
+    const t = await setup();
+    await t.remember();
+    t.fake.forced = [{ status: 403, body: SERVICE_DISABLED }];
+    const disabled = (await t.tool('read_sheet', { alias_or_url: 'tracker' })).error!;
+    expect(disabled).toMatch(/^api_disabled: the Google Sheets API is not enabled/);
+    expect(disabled).not.toContain('shared with the connected Google account');
+    t.fake.forced = [{ status: 403, body: NOT_SHARED }];
+    expect((await t.tool('read_sheet', { alias_or_url: 'tracker' })).error).toBe("permission: Saathi can't open that sheet. It may not be shared with the connected Google account.");
+  });
+});
+
