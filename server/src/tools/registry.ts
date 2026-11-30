@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Store } from '../db/store.js';
-import { redactText, summarize } from '../redact.js';
+import { redactSecrets, summarize } from '../redact.js';
 import { createApprovalRequest } from '../approvals/create.js';
 import { canonicalJson, payloadHash, type CommitInput } from './approvalGuard.js';
 
@@ -122,7 +122,7 @@ export class Dispatcher {
     }
 
     result = capResult(result, tool?.resultCap);
-    const stored = JSON.parse(redactText(result)) as ToolResult;
+    const stored = JSON.parse(redactSecrets(result)) as ToolResult; // secrets out, spreadsheet/form ids kept so a replay targets the same thing
     await this.db.saveToolExecution(jobId, base.studentId, { seq, tool: call.name, input_hash: inputHash(call.input), level: tool?.level ?? 'read', result: stored, ok: result.ok });
     const custom = tool?.audit?.(call.input, result);
     await this.db.insertAudit({

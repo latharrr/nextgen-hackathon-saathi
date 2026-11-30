@@ -441,3 +441,34 @@ describe('Sheets 403 classification', () => {
   });
 });
 
+
+describe('ids survive stored tool results (Phase 3 review fix)', () => {
+  it('a retried job replays read_sheet with the exact spreadsheet id; secrets in cells are still redacted in storage', async () => {
+    const { h, tool, remember } = await setup({ rows: [['Leak', 'ya29.cellsecretcellsecret', 'x']] });
+    await remember();
+    const first = await h.rt.dispatcher.run({ studentId: h.student.id, signal: new AbortController().signal, origin: 'model' }, { id: 'a', name: 'read_sheet', input: { alias_or_url: 'tracker' } }, { jobId: 777, seq: 0 });
+    const again = await h.rt.dispatcher.run({ studentId: h.student.id, signal: new AbortController().signal, origin: 'model' }, { id: 'b', name: 'read_sheet', input: { alias_or_url: 'tracker' } }, { jobId: 777, seq: 0 });
+    expect(again.result.replayed).toBe(true);
+    expect((again.result.data as { spreadsheetId: string }).spreadsheetId).toBe(ID);
+    expect((first.result.data as { spreadsheetId: string }).spreadsheetId).toBe(ID);
+    const stored = JSON.stringify((await h.store.getToolExecution(777, 0))!.result);
+    expect(stored).toContain(ID);
+    expect(stored).not.toContain('ya29.cellsecret');
+    // the replayed id still drives a write card to the right spreadsheet
+    const card = await tool('request_approval', { tool: 'append_sheet_row', action: 'append', payload: { spreadsheetId: (again.result.data as { spreadsheetId: string }).spreadsheetId, sheet: 'Tracker', values: ['a'] } });
+    expect(card.ok).toBe(true);
+  });
+  it('logs and audit keep sheet and form ids but still hide unknown long tokens and every known secret shape', async () => {
+    const { redactSecrets, redactText, summarize } = await import('../src/redact.js');
+    const form = '1FAIpQLSdExampleFormPublicIdAbCdEfGhIjKlMnOpQrStUvWxYz012';
+    const text = `sheet ${ID} link https://docs.google.com/spreadsheets/d/${ID}/edit form https://docs.google.com/forms/d/e/${form}/viewform bare ${form} hex ${'ab12'.repeat(10)} b64 ${'Zm9vYmFy'.repeat(6)} token ya29.abcdefghijklmnop refresh 1//0abcdefghijklmn secret GOCSPX-abcdefghijklmno fbzx=-7395812345678901234 meta EAAabcdefghijklmnopqrstuvwxyz`;
+    const logged = redactText(text);
+    expect(logged.split(ID)).toHaveLength(3);
+    expect(logged.split(form)).toHaveLength(3);
+    for (const gone of ['ab12ab12ab12', 'Zm9vYmFy', 'ya29.', '1//0abc', 'GOCSPX-', '7395812345678901234', 'EAAabc']) expect(logged).not.toContain(gone);
+    const stored = redactSecrets(text);
+    expect(stored).toContain(ID);
+    for (const gone of ['ya29.', '1//0abc', 'GOCSPX-', '7395812345678901234', 'EAAabc']) expect(stored).not.toContain(gone);
+    expect(summarize({ spreadsheetId: ID })).toContain(ID);
+  });
+});
