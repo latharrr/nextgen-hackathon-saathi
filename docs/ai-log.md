@@ -196,3 +196,30 @@ Before writing the client I read the Gmail drafts.create / drafts.get / Draft / 
 ## Follow-up: connect-link cap setting and a voice line (2026-11-30)
 
 The team asked for two changes. First, the daily connect-link cap is now the `CONNECT_LINKS_PER_DAY` setting (default 3). It was hard-coded in two places: "connect google" and the Gmail consent line. Both now read it from the Google config and still share one counter. Second, the Voice section gained one line: "Never comment on the time of day, sleep, or the hackathon unless the student brings it up." It stops the model riffing on the clock ("it's past 11 PM, go sleep"). Tests cover the default, the override, a refused third link from either tool, and the new prompt line.
+
+## 2026-12-01 — Phase 7: images, job search, Google Calendar, voice notes
+
+**Tool:** Claude Code (coding agent in the terminal), model Claude Opus 5.5.
+
+**Prompt (summary):** The team wrote the "Saathi Phase 7 build prompt". It asked for four features, each behind its own off-by-default flag, built in this order: image understanding with Claude vision; job search on top of the existing research tool, saving picks to the tracker through the existing card; Google Calendar events (add only, after a card, exactly once with a deterministic event id, optional 7-day list); voice notes through Sarvam Saaras v4, with the transcript shown first and held for a yes. Constraints: Claude only (Sarvam is the one exception, for speech to text), no live calls, no new dependencies, no storage of media, no migrations or check:db against the shared dev database, cutoffs per feature, stop at 02:00 IST.
+
+**What the assistant generated:**
+- `server/src/media/{download,sniff,copy}.ts`, `server/src/vision/describeImage.ts`
+- `server/src/jobs/{jobSearch,copy}.ts`, `server/src/tools/jobSearch.ts`
+- `server/src/calendar/{client,eventId,when,links,copy}.ts`, `server/src/tools/calendarEvents.ts`
+- `server/src/voice/{stt,transcribe,pending}.ts`
+- edits to `whatsapp/parse.ts`, `queue/worker.ts`, `agent/{loop,transcript,systemPrompt}.ts`, `agent/providers/{anthropic,stub}.ts`, `tools/registry.ts`, `approvals/card.ts`, `oauth/{google,routes}.ts`, `db/{store,memory,supabase}.ts`, `env.ts`, `redact.ts`, `copy.ts`, `app.ts`
+- `supabase/migrations/0010_media_voice_calendar.sql` and its `check:db` checks (written, not run)
+- `scripts/{fake-media,fake-calendar}.ts`, simulator steps, `test/{media,jobs,calendar,voice_notes}.test.ts`
+
+Before writing the clients I read the WhatsApp media and webhook references, the Claude vision page, the Calendar events insert/get/list references and auth page, Google's restricted-scope list, and the Sarvam speech-to-text reference, model page and pricing page (URLs in README Declarations).
+
+**What humans changed:** the team wrote the spec and its decisions (Claude only, Sarvam for STT, add-only calendar with `calendar.events.owned`, the fixed copy, the cutoffs). Team edits after generation: _(fill in)_
+
+**Decisions made while building:**
+- **No new approval kind**, as in Phase 6: calendar cards are `kind = 'action'` with tool `create_calendar_event`, and the card payload is the reviewed set. The reply uses the decision job's existing per-job outbox uniqueness, not a `calendar_reply:` key.
+- **Job lists are built by code.** The model's own wording is not sent with a list at all, which is stricter than checking it; the job search query must be made of the student's own words.
+- **Image turns** get no tools without a caption and only two with one; the loop now refuses any tool call that was not offered in that turn.
+- **Voice holds are enforced in the dispatcher**: a `fromVoice` turn may run read-level tools only; anything else returns `voice_needs_confirm` and the worker shows the confirm line. A confirmed yes stores the transcript as that message's body, so a retried job never mistakes it for a card approval.
+- **Connect link scopes:** as in Phase 6, the link asks for every configured scope at once (with `include_granted_scopes=true` and `prompt=consent`), which is also the combined 09:00 re-consent.
+- **Calendar events from a tracker row** (`source_row`) were not built: the tracker's formatted dates would not round-trip through the parser safely. Events come from the student's words or the image extract.

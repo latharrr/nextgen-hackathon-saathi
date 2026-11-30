@@ -11,8 +11,9 @@ import { hashCode } from '../src/redact.js';
 import { MockSender } from '../src/whatsapp/send.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { fakeCommitWithCard } from './fake-tools.js';
+import { FakeMedia, fakeVoice, PNG_1PX } from './fake-media.js';
 
-export type Step = { text: string } | { button: Decision; ref?: string } | { hook: string; run: (replies: { body: string }[]) => Promise<void> } | { advance: number };
+export type Step = { text: string } | { media: 'image' | 'audio'; caption?: string; voiceText?: string } | { button: Decision; ref?: string } | { hook: string; run: (replies: { body: string }[]) => Promise<void> } | { advance: number };
 export type SimOptions = {
   env: Env;
   store: Store;
@@ -56,7 +57,8 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
   // the simulator's clock: real time plus whatever --advance added (reminder tools and the scheduler use it)
   let offsetMs = 0;
   const clock = () => new Date(Date.now() + offsetMs);
-  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, { ...o.extras, clock }), fakeCommitWithCard], typing: o.typing, clock });
+  const media = new FakeMedia(); // MOCK WhatsApp media: graph.facebook.com and lookaside.fbsbx.com are never reached
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, { ...o.extras, clock }), fakeCommitWithCard], typing: o.typing, clock, mediaFetch: media.fetch });
   await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
   const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
@@ -91,6 +93,16 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
     sender,
     google,
     sendText: (phone: string, text: string, replays = 1) => postMessage(phone, { type: 'text', text: { body: text } }, replays),
+    /** A MOCK image (a 1x1 PNG) or a MOCK voice note (Ogg header + the fake STT payload). */
+    sendMedia(phone: string, kind: 'image' | 'audio', o2: { caption?: string; voiceText?: string }) {
+      const id = `MOCKMEDIA${randomUUID().replace(/-/g, '')}`;
+      if (kind === 'image') {
+        media.add(id, { bytes: PNG_1PX, mime: 'image/png' });
+        return postMessage(phone, { type: 'image', image: { id, mime_type: 'image/png', sha256: 'mock', ...(o2.caption ? { caption: o2.caption } : {}) } });
+      }
+      media.add(id, { bytes: fakeVoice(o2.voiceText ?? '', 'hi-IN', 6), mime: 'audio/ogg; codecs=opus' });
+      return postMessage(phone, { type: 'audio', audio: { id, mime_type: 'audio/ogg; codecs=opus', voice: true } });
+    },
     /** Presses a button on the card whose ref (first hex chars of the hash) matches, or the newest card. In-memory store only. */
     async pressButton(phone: string, choice: Decision, ref?: string) {
       if (!(store instanceof MemoryStore)) throw new Error('--button needs the in-memory store');
@@ -139,7 +151,10 @@ export async function runSimulation(o: SimOptions): Promise<SimResult> {
         posts.push({ text: `[${step.hook}]`, status: 0, replayed: false });
         continue;
       }
-      if ('text' in step) {
+      if ('media' in step) {
+        const st = await sim.sendMedia(o.phone, step.media, step);
+        posts.push({ text: step.media === 'image' ? `[MOCK image${step.caption ? `, caption ${JSON.stringify(step.caption)}` : ''}]` : `[MOCK voice note saying ${JSON.stringify(step.voiceText)}]`, status: st[0]!, replayed: false });
+      } else if ('text' in step) {
         const st = await sim.sendText(o.phone, step.text, o.replay ? 2 : 1);
         st.forEach((status, n) => posts.push({ text: step.text, status, replayed: n > 0 }));
       } else {

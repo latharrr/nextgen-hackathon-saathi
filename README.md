@@ -139,6 +139,44 @@ Yes ─▶ hash-checked ─▶ create_email_draft (commit, from the stored canon
    "I couldn't confirm the draft saved …" (never a second create) · Gmail error with no id: failed, nothing created
 ```
 
+Phase 7 paths (each behind its own flag, all off by default):
+
+```
+image (+ caption) ─▶ IMAGE_ENABLED? (no ─▶ "Image understanding isn't turned on yet.") ─▶ daily cap ─▶ media/download.ts:
+   GET graph.facebook.com/<v>/<media id> ─▶ url host must be exactly lookaside.fbsbx.com, https ─▶ GET it with the token
+   (size checked against file_size and while streaming, 15 s, no redirects; an expired url re-asks once) ─▶ magic bytes:
+   JPEG / PNG / still WebP only, and the declared mime must agree ─▶ Claude image block + the caption ("What is in this
+   image?" if none) ─▶ reply; the last line IMAGE_EXTRACT {title,date,place} is cut off and stored encrypted for 15 min
+   (image_context) ─▶ the next turn sees only that extract, labelled "from image, check it"
+   no caption: no tools at all; with a caption: only create_reminder / prepare_calendar_event; any other call is refused
+   bytes and base64 live in memory for this turn only (history keeps "[image sent, image/png] <caption>")
+
+"find me SDE roles in Punjab" ─▶ search_jobs: the query must be the student's own words ─▶ the Phase 3 search (same
+   provider, same research cap) ─▶ dedupe by canonical URL, max 8 ─▶ the list is built in code from the results (title,
+   domain, "(job board)" for aggregators, "deadline and pay: check the posting", the link) + the fixed footer; model wording
+   is never sent with it ─▶ stored in job_results for 2 h
+"add 2 and 5 to my tracker" ─▶ prepare_job_rows: rows from the stored list by index, links already in the tracker skipped
+   ─▶ the existing append_sheet_row card (one row) or the bundle card (2-3) ─▶ Yes ─▶ the existing Sheets write
+
+"add Nimbus deadline to my calendar" ─▶ prepare_calendar_event: calendar scope? (no ─▶ consent line) ─▶ daily cap ─▶ time via
+   the Phase 5 parser in IST (date only ─▶ all-day; past ─▶ "That date has passed…") ─▶ title/notes grounded in the
+   student's messages or the image extract ─▶ same title+start already created and live? "That event already exists"
+   ─▶ card: Title, Date and time (IST), Duration, Reminder, "Nobody is invited."
+Yes ─▶ create_calendar_event (commit, from the stored payload) ─▶ calendar_events row with the deterministic event id
+   (base32hex sha256 of the approval id) saved BEFORE the call ─▶ POST …/calendars/primary/events?sendUpdates=none
+   ─▶ link saved ─▶ GET that event (check only) ─▶ "Added to your calendar. Nobody was invited. Open it: <link>. …"
+   409 ─▶ GET: live = success, cancelled = "That event was deleted…" (never re-inserted) · timeout / expired lease ─▶ GET:
+   200 created, 404 one re-insert with the same id, error needs_check ("I couldn't confirm the event saved…")
+
+voice note ─▶ VOICE_ENABLED? (no ─▶ "Voice notes aren't turned on yet. Please type it.", nothing downloaded) ─▶ cap ─▶ same
+   download path ─▶ Ogg/Opus only (magic bytes), length from the last Ogg page (≤ VOICE_MAX_SECONDS) ─▶ STT (Sarvam
+   saaras:v4, mode codemix, language auto-detected) ─▶ empty: "I couldn't make that out…" ─▶ the transcript runs as a
+   turn with fromVoice: read tools only; anything else is refused in the dispatcher and the turn is held
+   ─▶ "I heard: <transcript>" + "Reply yes to use this, or type the correction." (voice_pending, encrypted, 15 min)
+   "yes" right after that line ─▶ the transcript runs as the student's own text; the normal card still follows
+   any other message expires the held transcript; a new voice note replaces it
+```
+
 Read receipt + typing indicator: right after a job is claimed for a registered student, and only when the message will get a reply (not stale, capped, reactions, signup or unknown numbers), the worker fires one Cloud API call (`status: read` plus `typing_indicator`) without awaiting it. `inbound_queue.typing_sent_at` makes it once per job; a failure is logged with its code only and never touches the job. Live sends only; off in mock mode, tests and the simulator, and with `WA_TYPING_INDICATOR=false`.
 
 Each step can be repeated safely:
@@ -259,6 +297,35 @@ Gmail draft settings (Phase 6): `GMAIL_DRAFTS_ENABLED` (default `false`; when tr
 **Grounding is lexical.** The no-invented-facts check (shared by form drafts and email drafts) matches words and numbers, not meaning: a made-up claim written entirely in plain lowercase words with no "I built / worked / interned …" verb can pass. The card shows the whole body so the student is the last check.
 
 **Draft links are unverified.** `https://mail.google.com/mail/u/?authuser=<email>#drafts?compose=<message id>` is not documented by Google; on a phone it may open the Gmail app's inbox, so the reply always names the subject. Without a stored account email the links use `/u/0/`.
+
+Phase 7 settings (all optional, every feature off by default; turning one on is a VPS `.env` change plus a pm2 restart):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `IMAGE_ENABLED` | `false` | Claude vision on photos and screenshots |
+| `IMAGE_MAX_BYTES` | 4000000 | Max image size (WhatsApp's own cap is 5 MB; Claude's API cap is 10 MB base64) |
+| `IMAGE_PER_STUDENT_DAILY_MAX` | 20 | Images per student per IST day |
+| `JOBSEARCH_ENABLED` | `false` | `search_jobs` and `prepare_job_rows` |
+| `JOBSEARCH_PER_STUDENT_DAILY_MAX` | 15 | Job searches per student per IST day (each also counts against `RESEARCH_DAILY_CAP`) |
+| `CALENDAR_ENABLED` | `false` | Calendar event cards; the connect link also asks for `calendar.events.owned` |
+| `CALENDAR_LIST_ENABLED` | `false` | `list_upcoming_events` (next 7 days, max 10, titles and times) |
+| `CALENDAR_EVENTS_PER_STUDENT_DAILY_MAX` | 10 | Events per student per IST day (checked before the card) |
+| `VOICE_ENABLED` | `false` | Voice notes; needs `VOICE_PROVIDER`, `SARVAM_API_KEY` (sarvam) and `TOKEN_ENC_KEY`, or the server refuses to boot |
+| `VOICE_PROVIDER` | `sarvam` | `sarvam` or `fake` (`fake` is refused in production) |
+| `SARVAM_API_KEY` | (empty) | VPS `.env` only; scrubbed from logs |
+| `SARVAM_MODE` | `codemix` | `codemix`, `transcribe` or `translit` (never `translate`) |
+| `VOICE_MAX_SECONDS` / `VOICE_MAX_BYTES` | 30 / 2000000 | Sarvam's REST endpoint takes at most 30 s |
+| `VOICE_PER_STUDENT_DAILY_MAX` | 20 | Voice notes per student per IST day |
+
+**Media is never stored.** Image and audio bytes stay in memory for one turn: not on disk, not in the database, logs, the `tool_executions` cache or the conversation history. `media_audit` keeps kind, detected type, size and outcome only (no media id, no content hash). The only things kept from media are the 15-minute encrypted image extract (title, date, place text, ≤200 characters each) and the 15-minute encrypted pending transcript.
+
+**What `calendar.events.owned` allows, honestly.** Google's description: "See, create, change, and delete events on Google calendars you own" (developers.google.com/workspace/calendar/api/auth). It is narrower than `calendar.events` ("View and edit events on all your calendars") and is accepted by `events.insert`, `events.get` and `events.list`. **The scope that allows creating events also allows reading, changing and deleting them**: Saathi is add-only, and lists only titles and times, because of the code. `server/src/calendar/client.ts` is the only file that talks to the Calendar API; its guard allows exactly `POST /calendar/v3/calendars/primary/events?sendUpdates=none`, `GET …/primary/events/{id}` and (with `CALENDAR_LIST_ENABLED`) one `GET …/primary/events` with a fixed `fields` mask; anything else throws, and a test greps the source. The request body is built key by key, so attendees, conference data and guest flags can never be sent. Saathi never asks for `calendar`, `calendar.readonly`, `calendar.events`, `calendar.settings.readonly` or `calendar.acls`. **Scope class:** Calendar scopes are not on Google's restricted list (support.google.com/cloud/answer/13464325 lists Gmail, Drive, Fit, Chat, Data Portability, Photos Ambient and Health). Whether `calendar.events.owned` is marked sensitive is not stated on any public page we read; the Cloud Console shows the class when the scope is added (support.google.com/cloud/answer/13463073). Owner: check it there and note it here. Either way the app stays in Testing for the demo.
+
+**Job search limits.** Job search is only as good as the Phase 3 search: DuckDuckGo's HTML endpoint can be rate-limited or blocked from a datacenter IP. Test one live research query from the VPS before turning it on; if it fails, leave job search off (no other provider is added). The list is built from search results only, so every link is one the search returned; Saathi does not rank by fit, claim eligibility, or state a deadline or pay (each line says "check the posting"). Job boards and login-walled sites (LinkedIn, Naukri, Indeed and similar) are marked "(job board)". The tracker row gets the listing title, link and domain; the company column stays empty rather than guessed.
+
+**Calendar grounding is lexical.** The title and notes check (the shared `inventedIn` check) matches words and numbers, not meaning.
+
+**Voice: provider, cost, limits.** Sarvam Saaras v4 over REST (`POST https://api.sarvam.ai/speech-to-text`, header `api-subscription-key`, multipart `file`, `model=saaras:v4`, `mode=codemix`, no `language_code` so Hindi, English and Hinglish are auto-detected, `keyterms` from the student's confirmed profile values only). Docs: docs.sarvam.ai/api-reference-docs/speech-to-text/transcribe, docs.sarvam.ai/api/api-guides-tutorials/models/saaras, docs.sarvam.ai/llms.txt. OGG and OPUS are listed among the accepted formats; REST takes at most 30 s. Price: ₹0.49 per minute pay-as-you-go (sarvam.ai/api-pricing, read 2026-12-01). Sarvam's data-retention terms were **not checked**; the owner should read them before turning voice on. Accuracy on noisy phone audio is unproven here: the "I heard … Reply yes" step is what makes a mis-heard word safe. Test with your own Hinglish voice note before the demo. Audio is not transcoded; anything that is not Ogg/Opus is refused.
 
 **Quiet hours.** A send inside the window moves to the window's end (07:00), never past the deadline. If the deadline itself falls before 07:00 (say 06:00), the send moves to 22:59 the evening before; if that has passed, the send is skipped (`quiet_hours`). Two sends moved to the same minute become one. The message always shows the real deadline and the real time left.
 
@@ -522,6 +589,10 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | WhatsApp Cloud API message templates and the customer service window | Job 6: reminders outside the 24-hour window (template, only if `REMINDER_TEMPLATE_NAME` is set) | Checked 2026-11-30: developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview (send shape: `type: template`, `template.name`, `language.code`, body `parameters` of `type: text`, in placeholder order), developers.facebook.com/docs/whatsapp/cloud-api/reference/messages, developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages (24-hour window), developers.facebook.com/docs/whatsapp/pricing, developers.facebook.com/docs/whatsapp/updates-to-pricing/new-template-guidelines (utility category). No template submitted; template send not run live. |
 | Google Sheets API value rendering | Job 6: tracker deadlines read as typed values | developers.google.com/workspace/sheets/api/reference/rest/v4/ValueRenderOption and …/DateTimeRenderOption (`UNFORMATTED_VALUE`, `SERIAL_NUMBER`: days since 1899-12-30 in the spreadsheet's `properties.timeZone`). Not called live. |
 | WhatsApp Cloud API typing indicators | Read receipt + "typing…" on each accepted message | Checked 2026-11-30: developers.facebook.com/docs/whatsapp/cloud-api/typing-indicators and …/cloud-api/guides/mark-message-as-read (one POST to `/<phone-id>/messages` with `status: read` and `typing_indicator: {type: text}`; dismissed on reply or after 25 s). Not called live in this phase. |
+| WhatsApp Cloud API media (download) | Phase 7: fetch an inbound image or voice note (two steps: GET the media id for a url, then GET the url with the token) | Checked 2026-12-01: developers.facebook.com/docs/whatsapp/cloud-api/reference/media (fields `url`, `mime_type`, `sha256`, `file_size`, `id`; urls expire after 5 minutes; images JPEG/PNG/static WebP up to 5 MB; OGG audio Opus only), developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/image and …/messages/audio (`caption`, `mime_type`, `sha256`, `id`, `voice`). The download host `lookaside.fbsbx.com` is taken from Meta's example value. Not called live. |
+| Claude API vision (image content blocks) | Phase 7: describe an image and answer the caption | Checked 2026-12-01: platform.claude.com/docs/en/build-with-claude/vision (JPEG, PNG, GIF, WebP; 10 MB base64 per image on the Claude API; `{type: image, source: {type: base64, media_type, data}}`). Not called live. |
+| Google Calendar API v3 (plain `fetch`) | Phase 7: add an event to the student's primary calendar after a card; optional 7-day list | Checked 2026-12-01: developers.google.com/workspace/calendar/api/v3/reference/events/insert (`sendUpdates`: all, externalOnly, none), …/events (client ids: base32hex a-v and 0-9, 5-1024 chars), …/events/get, …/events/list, developers.google.com/workspace/calendar/api/auth (`calendar.events.owned`), support.google.com/cloud/answer/13464325 (restricted list: no Calendar scope). Not called live. |
+| Sarvam Saaras v4 speech to text (plain `fetch` + `FormData`, no SDK) | Phase 7: transcribe voice notes (off by default) | Checked 2026-12-01: docs.sarvam.ai/api-reference-docs/speech-to-text/transcribe, docs.sarvam.ai/api/api-guides-tutorials/models/saaras, docs.sarvam.ai/llms.txt, sarvam.ai/api-pricing. Model `saaras:v4`. Not called live; needs `SARVAM_API_KEY`. |
 | DuckDuckGo HTML search (`html.duckduckgo.com/html/`) | Job 2: free web search, no API key | Unofficial endpoint, no version; markup parsed conservatively. Not called live in this phase (tests and the simulator use a fake). |
 | Google OAuth 2.0 / OpenID Connect (plain `fetch`, no Google SDK) | "Connect Google": web-server flow with PKCE S256; identity scopes only in Phase 2 | Endpoints checked 2026-11-30: developers.google.com/identity/protocols/oauth2/web-server, developers.google.com/identity/openid-connect/openid-connect, accounts.google.com/.well-known/openid-configuration |
 | Claude API (`@anthropic-ai/sdk`) | Agent reasoning and tool calling; model `claude-sonnet-5-5` | SDK 1.14.0 |
