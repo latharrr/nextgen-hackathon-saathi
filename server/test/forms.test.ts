@@ -541,7 +541,7 @@ describe('bundled card: submit, then mark the tracker', () => {
       const t = await bundled();
       t.forms.mode = mode;
       const proof = await t.press('yes');
-      expect(proof).toMatch(/^Step 1 of 2 failed: .+\. I stopped there\. Steps before it are done: none\.$/);
+      expect(proof).toBe(`Step 1 of 2 failed: ${mode === 'error500' ? 'Google refused the submission' : "I'm not sure the form went through (check its responses before trying again)"}. I stopped there. Steps before it are done: none.`);
       expect(t.tracker()[3]![4]).toBe('to apply');
     }
   });

@@ -107,3 +107,36 @@ Before writing the Sheets client I read the Sheets API v4 reference pages (value
 - **`getGoogleAccessToken` gained a `force` flag** for the one refresh after a 401.
 - **Spec regex fix.** The spec's `^[A-Za-z0-9-_]{20,}$` reads `9-_` as a range in POSIX regex; the migration uses `[A-Za-z0-9_-]`.
 
+
+## 2026-11-30 — Phase 4: read receipts and typing, id redaction fix, Google Forms fill
+
+**Tool:** Claude Code (coding agent in the terminal), model Claude Opus 5.5.
+
+**Prompt (summary):** The team wrote the "Saathi Phase 4 build prompt (v4)". In order:
+- read receipt + typing indicator on every accepted message, once per job, never blocking the job
+- a Phase 3 review fix: stored tool results must keep spreadsheet and form ids intact
+- Job 5, Google Forms: scan, fill only from confirmed facts or the student's words, ask for what is missing, hand over a prefilled link by default, verify against the response sheet after the student says "done"
+- direct submit behind a flag and a form-id allowlist, plus one bundled card for "submit, then mark the tracker", both off by default
+
+Constraints: Claude only, approval before every outward action, no browser automation, no new runtime dependencies, no live calls (one owner-run scan-only script allowed), push after each block, stop at 02:00 IST.
+
+**What the assistant generated:**
+- `server/src/forms/{parseUrl,schema,scan,fill,prefill,submit,verify}.ts`, `server/src/tools/formTools.ts`, `server/src/approvals/bundle.ts`, `server/src/agent/providers/stubForms.ts`
+- edits to `queue/worker.ts`, `whatsapp/send.ts`, `redact.ts`, `tools/registry.ts`, `tools/research.ts`, `research/fetchPage.ts`, `approvals/card.ts`, `agent/{loop,systemPrompt}.ts`, `agent/providers/stub.ts`, `profile/facts.ts`, `db/*`, `env.ts`, `copy.ts`, `app.ts`
+- `supabase/migrations/0005_phase4.sql` and the 0005 checks in `check-db.ts`
+- synthetic form fixtures in `server/test/fixtures/forms/`, `scripts/fake-forms.ts`, `scripts/sim-phase4.ts`, `scripts/check-form.ts`, simulator flags, `test/forms.test.ts`, `test/typing.test.ts`, id-replay tests in `test/sheets.test.ts`
+
+Before writing the typing call I read Meta's typing-indicator and mark-as-read pages (URLs in README Declarations). Google documents no respondent submit API, so the form parser and encoder were written against synthetic fixtures; every assumption is listed in `forms/schema.ts`, `forms/fill.ts` and the README.
+
+**What humans changed:** the team wrote the spec and its decisions: prefilled link as the default, direct submit off and allow-listed, no resubmit, fixed copy, the bundle rules. Team edits after generation: _(fill in)_
+
+**Decisions made while building:**
+- **Typing indicator is wired in `buildRuntime`, not in the sender loop.** The worker gets an optional `typing` function; it is set only for live sends outside tests with `WA_TYPING_INDICATOR` on. `inbound_queue.typing_sent_at` (set with `... where typing_sent_at is null`) makes it once per job across retries.
+- **Two redaction functions.** `redactSecrets()` (literal secrets and known secret shapes) for stored tool results; `redactText()` adds the generic long-token rule for logs and audit rows, with Google sheet and form ids kept.
+- **Answer sources without message ids.** The model never sees WhatsApp message ids, so `student_message` is accepted without one and the server checks that the value appears in one of the student's 40 most recent messages. `fact:<key>` must match the confirmed value exactly.
+- **Fixed replies from tools.** A tool result can carry `reply` (and `endTurn`); the loop sends that text instead of model wording. Used for the missing-fact question, the prefilled link and the verify lines, so links and fixed copy reach the student unchanged.
+- **Three new fact keys** (`roll_number`, `twelfth_percentage`, `resume_link`) so the demo form can be filled from confirmed facts; `resume_link` is the only key that may hold a link.
+- **Question titles on the card.** The submit payload carries each question's title next to its entry id so the card shows exactly what is hashed; the fingerprint ignores titles, so an owner's typo fix does not invalidate the card.
+- **Crash safety needed a guard change.** The Phase 1a guard consumes an approval once; a crash after that left the job unable to finish. Commit tools marked `resumable` (`submit_form`, `bundle`) may re-enter when the approval is consumed but no result was recorded, because they are crash-safe on their own (one `form_submissions` row per approval; per-step replay at seq 100 + k).
+- **`fetch_page` returns `formLinks`.** Page text drops hrefs, so the form link on a job page would be invisible; the tool now lists validated form links found in the raw HTML.
+- **Prefill is the hand-over for every form Saathi cannot submit** (sign-in, file upload, required grid, too large), with the list of what is left.

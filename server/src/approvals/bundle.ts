@@ -18,10 +18,16 @@ type Step = z.infer<typeof step>;
 type BundleInput = { approvalId: string; action: 'run_in_order'; target?: string; payload: { steps: Step[] } };
 
 export function bundleTool(get: (name: string) => Tool | undefined): Tool<BundleInput> {
-  const line = (name: string, r: ToolResult) => {
-    const t = get(name);
-    if (r.ok) return t?.describe?.(r) ?? 'done';
-    return t?.describeFailure?.(r) ?? String(r.error ?? 'failed').split(':')[0]!;
+  const line = (name: string, r: ToolResult) => get(name)?.describe?.(r) ?? 'done';
+  /** Short reason for the partial-failure line ("Step 1 of 2 failed: <reason>."). */
+  const reason = (r: ToolResult) => {
+    const e = String(r.error ?? 'failed');
+    if (e === 'submit_failed') return 'Google refused the submission';
+    if (e === 'submit_uncertain' || e === 'tool timeout') return "I'm not sure the form went through (check its responses before trying again)";
+    if (e === 'form_changed') return 'the form changed since the card';
+    if (e.startsWith('write_uncertain')) return "I'm not sure the sheet update landed";
+    if (e === 'missing_scope') return 'Google needs new permission for Sheets';
+    return e.split(':')[0]!.replace(/_/g, ' ');
   };
   return {
     name: 'bundle',
@@ -64,7 +70,7 @@ export function bundleTool(get: (name: string) => Tool | undefined): Tool<Bundle
       const n = payload.steps.length;
       for (const [k, s] of payload.steps.entries()) {
         const r = await ctx.runStep!(k, { name: s.tool, input: { approvalId, action: s.action, ...(s.target !== null ? { target: s.target } : {}), payload: s.payload } });
-        if (!r.ok) return { ok: false, data: { step: k + 1, of: n, reason: line(s.tool, r).replace(/\.$/, ''), done }, error: 'bundle_step_failed' };
+        if (!r.ok) return { ok: false, data: { step: k + 1, of: n, reason: reason(r), done }, error: 'bundle_step_failed' };
         done.push(line(s.tool, r));
       }
       return { ok: true, data: null, proof: { lines: done } };

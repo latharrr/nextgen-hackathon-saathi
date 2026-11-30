@@ -16,6 +16,16 @@
  *   add --no-sheets-scope (stored grant predates Sheets), --sheets-timeout (append lands but the answer is lost)
  *   or --search-empty (the fake search finds nothing)
  *
+ * Phase 4 (Google Forms, against a fake Forms server and a fake response sheet; MOCK facts are pre-confirmed):
+ *   npm run simulate -- "+91XXXXXXXXXX" "form: scan <DEMO_FORM_URL>"
+ *   npm run simulate -- "+91XXXXXXXXXX" "form: remember nimbus <DEMO_FORM_URL> responses <DEMO_RESPONSES_URL>" "form: fill nimbus" "I love turning user problems into product specs" --student-submits "done"
+ *   npm run simulate -- "+91XXXXXXXXXX" "form: remember nimbus <DEMO_FORM_URL> responses <DEMO_RESPONSES_URL>" "research the opening in row 4 and prepare the application" "I love turning user problems into product specs" --student-submits "done" --button yes
+ *   add --forms-direct (direct submit on, the MOCK form allow-listed) to get the submit / bundle card, then --button yes
+ *   modes: --forms-signin (form needs sign-in), --forms-changed (owner edits the form before each Yes),
+ *   --forms-timeout-landed / --forms-timeout-lost (the POST never answers; the row lands or not), --forms-error (500)
+ *   --show-typing records the read-receipt + typing call in MockSender (never sent anywhere)
+ *   --student-submits is a step: the student opens the newest prefilled link and presses Submit.
+ *
  * Phase 3 runs against a fake Sheets API (served on 127.0.0.1 and used as GOOGLE_SHEETS_BASE_URL), MOCK job pages
  * and a fake search page. Nothing reaches Google, DuckDuckGo or any public site. "<DEMO_SHEET_URL>" is replaced
  * with the MOCK tracker's link and "<DEMO_JOB_URL>" with the job link in its row 2.
@@ -30,6 +40,7 @@ import { log } from '../src/log.js';
 import { setLiteralSecrets } from '../src/redact.js';
 import { runSimulation, simGoogle, type Step } from './sim-lib.js';
 import { DEMO_SHEET_ID, DEMO_SHEET_URL, startPhase3Fakes } from './sim-phase3.js';
+import { DEMO_FORM_ID, DEMO_RESPONSES_ID, DEMO_RESPONSES_URL, startPhase4Fakes } from './sim-phase4.js';
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => argv.includes(name);
@@ -46,6 +57,7 @@ for (let i = 1; i < argv.length; i++) {
     const ref = argv[i + 1] === '--approval' ? argv[(i += 2)] : undefined;
     steps.push({ button: choice, ref });
   } else if (a === '--approval') throw new Error('--approval must follow --button');
+  else if (a === '--student-submits') steps.push({ hook: 'student opens the prefilled link and presses Submit', run: async (replies) => phase4!.studentSubmits(replies) });
   else if (!a.startsWith('--')) steps.push({ text: a.replace('<DEMO_SHEET_URL>', DEMO_SHEET_URL) });
 }
 if (!phone || !/^\+[1-9]\d{7,14}$/.test(phone)) {
@@ -71,7 +83,9 @@ log.level = process.env.LOG_LEVEL ?? 'warn';
 const store = makeStore(env);
 for (const p of env.allowedPhones) await store.createStudent(p, null);
 
-const phase3 = steps.some((st) => 'text' in st && /^(sheets|research):/i.test(st.text));
+const phase4On = steps.some((st) => 'text' in st && /^form:|research (?:the opening in )?row \d+/i.test(st.text));
+const phase3 = phase4On || steps.some((st) => 'text' in st && /^(sheets|research):/i.test(st.text));
+let phase4: Awaited<ReturnType<typeof startPhase4Fakes>> | null = null;
 const google = simGoogle(env, store);
 let fakes: Awaited<ReturnType<typeof startPhase3Fakes>> | null = null;
 if (phase3) {
@@ -81,13 +95,25 @@ if (phase3) {
 
 // <DEMO_JOB_URL>: the job link in row 2 of the MOCK tracker (the demo path reads the row, then fetches that link)
 if (fakes) for (const st of steps) if ('text' in st) st.text = st.text.replace('<DEMO_JOB_URL>', `${fakes.web.base}/zeta-sde-intern`);
+if (fakes && phase4On) {
+  const student = (await store.findActiveStudentByPhone(phone))!;
+  const mode = flag('--forms-timeout-landed') ? 'hang-landed' : flag('--forms-timeout-lost') ? 'hang-lost' : flag('--forms-error') ? 'error500' : 'normal';
+  phase4 = await startPhase4Fakes({ store, studentId: student.id, google, sheets: fakes.sheets, extras: fakes.extras, direct: flag('--forms-direct'), signin: flag('--forms-signin'), mode });
+  // MOCK profile, as if the student had confirmed these facts earlier
+  for (const [k, v] of Object.entries({ name_preferred: 'Asha Rao', roll_number: '12345678', cgpa: '8.4', twelfth_percentage: '91.2', resume_link: 'https://example.com/asha-cv-mock.pdf' })) await store.confirmFact(student.id, k, v, 'simulator');
+  for (const st of steps) if ('text' in st) st.text = st.text.replace('<DEMO_FORM_URL>', phase4.formUrl).replace('<DEMO_RESPONSES_URL>', DEMO_RESPONSES_URL);
+  if (flag('--forms-changed')) for (let i = steps.length - 1; i >= 0; i--) if ('button' in steps[i]! && (steps[i] as { button: string }).button === 'yes') steps.splice(i, 0, { hook: 'form owner edits the form (a required flag changes)', run: async () => phase4!.changeForm() });
+}
 
 console.log(`MOCK simulate | ${JSON.stringify(configSummary(env))}`);
+if (phase4) console.log(`Phase 4 fakes: GOOGLE_FORMS_BASE_URL=${phase4.forms.base} (fake Forms, MOCK), form ${DEMO_FORM_ID.slice(0, 16)}…, direct submit ${flag('--forms-direct') ? 'ON (MOCK form allow-listed)' : 'off'}, POST mode ${phase4.forms.mode}${flag('--forms-signin') ? ', form requires sign-in' : ''}`);
 if (fakes) console.log(`Phase 3 fakes: GOOGLE_SHEETS_BASE_URL=${fakes.sheetsBase} (fake Sheets API), search=${fakes.web.searchBase} (fake), pages=${fakes.web.base} (MOCK)${flag('--no-sheets-scope') ? ' | stored grant WITHOUT the Sheets scope' : ''}${flag('--sheets-timeout') ? ' | append timeout mode' : ''}`);
-const r = await runSimulation({ env, store, log, phone, steps, replay: flag('--replay'), code, google, extras: fakes?.extras });
+const r = await runSimulation({ env, store, log, phone, steps, replay: flag('--replay'), code, google, extras: phase4?.extras ?? fakes?.extras, typing: flag('--show-typing') });
 fakes?.stop();
+phase4?.stop();
 console.log(`POST ${r.url}\n`);
-for (const p of r.posts) console.log(`user ${phone}: ${JSON.stringify(p.text)}${p.replayed ? '  (replayed same wa_message_id)' : ''}  -> HTTP ${p.status}`);
+for (const p of r.posts) console.log(p.status === 0 ? `(${p.text.slice(1, -1)})` : `user ${phone}: ${JSON.stringify(p.text)}${p.replayed ? '  (replayed same wa_message_id)' : ''}  -> HTTP ${p.status}`);
+if (flag('--show-typing')) console.log(`\n--- read receipt + typing (MockSender record, not sent) ---\n${r.typing.map((id) => `markReadAndTyping(${id})`).join('\n') || '(none)'}`);
 console.log('\n--- replies (MockSender) ---');
 if (!r.replies.length) console.log('(no replies)');
 for (const s of r.replies) console.log(`saathi -> ${s.to} [${s.kind}]:\n${s.body}${s.buttons ? `\n  ${s.buttons.map((b) => `[${b.title}]`).join(' ')}` : ''}\n`);
@@ -98,5 +124,10 @@ if (store instanceof MemoryStore) {
   for (const f of store.facts) console.log(`fact ${f.key}=${f.value} (${f.status})`);
   for (const sh of store.sheets) console.log(`remembered sheet '${sh.alias}' -> ${sh.title}`);
   if (fakes) for (const [n, row] of fakes.sheets.grid(DEMO_SHEET_ID, 'Tracker').entries()) console.log(`fake sheet row ${n + 1}: ${row.join(' | ')}`);
+  if (phase4) {
+    for (const [n, row] of fakes!.sheets.grid(DEMO_RESPONSES_ID, 'Form Responses 1').entries()) console.log(`fake response sheet row ${n + 1}: ${row.join(' | ')}`);
+    console.log(`formResponse POSTs received by the fake: ${phase4.forms.posts.length} (Saathi's direct submits plus any simulated student Submit press)`);
+    for (const s of store.submissions) console.log(`form_submission ${s.form_public_id.slice(0, 16)}… status=${s.status}${s.verified_row ? ` row=${s.verified_row}` : ''}${s.approval_id ? ' (approved card)' : ' (hand-over)'}`);
+  }
   console.log(`tasks=${store.tasks.length} audit_rows=${store.audit.length} outbox=${store.outbox.map((o) => o.status).join(',')}`);
 }

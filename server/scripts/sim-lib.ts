@@ -12,7 +12,7 @@ import { MockSender } from '../src/whatsapp/send.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { fakeCommitWithCard } from './fake-tools.js';
 
-export type Step = { text: string } | { button: Decision; ref?: string };
+export type Step = { text: string } | { button: Decision; ref?: string } | { hook: string; run: (replies: { body: string }[]) => Promise<void> };
 export type SimOptions = {
   env: Env;
   store: Store;
@@ -25,11 +25,13 @@ export type SimOptions = {
   code?: string; // seed this signup code (in-memory store only)
   google?: GoogleDeps | null;
   extras?: Extras; // fake Sheets / fake web for the offline runs
+  typing?: boolean; // record the read-receipt + typing call in MockSender (off by default, like production mock mode)
 };
 export type SimResult = {
   url: string;
   posts: { text: string; status: number; replayed: boolean }[];
   replies: { to: string; body: string; kind: string; buttons?: { id: string; title: string }[] }[];
+  typing: string[];
 };
 
 /** Google for the simulator: links use PUBLIC_BASE_URL (or a fake one); any call to Google throws. */
@@ -46,12 +48,12 @@ export function simGoogle(env: Env, store: Store): GoogleDeps {
   };
 }
 
-export async function startSim(o: { env: Env; store: Store; log: Log; google?: GoogleDeps | null; port?: number; extras?: Extras }) {
+export async function startSim(o: { env: Env; store: Store; log: Log; google?: GoogleDeps | null; port?: number; extras?: Extras; typing?: boolean }) {
   const { env, store, log } = o;
   const google = o.google !== undefined ? o.google : simGoogle(env, store);
   const sender = new MockSender(false);
   const http = buildHttp(env, store, log, google);
-  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, o.extras), fakeCommitWithCard] });
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, o.extras), fakeCommitWithCard], typing: o.typing });
   await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
   const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
@@ -60,13 +62,17 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
   let tick = Math.floor(Date.now() / 1000);
 
   const postMessage = async (phone: string, message: Record<string, unknown>, replays = 1) => {
+    // WhatsApp timestamps have 1 s resolution and are never in the future: wait for the next second so history
+    // (ordered by time) puts this message after the replies to the previous one
+    tick = Math.max(tick + 1, Math.ceil(Date.now() / 1000));
+    while (Date.now() < tick * 1000) await new Promise((r) => setTimeout(r, 20));
     const body = JSON.stringify({
       object: 'whatsapp_business_account',
       entry: [{ id: 'WABA_SIM', changes: [{ field: 'messages', value: {
         messaging_product: 'whatsapp',
         metadata: { display_phone_number: '15550000000', phone_number_id: env.WA_PHONE_ID },
         contacts: [{ profile: { name: 'Sim Student' }, wa_id: phone.slice(1) }],
-        messages: [{ from: phone.slice(1), id: `wamid.SIM.${randomUUID()}`, timestamp: String(tick++), ...message }],
+        messages: [{ from: phone.slice(1), id: `wamid.SIM.${randomUUID()}`, timestamp: String(tick), ...message }],
       } }] }],
     });
     const statuses: number[] = [];
@@ -114,6 +120,11 @@ export async function runSimulation(o: SimOptions): Promise<SimResult> {
   const steps: Step[] = o.steps ?? (o.texts ?? []).map((text) => ({ text }));
   try {
     for (const step of steps) {
+      if ('hook' in step) {
+        await step.run(sim.sender.sent);
+        posts.push({ text: `[${step.hook}]`, status: 0, replayed: false });
+        continue;
+      }
       if ('text' in step) {
         const st = await sim.sendText(o.phone, step.text, o.replay ? 2 : 1);
         st.forEach((status, n) => posts.push({ text: step.text, status, replayed: n > 0 }));
@@ -126,7 +137,7 @@ export async function runSimulation(o: SimOptions): Promise<SimResult> {
   } finally {
     await sim.stop();
   }
-  return { url: `${sim.base}/webhook`, posts, replies: sim.sender.sent.map(({ to, body, kind, buttons }) => ({ to, body, kind, buttons })) };
+  return { url: `${sim.base}/webhook`, posts, replies: sim.sender.sent.map(({ to, body, kind, buttons }) => ({ to, body, kind, buttons })), typing: sim.sender.typing };
 }
 
 async function waitIdle(store: Store) {

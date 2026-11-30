@@ -2,12 +2,13 @@
 
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
 
-**This repo covers Phase 1a (the core), Phase 2 and Phase 3.**
+**This repo covers Phase 1a (the core), Phase 2, Phase 3 and Phase 4.**
 - **Phase 1a:** the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, signup with one-time access codes, the approval schema and the fail-closed commit guard.
 - **Phase 2:** WhatsApp **approval cards** (Yes / Edit / No), a **confirmed-facts profile**, and a **Google connect** page.
 - **Phase 3:** the first two real jobs. **Research with sources** (Job 2) and **Google Sheets read and update** (Job 4), with every sheet write behind an approval card and verified by reading it back.
+- **Phase 4:** **read receipts and a typing indicator** on every accepted message, and **Google Forms fill** (Job 5). Saathi scans a form, fills it only from confirmed facts or the student's own words, asks for anything missing, and hands the student a **prefilled link** to submit. When the student says "done", it checks the form's response sheet. **Direct submit** (one approval card, or one bundled card "submit, then mark the tracker") exists behind a flag and an allowlist of form ids, and is **off by default**.
 
-Forms, Gmail and placement tools are not built yet (Phases 4 and 5). They plug into the approval cards, the Sheets client and the research tools built here.
+Gmail, placement matching and reminders are not built yet (Phase 5).
 
 All demo data is **MOCK**. By default nothing talks to WhatsApp or a model provider: `WA_SEND_MODE=mock` and `LLM_MODE=stub`.
 
@@ -78,6 +79,29 @@ append has no idempotency: before writing, count the used rows; on an unknown ou
 count grew AND the new last row matches), retry at most once, else "I'm not sure that landed. Check the sheet before I try again."
 ```
 
+Forms path (Job 5; default = prefilled link, the student presses Submit):
+
+```
+"fill this: <form link>" / "fill the nimbus form" / "research row 4 and prepare the application"
+   └▶ scan_form: guarded fetch of docs.google.com/forms/d/e/<publicId>/viewform (that host only; forms.gle resolved and
+      re-checked; a redirect to accounts.google.com = needs sign-in) ─▶ FB_PUBLIC_LOAD_DATA_ isolated by bracket matching,
+      JSON.parse (never eval) ─▶ FormSchema + fingerprint (sha256 of entry ids, types, required flags, options)
+   └▶ prepare_form(answers [{entryId, value, source}]) ─▶ fresh scan ─▶ checks in code: type rules, exact options, and a
+      source that is a confirmed fact with the same value or the student's own message ─▶ missing: "One thing I need for
+      this form: <question>" (fixed, one at a time) │ invalid: reasons back to the model │ ready:
+         default ─▶ prefilled viewform link (≤2000 chars) + form_submissions 'handed_over' (answers stored AES-GCM, 7 days)
+                    ─▶ "Your answers are ready. Open this, check them, and press Submit. Tell me 'done' after:"
+                    "done" ─▶ verify_form_submission: a new matching row in the linked response sheet ─▶ "Got it. Response
+                    row <n> …" ─▶ the model may propose the tracker update (normal Phase 3 card)
+         FORMS_DIRECT_SUBMIT=true AND publicId allow-listed ─▶ approval card (every question + exact answer, bound to the
+                    publicId and fingerprint), or one bundled card with the tracker update ─▶ Yes ─▶ commit guard ─▶
+                    form_submissions row per approval (never twice) ─▶ re-scan (fingerprint must match) ─▶ POST formResponse
+                    ─▶ confirmation page + response-sheet read-back ─▶ fixed proof line
+   sign-in / file upload / unsupported required question ─▶ "I can't submit this one myself. Here's a link …" + what is left
+```
+
+Read receipt + typing indicator: right after a job is claimed for a registered student, and only when the message will get a reply (not stale, capped, reactions, signup or unknown numbers), the worker fires one Cloud API call (`status: read` plus `typing_indicator`) without awaiting it. `inbound_queue.typing_sent_at` makes it once per job; a failure is logged with its code only and never touches the job. Live sends only; off in mock mode, tests and the simulator, and with `WA_TYPING_INDICATOR=false`.
+
 Each step can be repeated safely:
 - Duplicate `wa_message_id` values collapse into one job.
 - `turn_state` stores the generated reply, so a retry never runs the model or tools again.
@@ -88,12 +112,14 @@ Each step can be repeated safely:
 - A button press is applied once:
   - A replayed press (same `wa_message_id`) returns `replayed` from `decide_approval`, and the job continues.
   - The approved tool runs at a fixed `seq`, so a retry replays its recorded result instead of running it again.
+- A form submit happens at most once per approval: `form_submissions` is unique on `approval_id`. A retried job that finds the row never POSTs again; it only reads the response sheet. Bundle steps run at their own fixed `seq` (100 + step), so a crash mid-bundle replays the finished steps and runs only the rest.
+- Stored tool results keep spreadsheet and form ids intact (only known secret shapes are redacted there), so a replayed `read_sheet` points at the same sheet. Logs and `audit_log` still hide unknown long tokens, except Google sheet and form ids.
 
 ## Layout
 
 ```
-server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets}, test/, scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql
+server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
@@ -150,6 +176,34 @@ Research and Sheets settings (Phase 3). All are optional; the defaults are:
 
 **Sheets scope.** `https://www.googleapis.com/auth/spreadsheets` is a **sensitive** (not restricted) scope (developers.google.com/workspace/sheets/api/scopes). It grants read and write access to **all** of the student's spreadsheets. The narrower `drive.file` scope needs Google's file-picker flow and is deferred. A stored grant without the scope makes every Sheets tool answer: "I need new Google permission for Sheets. Say 'connect google' and we'll set it up again." No API call is made.
 
+Forms and typing settings (Phase 4). All optional:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FORMS_SUBMIT_TIMEOUT_MS` | 15000 | Timeout for the one `formResponse` POST |
+| `FORMS_VERIFY_POLL_MS` | 12000 | How long to poll the response sheet after a submit (every 2 s) |
+| `FORMS_SUBMIT_DAILY_CAP` | 15 | Submit cards per student per day (counted when the card is created) |
+| `FORMS_MAX_QUESTIONS` | 40 | Larger forms (or >60 options in a question) get the prefilled-link hand-over |
+| `GOOGLE_FORMS_BASE_URL` | `https://docs.google.com` | Overridden only by tests and the simulator; must be the default in production (boot check) |
+| `FORMS_DIRECT_SUBMIT` | `false` | Direct submit master switch |
+| `FORMS_DIRECT_SUBMIT_ALLOWLIST` | (empty) | Comma-separated form public ids that may be submitted directly |
+| `WA_TYPING_INDICATOR` | `true` | Read receipt + typing indicator (live sends only) |
+| `WA_TYPING_TIMEOUT_MS` | 3000 | Timeout for that call |
+
+**The `formResponse` route is unofficial.** Google documents no API for submitting a form as a respondent; Saathi posts to the same `…/formResponse` URL a browser uses. The page structure it reads (`FB_PUBLIC_LOAD_DATA_`) is undocumented too. Assumptions, all from the synthetic fixtures in `server/test/fixtures/forms/` and listed in `server/src/forms/schema.ts` and `fill.ts`: the item layout and type codes, `data[1][10][6] >= 2` meaning "collects email", option `[4] === 1` marking "Other", `entry.<id>=__other_option__` plus `entry.<id>.other_option_response`, dates as `_year/_month/_day`, times as `_hour/_minute`, and the hidden `fvv`, `fbzx`, `partialResponse`, `pageHistory` fields. Any of this can break when Google changes its page. Forms that need sign-in, limit one response per account, ask for a file upload or use grids cannot be submitted this way: Saathi sends the prefilled link and says what is left. The form owner's settings (closed form, response validation) can also refuse a submit; that is reported as a failure, never retried. **Before direct submit is used on a real form, run the live scan-only check** (below) against it and save the page as an extra fixture.
+
+**No resubmit, ever.** A form POST has no idempotency key, and a duplicate application is worse than an uncertain one. The only automatic repeat is the read-back of the response sheet. A timeout with no matching new row ends as "I'm not sure that went through. Check the form's responses before I try again." plus a warn audit row.
+
+**Bundles.** One card can carry 2-3 commit steps from an allowlist (`submit_form`, `update_sheet_range`, `append_sheet_row`), each checked by its own tool's rules when the card is made; the hash covers all of them. One Yes runs them in order and stops at the first failure or uncertain step (an unproven submit is never recorded as "Applied"). A bundle that does not fit the WhatsApp body limit is refused and the submit gets its own card. Known limit: a crash in the middle of an `append_sheet_row` step can append twice on resume (submit and update steps are safe).
+
+**Answers come only from confirmed facts or the student's own words.** Each answer carries a source: `fact:<key>` must be a confirmed profile fact with exactly that value; `student_message` must appear in one of the student's recent messages. Anything else (page text, sheet cells, tool output) is refused in code. Phase 4 adds three fact keys: `roll_number`, `twelfth_percentage`, `resume_link` (one https link).
+
+**Live scan-only check** (owner-run; one GET, never a submit; refuses without both flags):
+
+```bash
+npm run check:form -- --live --yes-this-is-a-scan "https://docs.google.com/forms/d/e/<publicId>/viewform" [--save-fixture nimbus-live]
+```
+
 Safety switches:
 - `WA_SEND_MODE=live` needs `WA_LIVE_CONFIRM=I_UNDERSTAND_THIS_SENDS_REAL_MESSAGES` and `WA_TOKEN`.
 - `LLM_MODE=live` needs `LLM_LIVE_CONFIRM=I_UNDERSTAND_THIS_SPENDS_MONEY` and `ANTHROPIC_API_KEY`.
@@ -157,7 +211,7 @@ Safety switches:
 
 ### Migration
 
-Apply the files in `supabase/migrations/` in order (`0001`, `0002`, `0003`, `0004`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
+Apply the files in `supabase/migrations/` in order (`0001` … `0005`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
 
 The migration also locks the database down:
 - RLS is enabled and forced on every table.
@@ -183,6 +237,7 @@ The check applies any migrations not yet applied. It then runs these against rea
 - edit windows (one awaiting per student, retry-safe capture, 30-minute lapse)
 - single-use connect tokens and expired OAuth states
 - `student_sheets` (0004): unique alias per student, alias and spreadsheet-id checks, cascade on student delete, RLS forced
+- `student_forms`, `form_submissions` (0005): unique alias, id check, one submission row per approval (many hand-overs allowed), status check, RLS forced; `inbound_queue.typing_sent_at` set once
 - `anon` / `authenticated` denied on tables and functions, including the new OAuth tables
 - a service-role positive control
 
@@ -238,6 +293,17 @@ npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" 
 npm run simulate -- "+919800000001" "sheets: remember tracker <DEMO_SHEET_URL>" "sheets: append tracker Acme, SDE intern, applied" --button yes --sheets-timeout   # append lands, answer lost: verified by read-back, no duplicate
 ```
 
+Forms in the simulator (Phase 4). A fake Forms server on 127.0.0.1 (used as `GOOGLE_FORMS_BASE_URL`) serves the MOCK Nimbus form, writes responses into a fake response sheet, and row 4 of the MOCK tracker is the Nimbus opening (its MOCK job page links to the form). MOCK facts are pre-confirmed. `<DEMO_FORM_URL>` and `<DEMO_RESPONSES_URL>` are replaced with the fake links. `--student-submits` is a step: the student opens the newest prefilled link and presses Submit.
+
+```bash
+R='form: remember nimbus <DEMO_FORM_URL> responses <DEMO_RESPONSES_URL>'
+npm run simulate -- "+919800000001" "form: scan <DEMO_FORM_URL>" --show-typing                       # schema; typing call in the MockSender record
+npm run simulate -- "+919800000001" "$R" "research the opening in row 4 and prepare the application" "I love turning user problems into product specs" --student-submits "done" --button yes   # default demo path
+npm run simulate -- "+919800000001" "$R" "research the opening in row 4 and prepare the application" "I love turning user problems into product specs" --button yes --forms-direct           # one bundled card
+npm run simulate -- "+919800000001" "$R" "form: fill nimbus" "I love turning user problems into product specs" --button yes --forms-direct [--forms-timeout-landed | --forms-timeout-lost | --forms-changed | --forms-error]
+npm run simulate -- "+919800000001" "form: fill <DEMO_FORM_URL>" --forms-signin                    # hand-over link
+```
+
 The stub model is deterministic:
 - `time` → `get_time`
 - `note: …` → `save_note`
@@ -250,6 +316,9 @@ The stub model is deterministic:
 - `research: <question or URL>` → `web_search` then `fetch_page` ×2 (or `fetch_page` on the URLs given), then a MOCK answer with a Sources block that deliberately includes one unfetched URL, which the code-side check strips
 - `sheets: remember <alias> <url>`, `sheets: list`, `sheets: read <alias>`, `sheets: forget <alias>` → the Sheets tools
 - `sheets: append <alias> a,b,c` / `sheets: set <alias> <range> a,b,c` → `read_sheet`, then `request_approval` for the write
+- `form: remember <alias> <url> [responses <sheet url>]`, `form: scan <ref>` → the Forms tools; `form: fill <ref>` → `scan_form`, then `prepare_form` with answers from the confirmed facts and from the student's replies to "One thing I need for this form:"
+- `research the opening in row <n> …` → `read_sheet` (alias `tracker`) → `fetch_page` on the row's job link → `scan_form` on the form link (row or page) → `prepare_form` with `then_update` for the row's status cell
+- `done` → `verify_form_submission`, and after the chain, `read_sheet` → `request_approval` to set the status cell to "Applied"
 - after an Edit → a new request with the change
 - anything else → a fixed echo
 
@@ -292,6 +361,7 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
   - Open signup only demos with verified numbers. For anyone else, Graph returns 131030, which is recorded as `failed` / `recipient_not_allowed` and not retried.
   - This route covers only `/webhook` and `/healthz`. (The Phase 1a note about `/oauth/callback` returning 404 is resolved by Gate F: Google redirects to `/api/oauth/google/callback` on the server, and the web stub is gone.)
 - **Gate E (needs explicit approval and a spend limit):** first `WA_SEND_MODE=live` to the allowlisted test phones. Then `LLM_MODE=live` with a low `GLOBAL_DAILY_TURN_CAP`.
+  - **Phase 4:** on a team phone, check that a message to Saathi shows blue ticks and "typing…" until the reply. If it misbehaves, set `WA_TYPING_INDICATOR=false` (no other change needed).
 - **Gate F (needs explicit approval): Google OAuth.**
   1. In Google Cloud, create an OAuth client of type **Web application**. Add exactly this redirect URI: `https://saathi.143.lat/api/oauth/google/callback`.
   2. Keep the consent screen in **Testing** and add the team's and the judge's Google accounts as test users.
@@ -303,6 +373,15 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
   6. Test with one team account. Check the ports first with `ss -ltnp | grep -E ':314[01]'`.
   7. **Phase 3:** the OAuth consent screen must list the Sheets scope (`https://www.googleapis.com/auth/spreadsheets`) before testing. It is a sensitive scope; Testing mode covers it without Google verification for the listed test users. With this scope the app no longer has only openid / email / profile, so **Testing-mode refresh tokens expire after 7 days**: expect to reconnect weekly during the hackathon.
   8. **Phase 3:** any Google account connected before Phase 3 must say "disconnect google" (Yes) and then "connect google" again. Its stored grant lacks the Sheets scope.
+
+## Demo assets (Phase 4, owner to build; all labelled MOCK)
+
+1. A public Google Form **"Nimbus Labs Product Intern application (MOCK)"**: no sign-in, no "limit to 1 response", no file upload. Questions: name, roll number, CGPA, 12th percentage, resume link, and a short "why this role".
+2. Link it to a response sheet (Responses → Link to Sheets) and share that sheet with the team Google account used for the demo.
+3. A tracker sheet with columns company, role, job link, form link, status, deadline; row 4 = Nimbus Labs (MOCK).
+4. A MOCK job page linked from row 4 that contains the form link.
+5. Run the live scan-only check against the real form, save it as a fixture (`--save-fixture nimbus-live`) and add a test for it.
+6. Only after step 5 passes, and only for the demo: `FORMS_DIRECT_SUBMIT=true` and `FORMS_DIRECT_SUBMIT_ALLOWLIST=<that form's public id>`. Every other form keeps the prefilled-link path.
 
 Graceful shutdown on SIGTERM/SIGINT:
 1. Stop accepting webhooks.
@@ -328,6 +407,8 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 |---|---|---|
 | WhatsApp Business Cloud API (Meta Graph API) | Chat interface (webhook in, messages out, interactive reply-button cards) | Graph `v26.0`; limits checked 2026-11-30 at developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-reply-buttons-messages (3 buttons, title ≤20, id ≤256, body ≤1024) |
 | Google Sheets API v4 (plain `fetch`, no `googleapis`) | Job 4: read a sheet, append a row, update a range (writes only after an approval card) | Docs checked 2026-11-30: developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append, …/spreadsheets.values/get, …/spreadsheets.values/update, developers.google.com/workspace/sheets/api/guides/concepts#cell (A1 notation; the page does not say how to escape a ' inside a sheet name, so Saathi doubles it, the usual convention), developers.google.com/workspace/sheets/api/limits, developers.google.com/workspace/sheets/api/scopes. Not called live in this phase. |
+| Google Forms public pages (`docs.google.com/forms/d/e/<id>/viewform`, `…/formResponse`, `forms.gle`) | Job 5: read a public form's questions; submit it only with direct submit on and the form allow-listed (off by default); build prefilled links | **Unofficial, undocumented** respondent routes, no version, no API key, no OAuth scope. The Google Forms API (`forms.get`, `responses.list`) is not used. Parsed against synthetic fixtures; not called live in this phase (an owner-run scan-only check exists). |
+| WhatsApp Cloud API typing indicators | Read receipt + "typing…" on each accepted message | Checked 2026-11-30: developers.facebook.com/docs/whatsapp/cloud-api/typing-indicators and …/cloud-api/guides/mark-message-as-read (one POST to `/<phone-id>/messages` with `status: read` and `typing_indicator: {type: text}`; dismissed on reply or after 25 s). Not called live in this phase. |
 | DuckDuckGo HTML search (`html.duckduckgo.com/html/`) | Job 2: free web search, no API key | Unofficial endpoint, no version; markup parsed conservatively. Not called live in this phase (tests and the simulator use a fake). |
 | Google OAuth 2.0 / OpenID Connect (plain `fetch`, no Google SDK) | "Connect Google": web-server flow with PKCE S256; identity scopes only in Phase 2 | Endpoints checked 2026-11-30: developers.google.com/identity/protocols/oauth2/web-server, developers.google.com/identity/openid-connect/openid-connect, accounts.google.com/.well-known/openid-configuration |
 | Claude API (`@anthropic-ai/sdk`) | Agent reasoning and tool calling; model `claude-sonnet-5-5` | SDK 1.14.0 |

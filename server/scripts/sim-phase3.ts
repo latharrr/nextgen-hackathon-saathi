@@ -41,7 +41,7 @@ export async function startPhase3Fakes(o: { store: Store; studentId: string; goo
     },
   };
   return {
-    extras, sheets, sheetsBase: fakeSheets.base, web,
+    extras, sheets, sheetsBase: fakeSheets.base, web, google: o.google,
     stop: () => {
       web.server.close();
       fakeSheets.server.closeAllConnections();
