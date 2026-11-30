@@ -192,3 +192,7 @@ Before writing the client I read the Gmail drafts.create / drafts.get / Draft / 
 - **The reply is not keyed `gmail_draft_reply:<approval id>`.** The confirmation already goes through the outbox as the decision job's reply, unique on (job_id, chunk_index), and a second tap on the same card is refused by decide_approval; a test shows a retried decision job sends the confirmation once. Adding the key would have needed a change to how the worker queues replies.
 - **Drafts off** registers only a `prepare_email_draft` stub that answers "Gmail drafts aren't turned on yet."; the create tool does not exist at all, and Google is not asked for the compose scope.
 - **Phase 2 change:** connecting no longer fails when the student unticks a scope; only the identity scopes are required, and the granted list is stored as Google returned it.
+
+## Follow-up: connect-link cap setting and a voice line (2026-11-30)
+
+The team asked for two changes. First, the daily connect-link cap is now the `CONNECT_LINKS_PER_DAY` setting (default 3). It was hard-coded in two places: "connect google" and the Gmail consent line. Both now read it from the Google config and still share one counter. Second, the Voice section gained one line: "Never comment on the time of day, sleep, or the hackathon unless the student brings it up." It stops the model riffing on the clock ("it's past 11 PM, go sleep"). Tests cover the default, the override, a refused third link from either tool, and the new prompt line.

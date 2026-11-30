@@ -43,7 +43,7 @@ export function simGoogle(env: Env, store: Store): GoogleDeps {
     }) as unknown as typeof fetch,
     cfg: {
       clientId: 'sim-client', clientSecret: 'sim-secret', redirectUri: 'https://saathi.example/api/oauth/google/callback', scopes: ['openid', 'email', 'profile'],
-      key: randomBytes(32), publicBaseUrl: (env.PUBLIC_BASE_URL ?? 'https://saathi.example').replace(/\/$/, ''), connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES,
+      key: randomBytes(32), publicBaseUrl: (env.PUBLIC_BASE_URL ?? 'https://saathi.example').replace(/\/$/, ''), connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES, connectLinksPerDay: env.CONNECT_LINKS_PER_DAY,
     },
   };
 }

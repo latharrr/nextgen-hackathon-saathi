@@ -24,7 +24,7 @@ export const FORBIDDEN_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly
 const IDENTITY = ['openid', 'https://www.googleapis.com/auth/userinfo.email'];
 export const hasScope = (t: { scopes: string[] } | null, scope: string) => !!t && t.scopes.includes(scope);
 
-export type GoogleCfg = { clientId: string; clientSecret: string; redirectUri: string; scopes: string[]; key: Buffer; publicBaseUrl: string; connectTtlMinutes: number };
+export type GoogleCfg = { clientId: string; clientSecret: string; redirectUri: string; scopes: string[]; key: Buffer; publicBaseUrl: string; connectTtlMinutes: number; connectLinksPerDay?: number };
 export type GoogleDeps = { cfg: GoogleCfg; db: Store; fetchImpl?: typeof fetch; endpoints?: typeof GOOGLE_ENDPOINTS };
 
 export const newVerifier = () => randomBytes(48).toString('base64url'); // 64 chars, within PKCE's 43-128

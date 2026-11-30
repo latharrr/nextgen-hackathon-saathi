@@ -13,7 +13,7 @@ import { alreadyLine, consentLine, createdLine, GLINES, missingFactLine, notSure
 import { checkEmailDraft, emailsIn, isSingleAddress, resolveRecipient, rowText, toLabel, type TrackerRow } from '../gmail/draftText.js';
 import { draftLink, draftsFolderLink } from '../gmail/links.js';
 import { rawMessage } from '../gmail/mime.js';
-import { issueConnectToken } from '../oauth/connectTokens.js';
+import { issueConnectToken, linksPerDay } from '../oauth/connectTokens.js';
 import { GMAIL_COMPOSE, hasScope } from '../oauth/google.js';
 import { aadFor, encrypt } from '../oauth/tokenCrypto.js';
 import { istDay } from '../queue/worker.js';
@@ -63,7 +63,8 @@ export function gmailDraftTools(d: GmailDraftsDeps): Tool[] {
 
   const consent = async (ctx: ToolCtx): Promise<R> => {
     if (!d.gmail) return { ok: false, data: null, error: 'google_not_configured: Google is not set up on this server yet' };
-    if (!(await ctx.db.bumpDailyCounter(istDay(), 'connect_link', ctx.studentId, 3))) return { ok: false, data: null, error: 'link limit reached for today (3)' };
+    const cap = linksPerDay(d.gmail.google.cfg);
+    if (!(await ctx.db.bumpDailyCounter(istDay(), 'connect_link', ctx.studentId, cap))) return { ok: false, data: null, error: `link limit reached for today (${cap})` };
     const t = await issueConnectToken(ctx.db, ctx.studentId, d.gmail.google.cfg.connectTtlMinutes);
     return fixed(consentLine(`${d.gmail.google.cfg.publicBaseUrl}/connect?t=${t}`), { status: 'needs_consent' });
   };

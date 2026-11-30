@@ -39,7 +39,7 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
     cfg: {
       clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!, redirectUri: env.GOOGLE_REDIRECT_URI!,
       scopes: [...env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), ...(env.GMAIL_DRAFTS_ENABLED ? [GMAIL_COMPOSE] : [])], key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
-      connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES,
+      connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES, connectLinksPerDay: env.CONNECT_LINKS_PER_DAY,
     },
   };
 }

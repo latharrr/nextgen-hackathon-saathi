@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import { istDay } from '../queue/worker.js';
-import { issueConnectToken } from '../oauth/connectTokens.js';
+import { issueConnectToken, linksPerDay } from '../oauth/connectTokens.js';
 import { disconnectGoogle, type GoogleDeps } from '../oauth/google.js';
 import type { Tool } from './registry.js';
 
-const LINKS_PER_DAY = 3;
 const notConfigured = { ok: false, data: null, error: 'google_not_configured: Google connect is not set up on this server yet' };
 
 /** google = null when the GOOGLE_* env is absent: the tools exist but answer "not configured". */
@@ -17,7 +16,8 @@ export function googleTools(google: GoogleDeps | null): Tool[] {
     input: z.object({}).strict(),
     run: async (ctx) => {
       if (!google) return notConfigured;
-      if (!(await ctx.db.bumpDailyCounter(istDay(), 'connect_link', ctx.studentId, LINKS_PER_DAY))) return { ok: false, data: null, error: 'link limit reached for today (3)' };
+      const cap = linksPerDay(google.cfg);
+      if (!(await ctx.db.bumpDailyCounter(istDay(), 'connect_link', ctx.studentId, cap))) return { ok: false, data: null, error: `link limit reached for today (${cap})` };
       const t = await issueConnectToken(ctx.db, ctx.studentId, google.cfg.connectTtlMinutes);
       return { ok: true, data: { link: `${google.cfg.publicBaseUrl}/connect?t=${t}`, expiresInMinutes: google.cfg.connectTtlMinutes } };
     },

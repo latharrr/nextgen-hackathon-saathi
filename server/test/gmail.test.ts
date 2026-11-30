@@ -23,7 +23,7 @@ const NOW = new Date('2026-11-30T18:00:00+05:30');
 const TRACKER = '1GMAILtrackerMock0000000000000000000000Ab';
 const FACTS = { name_preferred: 'Asha Rao', branch: 'CSE', cgpa: '8.4' };
 
-async function setup(o: { env?: Record<string, string>; scopes?: string[]; email?: string | null } = {}) {
+async function setup(o: { env?: Record<string, string>; scopes?: string[]; email?: string | null; linksPerDay?: number } = {}) {
   const gmail = new FakeGmail();
   const sheets = new FakeSheets();
   sheets.addBook(TRACKER, 'Applications Tracker (MOCK)', {
@@ -41,7 +41,7 @@ async function setup(o: { env?: Record<string, string>; scopes?: string[]; email
     db: s,
     fetchImpl: (async (u: string) => (String(u).endsWith('/token') ? new Response(JSON.stringify({ access_token: 'ya29.refreshed-xxxxxxxx', expires_in: 3599 }), { status: 200 }) : new Response('', { status: 404 }))) as unknown as typeof fetch,
     endpoints: { auth: 'https://g.fake/auth', token: 'https://g.fake/token', revoke: 'https://g.fake/revoke' },
-    cfg: { clientId: 'c', clientSecret: 's', redirectUri: 'https://x/cb', scopes: ['openid', 'email', SHEETS_SCOPE, GMAIL_COMPOSE], key, publicBaseUrl: 'https://saathi.example', connectTtlMinutes: 15 },
+    cfg: { clientId: 'c', clientSecret: 's', redirectUri: 'https://x/cb', scopes: ['openid', 'email', SHEETS_SCOPE, GMAIL_COMPOSE], key, publicBaseUrl: 'https://saathi.example', connectTtlMinutes: 15, connectLinksPerDay: o.linksPerDay },
   });
   const h = await harness({
     env: { GMAIL_DRAFTS_ENABLED: 'true', REMINDER_QUIET_HOURS: 'off', ...o.env },
@@ -421,6 +421,22 @@ describe('scopes and consent', () => {
     expect(r.body).toMatch(/^I need your OK to create drafts in Gmail\. It only lets me write drafts, never send\. Tap to allow: https:\/\/saathi\.example\/connect\?t=[\w-]+$/);
     expect(t.h.store.approvals).toHaveLength(0);
     expect(t.creates()).toHaveLength(0);
+  });
+  it('CONNECT_LINKS_PER_DAY: defaults to 3 and reaches the Google config', () => {
+    const g = { GOOGLE_CLIENT_ID: 'c', GOOGLE_CLIENT_SECRET: 's', GOOGLE_REDIRECT_URI: 'https://x/cb', TOKEN_ENC_KEY: randomBytes(32).toString('base64'), PUBLIC_BASE_URL: 'https://saathi.example' };
+    expect(makeGoogle(testEnv(g), null as never)!.cfg.connectLinksPerDay).toBe(3);
+    expect(makeGoogle(testEnv({ ...g, CONNECT_LINKS_PER_DAY: '5' }), null as never)!.cfg.connectLinksPerDay).toBe(5);
+    expect(() => testEnv({ CONNECT_LINKS_PER_DAY: '0' })).toThrow(/CONNECT_LINKS_PER_DAY/);
+  });
+  it('the connect-link cap is shared by "connect google" and the Gmail consent line, and follows the config', async () => {
+    const t = await setup({ scopes: ['openid', SHEETS_SCOPE], linksPerDay: 2 });
+    expect((await t.say('connect google')).body).toMatch(/\/connect\?t=/);
+    expect((await t.say('draft email row 3')).body).toMatch(/^I need your OK to create drafts in Gmail\..*\/connect\?t=/);
+    // third link of the day: refused by both tools, no token issued
+    const tokens = t.h.store.connectTokens.size;
+    expect((await t.say('draft email row 3')).body).not.toMatch(/\/connect\?t=/);
+    expect((await t.say('connect google')).body).not.toMatch(/\/connect\?t=/);
+    expect(t.h.store.connectTokens.size).toBe(tokens);
   });
   it('a 403 for scope at create time maps to the consent line', async () => {
     const t = await setup();

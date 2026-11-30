@@ -193,6 +193,7 @@ Google connect is optional. It stays off, with a log line, unless `GOOGLE_CLIENT
 - `TOKEN_ENC_KEY` must decode to exactly 32 bytes: `openssl rand -base64 32`. Never put it in chat or git.
 - `GOOGLE_SCOPES` defaults to `openid email profile https://www.googleapis.com/auth/spreadsheets` (Phase 3 adds Sheets).
 - `CONNECT_LINK_TTL_MINUTES` defaults to 15.
+- `CONNECT_LINKS_PER_DAY` defaults to 3: connect links per student per IST day, shared by "connect google" and the Gmail consent line.
 
 When Google is off, its tools (including the Sheets tools) answer "not configured" without any network call, and `/api/oauth/*` returns 404.
 

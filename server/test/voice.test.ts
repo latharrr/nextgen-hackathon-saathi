@@ -70,6 +70,10 @@ describe('voice: the prompt', () => {
     expect(prompt).toMatch(/Facts, links, numbers, dates and deadlines stay exact and are never joked about/);
     expect(prompt).toMatch(/No emojis unless the student uses them/);
   });
+  it('tells the model not to riff on the clock, sleep or the hackathon (inside the Voice section)', () => {
+    const voice = prompt.slice(prompt.indexOf('Voice:'), prompt.indexOf('Rules:'));
+    expect(voice).toContain('- Never comment on the time of day, sleep, or the hackathon unless the student brings it up.');
+  });
   it('keeps every rule section and its key rules', () => {
     for (const s of [
       'Never invent facts about the student.',

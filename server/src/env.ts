@@ -67,6 +67,7 @@ const schema = z
     GOOGLE_SCOPES: z.string().default('openid email profile https://www.googleapis.com/auth/spreadsheets'),
     TOKEN_ENC_KEY: opt,
     CONNECT_LINK_TTL_MINUTES: int(15),
+    CONNECT_LINKS_PER_DAY: int(3),
 
     // Phase 3: research (free DuckDuckGo HTML endpoint, no API key) and Google Sheets
     SEARCH_PROVIDER: z.enum(['duckduckgo']).default('duckduckgo'),
