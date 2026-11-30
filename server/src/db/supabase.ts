@@ -3,12 +3,14 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
 const toBytea = (b: Buffer) => `\\x${b.toString('hex')}`;
 const fromBytea = (s: string | null) => (s ? Buffer.from(s.replace(/^\\x/, ''), 'hex') : null);
+const REMINDER_COLS = 'id, student_id, title, due_at, source, source_ref, status, created_at';
+const SEND_COLS = 'id, reminder_id, lead_minutes, send_at, state, reason, attempts, claimed_at, retry_at, sent_at';
 const FORM_COLS = 'alias, form_public_id, title, response_sheet_id, response_sheet_name, updated_at';
 const SUB_COLS = 'id, student_id, approval_id, job_id, form_public_id, fingerprint, answers_hash, status, confirmation_text, verified_row, response_rows_before, answers_enc, answers_expires_at, created_at';
 const APPROVAL_COLS = 'id, student_id, tool, action, target, canonical_payload, payload_hash, status, kind, expires_at, created_at, supersedes_id, decision, edit_state, edit_text';
@@ -188,7 +190,11 @@ export class SupabaseStore implements Store {
   }
 
   async enqueueOutbox(rows: OutboxInsert[]) {
-    must(await this.db.from('outbox').upsert(rows, { onConflict: 'job_id,chunk_index', ignoreDuplicates: true }), 'enqueueOutbox');
+    const keyed = rows.filter((r) => r.idempotency_key);
+    const plain = rows.filter((r) => !r.idempotency_key);
+    if (plain.length) must(await this.db.from('outbox').upsert(plain, { onConflict: 'job_id,chunk_index', ignoreDuplicates: true }), 'enqueueOutbox');
+    // reminder rows have no job: on conflict (idempotency_key) do nothing
+    if (keyed.length) must(await this.db.from('outbox').upsert(keyed, { onConflict: 'idempotency_key', ignoreDuplicates: true }), 'enqueueOutbox keyed');
   }
   async claimOutbox(leaseSeconds: number) {
     const rows = await this.rpc<OutboxRow[]>('claim_outbox', { p_lease_seconds: leaseSeconds });
@@ -343,5 +349,59 @@ export class SupabaseStore implements Store {
   }
   async clearFormReview(studentId: string, publicId: string) {
     must(await this.db.from('form_reviews').delete().eq('student_id', studentId).eq('form_public_id', publicId), 'clearFormReview');
+  }
+
+  async createReminder(studentId: string, r: Pick<ReminderRow, 'title' | 'due_at' | 'source' | 'source_ref'>, sends: { lead_minutes: number; send_at: string }[]) {
+    const find = async () =>
+      r.source_ref
+        ? (must(await this.db.from('reminders').select('id').eq('student_id', studentId).eq('source', r.source).eq('source_ref', r.source_ref).eq('due_at', r.due_at).maybeSingle(), 'createReminder find') as { id: string } | null)
+        : null;
+    const existing = await find();
+    if (existing) return { id: existing.id, created: false };
+    const ins = await this.db.from('reminders').insert({ student_id: studentId, ...r }).select('id').single();
+    if (ins.error?.code === '23505') return { id: (await find())!.id, created: false }; // a concurrent rescan won
+    const id = (must(ins as Res<{ id: string }>, 'createReminder') as { id: string }).id;
+    if (sends.length) must(await this.db.from('reminder_sends').upsert(sends.map((s) => ({ reminder_id: id, ...s })), { onConflict: 'reminder_id,lead_minutes', ignoreDuplicates: true }), 'createReminder sends');
+    return { id, created: true };
+  }
+  async listReminders(studentId: string) {
+    return must(await this.db.from('reminders').select(`${REMINDER_COLS}, sends:reminder_sends(${SEND_COLS})`).eq('student_id', studentId).eq('status', 'active').order('due_at'), 'listReminders') as (ReminderRow & { sends: SendRow[] })[];
+  }
+  async countActiveReminders(studentId: string) {
+    const r = await this.db.from('reminders').select('id', { count: 'exact', head: true }).eq('student_id', studentId).eq('status', 'active');
+    if (r.error) throw new Error(`countActiveReminders: ${r.error.message}`);
+    return r.count ?? 0;
+  }
+  async cancelReminder(studentId: string, id: string) {
+    return (must(await this.db.from('reminders').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', id).eq('student_id', studentId).eq('status', 'active').select('id'), 'cancelReminder') as unknown[]).length > 0;
+  }
+  async getReminder(id: string) {
+    return must(await this.db.from('reminders').select(REMINDER_COLS).eq('id', id).maybeSingle(), 'getReminder') as ReminderRow | null;
+  }
+  async claimDueSends(limit: number, _now: Date) {
+    return this.rpc<SendRow[]>('claim_due_reminder_sends', { p_limit: limit });
+  }
+  async markSendResult(sendId: string, patch: Partial<Pick<SendRow, 'state' | 'reason' | 'attempts' | 'retry_at' | 'sent_at'>>) {
+    must(await this.db.from('reminder_sends').update(patch).eq('id', sendId), 'markSendResult');
+  }
+  async saveDeadlineScan(studentId: string, candidates: ScanCandidate[], expiresAt: string) {
+    return (must(await this.db.from('deadline_scans').insert({ student_id: studentId, candidates, expires_at: expiresAt }).select('id').single(), 'saveDeadlineScan') as { id: string }).id;
+  }
+  async latestOpenDeadlineScan(studentId: string, now: Date) {
+    const r = must(await this.db.from('deadline_scans').select('id, student_id, candidates, offer_open, expires_at').eq('student_id', studentId).order('created_at', { ascending: false }).limit(1).maybeSingle(), 'latestOpenDeadlineScan') as DeadlineScan | null;
+    return r && r.offer_open && Date.parse(r.expires_at) > now.getTime() ? r : null;
+  }
+  async closeDeadlineScan(id: string, studentId: string) {
+    must(await this.db.from('deadline_scans').update({ offer_open: false }).eq('id', id).eq('student_id', studentId), 'closeDeadlineScan');
+  }
+  async setRemindersOptedOut(studentId: string, optedOut: boolean) {
+    must(await this.db.from('students').update({ reminders_opted_out: optedOut }).eq('id', studentId), 'setRemindersOptedOut');
+  }
+  async remindersOptedOut(studentId: string) {
+    return !!(must(await this.db.from('students').select('reminders_opted_out').eq('id', studentId).maybeSingle(), 'remindersOptedOut') as { reminders_opted_out: boolean } | null)?.reminders_opted_out;
+  }
+  async lastInboundAt(studentId: string) {
+    const r = must(await this.db.from('messages').select('at').eq('student_id', studentId).eq('direction', 'in').order('at', { ascending: false }).limit(1).maybeSingle(), 'lastInboundAt') as { at: string } | null;
+    return r?.at ?? null;
   }
 }

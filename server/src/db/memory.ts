@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -302,6 +302,7 @@ export class MemoryStore implements Store {
   async enqueueOutbox(rows: OutboxInsert[]) {
     for (const r of rows) {
       if (r.job_id !== null && this.outbox.some((o) => o.job_id === r.job_id && o.chunk_index === r.chunk_index)) continue;
+      if (r.idempotency_key && this.outbox.some((o) => o.idempotency_key === r.idempotency_key)) continue; // on conflict do nothing
       this.outbox.push({ ...r, id: randomUUID(), status: 'queued', attempts: 0, wa_message_id: null, available_at: now(), lease_expires_at: null, last_error: null, created_at: now() });
     }
   }
@@ -503,5 +504,78 @@ export class MemoryStore implements Store {
   }
   async clearFormReview(studentId: string, publicId: string) {
     this.formReviews.delete(`${studentId}:${publicId}`);
+  }
+
+  reminders: ReminderRow[] = [];
+  sends: SendRow[] = [];
+  scans: (DeadlineScan & { created: number })[] = [];
+  optedOut = new Set<string>();
+  async createReminder(studentId: string, r: Pick<ReminderRow, 'title' | 'due_at' | 'source' | 'source_ref'>, sends: { lead_minutes: number; send_at: string }[]) {
+    const existing = r.source_ref ? this.reminders.find((x) => x.student_id === studentId && x.source === r.source && x.source_ref === r.source_ref && x.due_at === r.due_at) : undefined;
+    if (existing) return { id: existing.id, created: false };
+    const row: ReminderRow = { id: randomUUID(), student_id: studentId, status: 'active', created_at: new Date().toISOString(), ...r };
+    this.reminders.push(row);
+    for (const s of sends) {
+      if (this.sends.some((x) => x.reminder_id === row.id && x.lead_minutes === s.lead_minutes)) continue; // unique (reminder_id, lead_minutes)
+      this.sends.push({ id: randomUUID(), reminder_id: row.id, lead_minutes: s.lead_minutes, send_at: s.send_at, state: 'pending', reason: null, attempts: 0, claimed_at: null, retry_at: null, sent_at: null });
+    }
+    return { id: row.id, created: true };
+  }
+  async listReminders(studentId: string) {
+    return this.reminders
+      .filter((r) => r.student_id === studentId && r.status === 'active')
+      .sort((a, b) => a.due_at.localeCompare(b.due_at))
+      .map((r) => ({ ...r, sends: this.sends.filter((s) => s.reminder_id === r.id).map((s) => ({ ...s })) }));
+  }
+  async countActiveReminders(studentId: string) {
+    return this.reminders.filter((r) => r.student_id === studentId && r.status === 'active').length;
+  }
+  async cancelReminder(studentId: string, id: string) {
+    const r = this.reminders.find((x) => x.id === id && x.student_id === studentId && x.status === 'active');
+    if (r) r.status = 'cancelled';
+    return !!r;
+  }
+  async getReminder(id: string) {
+    const r = this.reminders.find((x) => x.id === id);
+    return r ? { ...r } : null;
+  }
+  async claimDueSends(limit: number, now: Date) {
+    const t = now.getTime();
+    const due = this.sends
+      .filter((s) => (s.state === 'pending' && Date.parse(s.retry_at ?? s.send_at) <= t) || (s.state === 'claimed' && Date.parse(s.claimed_at!) < t - 5 * 60_000))
+      .sort((a, b) => a.send_at.localeCompare(b.send_at))
+      .slice(0, Math.max(0, limit));
+    for (const s of due) Object.assign(s, { state: 'claimed', claimed_at: now.toISOString() });
+    return due.map((s) => ({ ...s }));
+  }
+  async markSendResult(sendId: string, patch: Partial<Pick<SendRow, 'state' | 'reason' | 'attempts' | 'retry_at' | 'sent_at'>>) {
+    const s = this.sends.find((x) => x.id === sendId);
+    if (s) Object.assign(s, patch);
+  }
+  async saveDeadlineScan(studentId: string, candidates: ScanCandidate[], expiresAt: string) {
+    const id = randomUUID();
+    this.scans.push({ id, student_id: studentId, candidates: structuredClone(candidates), offer_open: true, expires_at: expiresAt, created: this.scans.length });
+    return id;
+  }
+  async latestOpenDeadlineScan(studentId: string, now: Date) {
+    const s = this.scans.filter((x) => x.student_id === studentId).sort((a, b) => b.created - a.created)[0];
+    if (!s || !s.offer_open || Date.parse(s.expires_at) <= now.getTime()) return null;
+    const { created: _c, ...rest } = s;
+    return structuredClone(rest);
+  }
+  async closeDeadlineScan(id: string, studentId: string) {
+    const s = this.scans.find((x) => x.id === id && x.student_id === studentId);
+    if (s) s.offer_open = false;
+  }
+  async setRemindersOptedOut(studentId: string, optedOut: boolean) {
+    if (optedOut) this.optedOut.add(studentId);
+    else this.optedOut.delete(studentId);
+  }
+  async remindersOptedOut(studentId: string) {
+    return this.optedOut.has(studentId);
+  }
+  async lastInboundAt(studentId: string) {
+    const ins = this.messages.filter((m) => m.student_id === studentId && m.direction === 'in').map((m) => m.at ?? '').sort();
+    return ins[ins.length - 1] ?? null;
   }
 }

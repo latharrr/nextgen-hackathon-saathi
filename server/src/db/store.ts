@@ -29,6 +29,8 @@ export type OutboxInsert = {
   body?: string | null;
   template_name?: string | null;
   template_params?: string[] | CardButtons | null; // interactive cards reuse this jsonb column
+  /** Rows with no job (reminders): reminder:<send id>. A second insert with the same key is dropped. */
+  idempotency_key?: string | null;
 };
 export type OutboxRow = OutboxInsert & { id: string; status: OutboxStatus; attempts: number; wa_message_id: string | null };
 export type OutboxPatch = Partial<Pick<OutboxRow, 'status' | 'wa_message_id'>> & { last_error?: string | null; retry_in_seconds?: number };
@@ -125,6 +127,11 @@ export type SubmissionInsert = Pick<FormSubmission, 'approval_id' | 'job_id' | '
   Partial<Pick<FormSubmission, 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
 export type SubmissionPatch = Partial<Pick<FormSubmission, 'status' | 'confirmation_text' | 'verified_row' | 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
 export type FormReview = { fingerprint: string; answers_hash: string; answers_enc: Buffer | null; job_id: number };
+export type ReminderRow = { id: string; student_id: string; title: string; due_at: string; source: 'tracker' | 'manual'; source_ref: string | null; status: 'active' | 'done' | 'cancelled'; created_at: string };
+export type SendState = 'pending' | 'claimed' | 'sent' | 'skipped' | 'failed';
+export type SendRow = { id: string; reminder_id: string; lead_minutes: number; send_at: string; state: SendState; reason: string | null; attempts: number; claimed_at: string | null; retry_at: string | null; sent_at: string | null };
+export type ScanCandidate = { title: string; due_at: string; row: number; flags: string[]; source_ref: string };
+export type DeadlineScan = { id: string; student_id: string; candidates: ScanCandidate[]; offer_open: boolean; expires_at: string };
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
 export interface Store {
@@ -240,6 +247,24 @@ export interface Store {
   saveFormReview(studentId: string, publicId: string, r: FormReview): Promise<void>;
   getFormReview(studentId: string, publicId: string): Promise<FormReview | null>;
   clearFormReview(studentId: string, publicId: string): Promise<void>;
+  // reminders (Phase 5). Reminders only ever message the student themselves.
+  /** Idempotent on (student, source, source_ref, due_at) for tracker reminders: a rescan returns the existing id. */
+  createReminder(studentId: string, r: Pick<ReminderRow, 'title' | 'due_at' | 'source' | 'source_ref'>, sends: { lead_minutes: number; send_at: string }[]): Promise<{ id: string; created: boolean }>;
+  listReminders(studentId: string): Promise<(ReminderRow & { sends: SendRow[] })[]>; // active, soonest first
+  countActiveReminders(studentId: string): Promise<number>;
+  cancelReminder(studentId: string, id: string): Promise<boolean>;
+  /** Scheduler only (system scope): the reminder a claimed send belongs to. */
+  getReminder(id: string): Promise<ReminderRow | null>;
+  /** Atomically claim due pending sends and sends a crashed worker left claimed > 5 min. `now` is the memory store's clock; Postgres uses now(). */
+  claimDueSends(limit: number, now: Date): Promise<SendRow[]>;
+  markSendResult(sendId: string, patch: Partial<Pick<SendRow, 'state' | 'reason' | 'attempts' | 'retry_at' | 'sent_at'>>): Promise<void>;
+  saveDeadlineScan(studentId: string, candidates: ScanCandidate[], expiresAt: string): Promise<string>;
+  latestOpenDeadlineScan(studentId: string, now: Date): Promise<DeadlineScan | null>;
+  closeDeadlineScan(id: string, studentId: string): Promise<void>;
+  setRemindersOptedOut(studentId: string, optedOut: boolean): Promise<void>;
+  remindersOptedOut(studentId: string): Promise<boolean>;
+  /** When the student last wrote to Saathi (the 24-hour customer service window). */
+  lastInboundAt(studentId: string): Promise<string | null>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }
