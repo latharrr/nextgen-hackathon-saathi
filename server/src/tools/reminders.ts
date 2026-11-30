@@ -19,7 +19,7 @@ export type RemindersDeps = { sheets: SheetsDeps | null; leads: number[]; quiet:
 type R = ToolResult;
 
 const OFFER_MINUTES = 30;
-export const YES_REMIND = /^\s*yes,?\s+remind\s+me\s*[.!]?\s*$/i;
+const YES_REMIND = /^\s*yes,?\s+remind\s+me\s*[.!]?\s*$/i;
 const fixed = (reply: string, data: unknown = null): R => ({ ok: true, data, reply, endTurn: true });
 /** Audit rows: counts and outcomes only, never reminder titles. */
 const audit = (input: unknown, r: R) => {

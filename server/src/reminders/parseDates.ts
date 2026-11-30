@@ -6,7 +6,7 @@
  * "3/12/2026" and "03-12-2026" (day first), "3/12", "today", "tomorrow", weekday names and "next <weekday>",
  * "in N minutes|hours|days"; times "5 PM", "5pm", "5:30 pm", "17:00", optional "at"; a leading "on" or "by".
  */
-export const IST_OFFSET_MIN = 330;
+const IST_OFFSET_MIN = 330;
 export type Parsed = { kind: 'ok'; at: Date; flags: { time_assumed?: true; year_assumed?: true } } | { kind: 'ambiguous' };
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
