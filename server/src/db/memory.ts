@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -578,4 +578,35 @@ export class MemoryStore implements Store {
     const ins = this.messages.filter((m) => m.student_id === studentId && m.direction === 'in').map((m) => m.at ?? '').sort();
     return ins[ins.length - 1] ?? null;
   }
+
+  emailDrafts: EmailDraftRow[] = [];
+  async beginEmailDraft(studentId: string, d: EmailDraftInsert) {
+    const existing = this.emailDrafts.find((x) => x.idempotency_key === d.idempotency_key);
+    if (existing) return { row: { ...existing }, created: false }; // on conflict (idempotency_key) do nothing
+    const row: EmailDraftRow = { id: randomUUID(), student_id: studentId, state: 'creating', gmail_draft_id: null, gmail_message_id: null, created_at: new Date().toISOString(), ...d };
+    this.emailDrafts.push(row);
+    return { row: { ...row }, created: true };
+  }
+  private draftPatch(id: string, studentId: string, p: Partial<EmailDraftRow>) {
+    const r = this.emailDrafts.find((x) => x.id === id && x.student_id === studentId);
+    if (r) Object.assign(r, p);
+  }
+  async markEmailDraftCreated(id: string, studentId: string, ids: { gmail_draft_id: string; gmail_message_id: string }) {
+    this.draftPatch(id, studentId, { state: 'created', lease_until: null, ...ids });
+  }
+  async markEmailDraftNeedsCheck(id: string, studentId: string) {
+    this.draftPatch(id, studentId, { state: 'needs_check', lease_until: null });
+  }
+  async markEmailDraftFailed(id: string, studentId: string) {
+    this.draftPatch(id, studentId, { state: 'failed', lease_until: null });
+  }
+  async findCreatedDraftByHash(studentId: string, contentHash: string) {
+    const r = this.emailDrafts.find((x) => x.student_id === studentId && x.content_hash === contentHash && x.state === 'created');
+    return r ? { ...r } : null;
+  }
+  async countDraftsToday(studentId: string, now: Date) {
+    const day = istDayOf(now);
+    return this.emailDrafts.filter((x) => x.student_id === studentId && x.state !== 'failed' && istDayOf(new Date(x.created_at)) === day).length;
+  }
 }
+const istDayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);

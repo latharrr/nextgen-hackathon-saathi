@@ -3,12 +3,13 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
 const toBytea = (b: Buffer) => `\\x${b.toString('hex')}`;
 const fromBytea = (s: string | null) => (s ? Buffer.from(s.replace(/^\\x/, ''), 'hex') : null);
+const DRAFT_COLS = 'id, student_id, approval_id, idempotency_key, content_hash, to_email, subject, body_enc, state, gmail_draft_id, gmail_message_id, lease_until, created_at';
 const REMINDER_COLS = 'id, student_id, title, due_at, source, source_ref, status, created_at';
 const SEND_COLS = 'id, reminder_id, lead_minutes, send_at, state, reason, attempts, claimed_at, retry_at, sent_at';
 const FORM_COLS = 'alias, form_public_id, title, response_sheet_id, response_sheet_name, updated_at';
@@ -403,5 +404,37 @@ export class SupabaseStore implements Store {
   async lastInboundAt(studentId: string) {
     const r = must(await this.db.from('messages').select('at').eq('student_id', studentId).eq('direction', 'in').order('at', { ascending: false }).limit(1).maybeSingle(), 'lastInboundAt') as { at: string } | null;
     return r?.at ?? null;
+  }
+
+  private draftOut = (r: Record<string, unknown>): EmailDraftRow => ({ ...(r as unknown as EmailDraftRow), body_enc: fromBytea(r.body_enc as string)! });
+  async beginEmailDraft(studentId: string, d: EmailDraftInsert) {
+    const ins = must(await this.db.from('email_drafts').upsert({ ...d, student_id: studentId, body_enc: toBytea(d.body_enc) }, { onConflict: 'idempotency_key', ignoreDuplicates: true }).select('id'), 'beginEmailDraft') as { id: string }[];
+    const row = must(await this.db.from('email_drafts').select(DRAFT_COLS).eq('idempotency_key', d.idempotency_key).eq('student_id', studentId).single(), 'beginEmailDraft read') as Record<string, unknown>;
+    return { row: this.draftOut(row), created: ins.length > 0 };
+  }
+  private async draftPatch(id: string, studentId: string, p: Record<string, unknown>, what: string) {
+    must(await this.db.from('email_drafts').update({ ...p, updated_at: new Date().toISOString() }).eq('id', id).eq('student_id', studentId), what);
+  }
+  async markEmailDraftCreated(id: string, studentId: string, ids: { gmail_draft_id: string; gmail_message_id: string }) {
+    await this.draftPatch(id, studentId, { state: 'created', lease_until: null, ...ids }, 'markEmailDraftCreated');
+  }
+  async markEmailDraftNeedsCheck(id: string, studentId: string) {
+    await this.draftPatch(id, studentId, { state: 'needs_check', lease_until: null }, 'markEmailDraftNeedsCheck');
+  }
+  async markEmailDraftFailed(id: string, studentId: string) {
+    await this.draftPatch(id, studentId, { state: 'failed', lease_until: null }, 'markEmailDraftFailed');
+  }
+  async findCreatedDraftByHash(studentId: string, contentHash: string) {
+    const r = must(await this.db.from('email_drafts').select(DRAFT_COLS).eq('student_id', studentId).eq('content_hash', contentHash).eq('state', 'created').order('created_at', { ascending: false }).limit(1).maybeSingle(), 'findCreatedDraftByHash') as Record<string, unknown> | null;
+    return r ? this.draftOut(r) : null;
+  }
+  async countDraftsToday(studentId: string, now: Date) {
+    // the IST calendar day of `now`: midnight IST is 18:30 UTC the day before
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+    const start = new Date(`${day}T00:00:00+05:30`).toISOString();
+    const end = new Date(Date.parse(start) + 86_400_000).toISOString();
+    const r = await this.db.from('email_drafts').select('id', { count: 'exact', head: true }).eq('student_id', studentId).neq('state', 'failed').gte('created_at', start).lt('created_at', end);
+    if (r.error) throw new Error(`countDraftsToday: ${r.error.message}`);
+    return r.count ?? 0;
   }
 }

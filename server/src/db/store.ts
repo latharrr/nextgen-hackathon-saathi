@@ -132,6 +132,12 @@ export type SendState = 'pending' | 'claimed' | 'sent' | 'skipped' | 'failed';
 export type SendRow = { id: string; reminder_id: string; lead_minutes: number; send_at: string; state: SendState; reason: string | null; attempts: number; claimed_at: string | null; retry_at: string | null; sent_at: string | null };
 export type ScanCandidate = { title: string; due_at: string; row: number; flags: string[]; source_ref: string };
 export type DeadlineScan = { id: string; student_id: string; candidates: ScanCandidate[]; offer_open: boolean; expires_at: string };
+export type EmailDraftState = 'creating' | 'created' | 'needs_check' | 'failed';
+export type EmailDraftRow = {
+  id: string; student_id: string; approval_id: string; idempotency_key: string; content_hash: string; to_email: string | null; subject: string;
+  body_enc: Buffer; state: EmailDraftState; gmail_draft_id: string | null; gmail_message_id: string | null; lease_until: string | null; created_at: string;
+};
+export type EmailDraftInsert = Pick<EmailDraftRow, 'approval_id' | 'idempotency_key' | 'content_hash' | 'to_email' | 'subject' | 'body_enc' | 'lease_until'>;
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
 export interface Store {
@@ -265,6 +271,15 @@ export interface Store {
   remindersOptedOut(studentId: string): Promise<boolean>;
   /** When the student last wrote to Saathi (the 24-hour customer service window). */
   lastInboundAt(studentId: string): Promise<string | null>;
+  // Gmail drafts (Phase 6)
+  /** Insert a 'creating' row for this key, or return the row that already exists (created=false). */
+  beginEmailDraft(studentId: string, d: EmailDraftInsert): Promise<{ row: EmailDraftRow; created: boolean }>;
+  markEmailDraftCreated(id: string, studentId: string, ids: { gmail_draft_id: string; gmail_message_id: string }): Promise<void>;
+  markEmailDraftNeedsCheck(id: string, studentId: string): Promise<void>;
+  markEmailDraftFailed(id: string, studentId: string): Promise<void>;
+  findCreatedDraftByHash(studentId: string, contentHash: string): Promise<EmailDraftRow | null>;
+  /** Rows started today (IST calendar day of `now`) in any state except failed. */
+  countDraftsToday(studentId: string, now: Date): Promise<number>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }
