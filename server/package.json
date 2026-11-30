@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.check.json",
     "simulate": "tsx scripts/simulate.ts",
     "seed-codes": "tsx scripts/seed-codes.ts",
-    "check:config": "tsx scripts/check-config.ts"
+    "check:config": "tsx scripts/check-config.ts",
+    "check:db": "tsx scripts/check-db.ts"
   },
   "license": "ISC",
   "type": "module",
@@ -25,6 +26,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

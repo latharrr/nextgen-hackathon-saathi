@@ -80,6 +80,26 @@ The migration also locks the database down:
 
 The server uses the service role, which bypasses RLS. Isolation therefore comes from the store layer: every student-scoped call takes a mandatory `studentId`.
 
+### Database check (dev project only)
+
+```bash
+# Supabase dashboard -> Connect -> direct connection string (the DEV project)
+DATABASE_URL='postgresql://postgres:<pw>@db.<ref>.supabase.co:5432/postgres' \
+  npm run check:db -- --yes-this-is-dev --migrate
+```
+
+The check applies any migrations not yet applied. It then runs these against real Postgres:
+- `claim_next_job` with 10 concurrent connections (only the oldest job per phone, nothing while a phone holds a lease)
+- lease expiry and fencing (a reclaim works; the old worker can no longer finish or extend)
+- dead-job sweep
+- `redeem_signup_code` and `register_with_code` races (no over-redeem; an existing phone never burns a code)
+- `anon` / `authenticated` denied on tables and functions
+- a service-role positive control
+
+It prints PASS / FAIL / NOT RUN for each check and deletes its test rows afterwards. If real jobs are queued, the claim checks report NOT RUN rather than risk claiming them.
+
+To try it on a throwaway local Postgres, add `--bootstrap-local-roles`. This creates Supabase-like `anon`/`authenticated`/`service_role` roles.
+
 ### Signup codes
 
 ```bash
@@ -178,6 +198,8 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | pino | Logging with redaction | 10.4.0 |
 | Next.js, React | Web shell | 16.4.6, 19.3.1 |
 | TypeScript, tsx, vitest, @types/node | Build, dev and tests | 7.0.2, 4.23.15, 5.1.2, 26.6.11 |
+| pg, @types/pg (dev only) | Postgres driver for `npm run check:db` | 8.23.1, 8.23.1 |
+| Docker, postgres:18-alpine image (dev only) | Throwaway local Postgres for running `check:db` | Docker 29.7.2, PostgreSQL 18.6 |
 | Node.js | Runtime | 20.12+ (VPS: 22; built locally on 26.13.1) |
 | nginx (existing on the VPS) | Reverse proxy and TLS | VPS version, unchanged |
 | pm2 | Process manager | VPS version |
