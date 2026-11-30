@@ -140,6 +140,27 @@ exports[`tool schemas > every tool schema is a plain object schema > bundle 1`] 
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > cancel_reminder 1`] = `
+{
+  "description": "Cancel one of the student's reminders by id or by (part of) its title. If several match, Saathi asks which.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "id_or_title": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "id_or_title",
+    ],
+    "type": "object",
+  },
+  "name": "cancel_reminder",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > connect_google 1`] = `
 {
   "description": "Make a short-lived, single-use link where the student can connect their Google account. Send them the link exactly as returned.",
@@ -149,6 +170,69 @@ exports[`tool schemas > every tool schema is a plain object schema > connect_goo
     "type": "object",
   },
   "name": "connect_google",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > create_reminder 1`] = `
+{
+  "description": "Create one reminder from what the student asked ("remind me to submit the Acme form on Dec 3 at 5 PM", "... in 2 minutes"). Pass the exact time words in when_text; the server parses them in IST and never guesses.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string",
+      },
+      "when_text": {
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "title",
+      "when_text",
+    ],
+    "type": "object",
+  },
+  "name": "create_reminder",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > create_reminders 1`] = `
+{
+  "description": "Create reminders for the deadlines from the last tracker scan. Call it only when the student has just said 'yes remind me'. The server checks that and uses its own scan; candidates (optional) may only narrow it to some rows.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "candidates": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "due_at": {
+              "maxLength": 40,
+              "type": "string",
+            },
+            "row": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+          "required": [
+            "row",
+            "due_at",
+          ],
+          "type": "object",
+        },
+        "maxItems": 50,
+        "type": "array",
+      },
+    },
+    "type": "object",
+  },
+  "name": "create_reminders",
 }
 `;
 
@@ -416,6 +500,18 @@ exports[`tool schemas > every tool schema is a plain object schema > google_disc
     "type": "object",
   },
   "name": "google_disconnect",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > list_reminders 1`] = `
+{
+  "description": "The student's active reminders with their IST times.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object",
+  },
+  "name": "list_reminders",
 }
 `;
 
@@ -821,6 +917,43 @@ exports[`tool schemas > every tool schema is a plain object schema > scan_form 1
     "type": "object",
   },
   "name": "scan_form",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > scan_tracker_deadlines 1`] = `
+{
+  "description": "Find deadlines in the student's remembered tracker sheet (alias 'tracker' unless they name another). Saathi replies with the list and offers reminders itself.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "alias": {
+        "maxLength": 60,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "type": "object",
+  },
+  "name": "scan_tracker_deadlines",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > set_reminders_paused 1`] = `
+{
+  "description": "Turn the student's own reminder messages off ('stop reminders', paused true) or back on ('start reminders', paused false).",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "paused": {
+        "type": "boolean",
+      },
+    },
+    "required": [
+      "paused",
+    ],
+    "type": "object",
+  },
+  "name": "set_reminders_paused",
 }
 `;
 
