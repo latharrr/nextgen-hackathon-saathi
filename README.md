@@ -182,6 +182,6 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | nginx (existing on the VPS) | Reverse proxy and TLS | VPS version, unchanged |
 | pm2 | Process manager | VPS version |
 | Oracle Cloud VPS | Hosting | — |
-| AI coding assistant | Development help; see `docs/ai-log.md` | — |
+| Claude Code (model Claude Opus 5.5), AI coding assistant | Code generation and review during development; prompts and decisions logged in `docs/ai-log.md` | — |
 
 All demo data is fictional MOCK data.
