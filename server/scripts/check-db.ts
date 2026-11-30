@@ -343,7 +343,9 @@ async function checkReminders(c: pg.Client) {
   created.phones.push(ph);
   const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
   const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
-  const mk = (ref: string | null, source = 'tracker') => c.query(`insert into reminders (student_id, title, due_at, source, source_ref) values ($1, 'Chk', now() - interval '1 minute', $2, $3) returning id`, [sid, source, ref]);
+  // one fixed due_at for every insert: now() is per statement, so it would make each row distinct and hide the unique key
+  const dueAt = new Date(Date.now() - 60_000).toISOString();
+  const mk = (ref: string | null, source = 'tracker') => c.query(`insert into reminders (student_id, title, due_at, source, source_ref) values ($1, 'Chk', $2, $3, $4) returning id`, [sid, dueAt, source, ref]);
   const rid = (await mk('sheet:2')).rows[0].id as string;
   const dupTracker = await rejects(mk('sheet:2'), '23505');
   await mk(null, 'manual');
