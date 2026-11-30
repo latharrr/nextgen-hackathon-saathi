@@ -2,7 +2,6 @@
 export const LINES = {
   invite: 'Hi! Send your access code to start using Saathi.',
   badCode: "That code didn't work.",
-  welcome: "You're in. I'm Saathi — tell me what you need done.",
   unsupported: "I can't read that kind of message yet, please type it.",
   dailyCap: "I've reached today's limit. Try again tomorrow.",
   failure: "Something went wrong on my side. I've logged it.",
@@ -41,7 +40,14 @@ export const LINES = {
   formNoResponseSheet: "I can't check this form's responses myself (no response sheet is linked). Did Google show you 'Your response has been recorded'?",
 } as const;
 
-export const SIGNUP_LINES: readonly string[] = [LINES.invite, LINES.badCode, LINES.welcome];
+/** First contact after a valid code: three short messages, sent in this order as separate WhatsApp messages. */
+export const WELCOME: readonly string[] = [
+  "Hey, I'm Saathi. I do the boring part of college so you don't have to.",
+  `Deadlines, forms, emails to professors, "wait, what's due this week". Send me a photo of a notice or a screenshot and I'll read it. I'll nudge you before things are due.`,
+  "One rule: I never do anything without your tap. I show you a card, you hit Yes, then it happens.\n\nWhat's your first name, and what do you have due soon?",
+];
+
+export const SIGNUP_LINES: readonly string[] = [LINES.invite, LINES.badCode, ...WELCOME];
 
 export const sheetSaved = (alias: string) => `Saved '${alias}'. I can read it whenever you ask.`;
 export const sheetAppended = (title: string, row: number, values: string) => `Done. Added to '${title}' row ${row}: ${values}.`;

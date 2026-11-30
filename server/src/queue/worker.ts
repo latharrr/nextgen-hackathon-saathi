@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { LINES } from '../copy.js';
+import { LINES, WELCOME } from '../copy.js';
 import type { Env } from '../env.js';
 import type { Job, Store, Student } from '../db/store.js';
 import type { Log } from '../log.js';
@@ -268,7 +268,8 @@ export class Worker {
 
   /** Every step is idempotent, so a retry after a crash just repeats it. */
   private async completeSignup(job: Job, s: Student, outcome: 'registered' | 'registered_resumed') {
-    await this.store.enqueueOutbox([{ student_id: s.id, job_id: job.id, chunk_index: 0, to_phone: job.wa_phone, kind: 'signup', body: LINES.welcome }]);
+    // one row per message, chunk_index 0-2: the outbox claims them in that order, so they arrive like three texts
+    await this.store.enqueueOutbox(WELCOME.map((body, i) => ({ student_id: s.id, job_id: job.id, chunk_index: i, to_phone: job.wa_phone, kind: 'signup' as const, body })));
     await this.store.scrubPayload(job.id);
     await this.signupAudit(job, outcome, s.id);
     await this.finish(job, 'done', null);

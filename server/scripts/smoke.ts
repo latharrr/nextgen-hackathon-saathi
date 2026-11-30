@@ -9,7 +9,7 @@
  * The transcripts run in-process on a fresh in-memory store each, so the smoke test never writes to Supabase.
  * Prints PASS/FAIL per check and exits 1 on any failure.
  */
-import { LINES } from '../src/copy.js';
+import { LINES, WELCOME } from '../src/copy.js';
 import { MemoryStore } from '../src/db/memory.js';
 import { loadEnv, secretValues } from '../src/env.js';
 import { loadDotEnv } from '../src/index.js';
@@ -107,8 +107,8 @@ const cases: Case[] = [
     name: 'valid-code signup, then a normal message',
     opts: { phone: NEWBIE, code: CODE, texts: [CODE.toLowerCase(), 'what time is it'] },
     check: (r, s) => [
-      r.replies[0]?.body === LINES.welcome ? '' : 'first reply is not the welcome line',
-      r.replies[1]?.body.includes('get_time') ? '' : 'second reply has no get_time proof',
+      r.replies.slice(0, 3).map((x) => x.body).join('|') === WELCOME.join('|') ? '' : 'first replies are not the three welcome messages in order',
+      r.replies[3]?.body.includes('get_time') ? '' : 'reply after the welcome has no get_time proof',
       s.students.some((x) => x.wa_phone === NEWBIE) ? '' : 'student not registered',
       [...s.codes.values()][0]?.used === 1 ? '' : 'code not used exactly once',
     ],

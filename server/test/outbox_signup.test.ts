@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LINES } from '../src/copy.js';
+import { LINES, SIGNUP_LINES, WELCOME } from '../src/copy.js';
 import { hashPhone } from '../src/redact.js';
 import { harness, post, STRANGER, STUDENT, textPayload } from './helpers.js';
 
@@ -56,13 +56,14 @@ describe('signup and registration', () => {
     await h.addCode('ABCD-EFGH-JK');
     await post(h.http, textPayload(STRANGER, 'abcd efgh jk'));
     await h.drain();
-    expect(h.sender.sent.map((s) => s.body)).toEqual([LINES.welcome]);
+    expect(h.sender.sent.map((s) => s.body)).toEqual([...WELCOME]);
+    expect(h.store.outbox.filter((o) => o.kind === 'signup').map((o) => o.chunk_index)).toEqual([0, 1, 2]);
     expect(await h.store.findActiveStudentByPhone(STRANGER)).not.toBeNull();
     expect(JSON.stringify(h.store.audit)).not.toMatch(/ABCD|abcd/);
     await post(h.http, textPayload(STRANGER, "what's pending?"));
     await h.drain();
-    expect(h.sender.sent).toHaveLength(2);
-    expect(h.sender.sent[1]!.body).toContain('list_tasks');
+    expect(h.sender.sent).toHaveLength(4);
+    expect(h.sender.sent[3]!.body).toContain('list_tasks');
   });
   it('crash right after the atomic redeem: retry finishes signup; code used once, one student, one welcome, model never runs', async () => {
     const h = await harness();
@@ -78,7 +79,7 @@ describe('signup and registration', () => {
     h.store.jobs[0]!.available_at = 0; // skip the retry backoff
     await h.drain();
     expect(h.store.jobs[0]!.status).toBe('done');
-    expect(h.sender.sent.map((s) => s.body)).toEqual([LINES.welcome]);
+    expect(h.sender.sent.map((s) => s.body)).toEqual([...WELCOME]);
     expect([...h.store.codes.values()][0]!.used).toBe(1);
     expect(h.store.students.filter((s) => s.wa_phone === STRANGER)).toHaveLength(1);
     expect(h.store.messages.filter((m) => m.direction === 'in')).toHaveLength(0);
@@ -132,5 +133,17 @@ describe('signup and registration', () => {
     await post(h.http, textPayload(STUDENT, 'what time is it'));
     await h.drain();
     expect(h.sender.sent[0]!.body).toContain('get_time');
+  });
+});
+
+describe('welcome copy', () => {
+  it('is the three fixed messages, no emojis, ending with the first-name question; all allowed as signup lines', () => {
+    expect(WELCOME).toEqual([
+      "Hey, I'm Saathi. I do the boring part of college so you don't have to.",
+      'Deadlines, forms, emails to professors, "wait, what\'s due this week". Send me a photo of a notice or a screenshot and I\'ll read it. I\'ll nudge you before things are due.',
+      "One rule: I never do anything without your tap. I show you a card, you hit Yes, then it happens.\n\nWhat's your first name, and what do you have due soon?",
+    ]);
+    expect(WELCOME.join('')).not.toMatch(/\p{Extended_Pictographic}/u);
+    for (const w of WELCOME) expect(SIGNUP_LINES).toContain(w);
   });
 });
