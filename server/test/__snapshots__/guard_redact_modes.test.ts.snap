@@ -1,0 +1,46 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tool schemas > every tool schema is a plain object schema > get_time 1`] = `
+{
+  "description": "Current date and time in India (IST).",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object",
+  },
+  "name": "get_time",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > list_tasks 1`] = `
+{
+  "description": "List the student's saved tasks and notes, grouped by status.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object",
+  },
+  "name": "list_tasks",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > save_note 1`] = `
+{
+  "description": "Save a note or to-do to the student's task list. Returns the task id as proof.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "note": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "note",
+    ],
+    "type": "object",
+  },
+  "name": "save_note",
+}
+`;

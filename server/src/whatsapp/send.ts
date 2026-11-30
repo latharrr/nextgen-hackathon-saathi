@@ -1,0 +1,101 @@
+import { randomUUID } from 'node:crypto';
+import { SIGNUP_LINES } from '../copy.js';
+import type { Store } from '../db/store.js';
+
+export type SendResult =
+  | { kind: 'sent'; waMessageId: string }
+  | { kind: 'rejected'; code?: number; subcode?: number; message: string; windowClosed: boolean }
+  | { kind: 'retryable'; message: string }
+  | { kind: 'unknown'; message: string };
+
+export type SendCtx = { outboxId: string; kind: 'text' | 'signup' };
+
+export interface WhatsAppSender {
+  sendText(to: string, body: string, ctx: SendCtx): Promise<SendResult>;
+  sendTemplate(to: string, name: string, lang: string, params: string[], ctx: { outboxId: string }): Promise<SendResult>;
+}
+
+export const GRAPH = { WINDOW_CLOSED: 131047, RECIPIENT_NOT_ALLOWED: 131030 } as const;
+const RATE_LIMIT_CODES = new Set([4, 80007, 130429, 131056]);
+
+export class RecipientRefused extends Error {}
+
+/** Default sender: records to memory, never touches the network. */
+export class MockSender implements WhatsAppSender {
+  sent: { to: string; body: string; kind: string; template?: string }[] = [];
+  /** Tests can queue canned results; otherwise every send succeeds. */
+  next: SendResult[] = [];
+  constructor(private print = false) {}
+  private result(): SendResult {
+    return this.next.shift() ?? { kind: 'sent', waMessageId: `wamid.MOCK.${randomUUID()}` };
+  }
+  async sendText(to: string, body: string, ctx: SendCtx) {
+    const r = this.result();
+    if (r.kind === 'sent') this.sent.push({ to, body, kind: ctx.kind });
+    if (this.print) console.log(`[MockSender -> ${to}] ${body}`);
+    return r;
+  }
+  async sendTemplate(to: string, name: string, _lang: string, params: string[], _ctx?: { outboxId: string }) {
+    const r = this.result();
+    if (r.kind === 'sent') this.sent.push({ to, body: params.join(' | '), kind: 'template', template: name });
+    return r;
+  }
+}
+
+type LiveOpts = { token: string; phoneId: string; graphVersion: string; timeoutMs: number; store: Store; fetchImpl?: typeof fetch };
+
+export class LiveSender implements WhatsAppSender {
+  constructor(private o: LiveOpts) {}
+
+  /** Hard recipient check before any HTTP call: a registered student, or a fixed signup line. */
+  private async assertAllowed(to: string, body: string, kind: 'text' | 'signup' | 'template') {
+    if (kind === 'signup' && SIGNUP_LINES.includes(body)) return;
+    if (await this.o.store.isActiveStudentPhone(to)) return;
+    throw new RecipientRefused('recipient is not an active student');
+  }
+
+  async sendText(to: string, body: string, ctx: SendCtx) {
+    await this.assertAllowed(to, body, ctx.kind);
+    return this.post({ messaging_product: 'whatsapp', to: to.replace(/^\+/, ''), type: 'text', text: { body, preview_url: false } });
+  }
+
+  async sendTemplate(to: string, name: string, lang: string, params: string[]) {
+    await this.assertAllowed(to, '', 'template');
+    return this.post({
+      messaging_product: 'whatsapp',
+      to: to.replace(/^\+/, ''),
+      type: 'template',
+      template: { name, language: { code: lang }, components: params.length ? [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }] : [] },
+    });
+  }
+
+  private async post(payload: unknown): Promise<SendResult> {
+    const url = `https://graph.facebook.com/${this.o.graphVersion}/${this.o.phoneId}/messages`;
+    let res: Response;
+    try {
+      res = await (this.o.fetchImpl ?? fetch)(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.o.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.o.timeoutMs),
+      });
+    } catch (e) {
+      return { kind: 'unknown', message: (e as Error).name }; // timeout / reset: acceptance unknown
+    }
+    return classifyGraphResponse(res.status, await res.json().catch(() => null));
+  }
+}
+
+export function classifyGraphResponse(status: number, body: unknown): SendResult {
+  const b = (body ?? {}) as { messages?: { id?: string }[]; error?: { code?: number; error_subcode?: number; message?: string; is_transient?: boolean } };
+  if (status >= 200 && status < 300) {
+    const id = b.messages?.[0]?.id;
+    return id ? { kind: 'sent', waMessageId: id } : { kind: 'unknown', message: '2xx without message id' };
+  }
+  const err = b.error;
+  if (!err) return { kind: 'unknown', message: `http ${status} without Graph error body` };
+  const message = `graph ${err.code ?? '?'}: ${err.message ?? ''}`.slice(0, 200);
+  if (status === 429 || (err.code !== undefined && RATE_LIMIT_CODES.has(err.code)) || (status >= 500 && err.is_transient)) return { kind: 'retryable', message };
+  if (status >= 500) return { kind: 'unknown', message };
+  return { kind: 'rejected', code: err.code, subcode: err.error_subcode, message, windowClosed: err.code === GRAPH.WINDOW_CLOSED };
+}

@@ -1,0 +1,80 @@
+export type InboundEvent = {
+  waMessageId: string;
+  from: string; // E.164 with leading +
+  waTimestamp: string; // ISO; kept as string so the queued JSON payload round-trips
+  profileName?: string;
+  phoneNumberId: string;
+  kind: 'text' | 'unsupported' | 'ignored';
+  text?: string;
+  truncated?: boolean;
+  unsupportedType?: string;
+  mediaId?: string;
+};
+export type StatusEvent = { waMessageId: string; status: 'sent' | 'delivered' | 'read' | 'failed'; phoneNumberId: string };
+
+const MAX_TEXT = 4000;
+const IGNORED = new Set(['reaction', 'system', 'ephemeral', 'unsupported', 'request_welcome', 'unknown']);
+const STATUSES = new Set(['sent', 'delivered', 'read', 'failed']);
+
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+
+/** Never throws; anything malformed is skipped. */
+export function parseWebhook(payload: unknown): { messages: InboundEvent[]; statuses: StatusEvent[] } {
+  const messages: InboundEvent[] = [];
+  const statuses: StatusEvent[] = [];
+  try {
+    for (const entry of arr(obj(payload).entry)) {
+      for (const change of arr(obj(entry).changes)) {
+        const value = obj(obj(change).value);
+        const phoneNumberId = str(obj(value.metadata).phone_number_id) ?? '';
+        const names = new Map<string, string>();
+        for (const c of arr(value.contacts)) {
+          const waId = str(obj(c).wa_id);
+          const name = str(obj(obj(c).profile).name);
+          if (waId && name) names.set(waId, name);
+        }
+        for (const raw of arr(value.messages)) {
+          const m = obj(raw);
+          const id = str(m.id);
+          const fromDigits = str(m.from)?.replace(/\D/g, '');
+          const ts = Number(str(m.timestamp));
+          const type = str(m.type) ?? 'unknown';
+          if (!id || !fromDigits || !Number.isFinite(ts)) continue;
+          const ev: InboundEvent = {
+            waMessageId: id,
+            from: `+${fromDigits}`,
+            waTimestamp: new Date(ts * 1000).toISOString(),
+            phoneNumberId,
+            profileName: names.get(fromDigits),
+            kind: 'unsupported',
+          };
+          if (type === 'text') {
+            const body = (str(obj(m.text).body) ?? '').trim();
+            ev.kind = 'text';
+            ev.text = body.slice(0, MAX_TEXT);
+            if (body.length > MAX_TEXT) ev.truncated = true;
+          } else if (IGNORED.has(type)) {
+            ev.kind = 'ignored';
+            ev.unsupportedType = type;
+          } else {
+            ev.unsupportedType = type;
+            ev.mediaId = str(obj(m[type]).id);
+          }
+          messages.push(ev);
+        }
+        for (const raw of arr(value.statuses)) {
+          const s = obj(raw);
+          const id = str(s.id);
+          const status = str(s.status);
+          if (id && status && STATUSES.has(status)) statuses.push({ waMessageId: id, status: status as StatusEvent['status'], phoneNumberId });
+        }
+      }
+    }
+  } catch {
+    return { messages: [], statuses: [] };
+  }
+  return { messages, statuses };
+}

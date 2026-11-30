@@ -1,0 +1,21 @@
+{
+  "name": "saathi-web",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3101",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3101"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "typescript": "^7.0.2"
+  },
+  "private": true
+}
