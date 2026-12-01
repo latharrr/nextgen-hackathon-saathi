@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { makeForward } from '../src/router/forward.js';
+import { FrontDesk } from '../src/router/front.js';
+import { FileFrontStore } from '../src/router/choice.js';
+import { MockTransport } from '../src/router/send.js';
+import { receptionistAgentDef, saathiAgent } from '../src/router/agents/index.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+describe('receptionist forwarding', () => {
+  it('sends the exact body and signature to the service', async () => {
+    let seen: { url: string; body: string; sig?: string; ct?: string } | null = null;
+    const fake = (async (url: string, init: RequestInit) => {
+      const h = init.headers as Record<string, string>;
+      seen = { url, body: Buffer.from(init.body as Uint8Array).toString('utf8'), sig: h['x-hub-signature-256'], ct: h['content-type'] };
+      return { ok: true } as Response;
+    }) as unknown as typeof fetch;
+    const raw = Buffer.from('{"entry":[ {"x":"\u00e9  spaced"} ]}');
+    expect(await makeForward('http://127.0.0.1:8790/api/webhooks/meta', 1000, fake)(raw, 'sha256=abc')).toBe(true);
+    expect(seen).toEqual({ url: 'http://127.0.0.1:8790/api/webhooks/meta', body: raw.toString('utf8'), sig: 'sha256=abc', ct: 'application/json' });
+  });
+  it('reports false when the service is down', async () => {
+    expect(await makeForward('http://127.0.0.1:1/x', 500)(Buffer.from('{}'), undefined)).toBe(false);
+  });
+  it('routes a receptionist user to forward, not to Saathi, and never replies itself', async () => {
+    const tx = new MockTransport();
+    const store = new FileFrontStore(join(mkdtempSync(join(tmpdir(), 'fw-')), 's.json'), 'p'.repeat(32));
+    const front = new FrontDesk({ agents: [saathiAgent, receptionistAgentDef('http://127.0.0.1:1/x')], store, tx });
+    const ev = (t: string, k: 'text' | 'button' = 'text', b?: string) => ({ waMessageId: 'w' + Math.random(), from: '+919000000009', waTimestamp: new Date().toISOString(), phoneNumberId: 'x', kind: k, text: t, buttonId: b });
+    await front.route([ev('', 'button', 'agent:receptionist')]);
+    const m = ev('I need a website');
+    const r = await front.route([m]);
+    expect(r.forward).toEqual([m]);
+    expect(r.passthrough).toEqual([]);
+    expect(tx.sent.filter((s) => s.body.includes('website'))).toHaveLength(0);
+    // /switch still opens the menu
+    const r2 = await front.route([ev('/switch')]);
+    expect(r2.forward).toEqual([]);
+    expect(tx.sent.at(-1)!.kind).toBe('list');
+  });
+  it('without a forward URL the entry shows a fixed line that does not point at this number', async () => {
+    const a = receptionistAgentDef();
+    expect(a.mode).toBe('reply');
+    const t = await a.handle!({ agentId: 'receptionist', phone: '+91', text: 'x', history: [] });
+    expect(t).not.toMatch(/own WhatsApp number/);
+  });
+});

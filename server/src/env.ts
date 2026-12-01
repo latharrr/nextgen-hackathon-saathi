@@ -32,10 +32,18 @@ const schema = z
 
     ANTHROPIC_API_KEY: opt,
     ANTHROPIC_MODEL: z.string().default('claude-sonnet-5-5'),
+    /** anthropic = api.anthropic.com (default). coarena = the same Messages API at COARENA_BASE_URL, with COARENA_API_KEY and COARENA_MODEL. */
+    LLM_PROVIDER: z.enum(['anthropic', 'coarena']).default('anthropic'),
     COARENA_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     COARENA_API_KEY: opt,
     COARENA_MODEL: opt,
     COARENA_BASE_URL: z.string().url().default('https://coarena.ai/api'),
+    /** Front desk: one WhatsApp number, a menu of agents (Saathi, receptionist, Oven Express). Off = Saathi behaves exactly as before. */
+    ROUTER_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    ROUTER_STATE_FILE: z.string().default('data/router-state.json'),
+    OVEN_ANTHROPIC_MODEL: opt,
+    /** Local URL of the receptionist service's Meta webhook; unset = the menu entry shows a fixed line. */
+    RECEPTIONIST_FORWARD_URL: opt,
     LLM_TIMEOUT_MS: int(30000),
     LLM_MAX_OUTPUT_TOKENS: int(1024),
     LLM_MAX_INPUT_TOKENS: int(24000),
@@ -166,7 +174,10 @@ const schema = z
     }
     if (e.LLM_MODE === 'live') {
       need(e.LLM_LIVE_CONFIRM === LLM_CONFIRM, 'LLM_LIVE_CONFIRM', 'must be the exact confirmation phrase for live model calls');
-      need(!!e.ANTHROPIC_API_KEY, 'ANTHROPIC_API_KEY', 'required when LLM_MODE=live');
+      if (e.LLM_PROVIDER === 'coarena') {
+        need(!!e.COARENA_API_KEY, 'COARENA_API_KEY', 'required when LLM_PROVIDER=coarena');
+        need(!!e.COARENA_MODEL, 'COARENA_MODEL', 'required when LLM_PROVIDER=coarena');
+      } else need(!!e.ANTHROPIC_API_KEY, 'ANTHROPIC_API_KEY', 'required when LLM_MODE=live');
     }
     need(!e.SUPABASE_URL === !e.SUPABASE_SERVICE_KEY, 'SUPABASE_SERVICE_KEY', 'SUPABASE_URL and SUPABASE_SERVICE_KEY go together');
     need(e.NODE_ENV !== 'production' || !!e.SUPABASE_URL, 'SUPABASE_URL', 'required in production (in-memory store is dev only)');
@@ -210,7 +221,6 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${[...new Set(lines)].join('\n')}`);
   }
   const e = r.data;
-  // The Coarena variables are still parsed so old .env files boot, but nothing reads them: Claude is the only model.
   return { ...e, allowedPhones: csv(e.ALLOWED_PHONES), formsAllowlist: csv(e.FORMS_DIRECT_SUBMIT_ALLOWLIST), reminderLeads: csv(e.REMINDER_LEADS_MIN).map(Number), googleOn: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET && e.GOOGLE_REDIRECT_URI) };
 }
 
@@ -222,7 +232,9 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     LLM_MODE: e.LLM_MODE,
     WA_GRAPH_VERSION: e.WA_GRAPH_VERSION,
     ANTHROPIC_MODEL: e.ANTHROPIC_MODEL,
-    MODEL_FALLBACK: 'off (Claude only)',
+    LLM_PROVIDER: e.LLM_PROVIDER,
+    ROUTER: e.ROUTER_ENABLED ? 'on (menu: Saathi, receptionist, Oven Express)' : 'off',
+    MODEL_FALLBACK: 'off',
     GOOGLE_CONNECT: e.googleOn ? `on (${e.GOOGLE_SCOPES})` : 'off',
     GOOGLE_SCOPES_include_sheets: set(e.GOOGLE_SCOPES.split(/\s+/).includes('https://www.googleapis.com/auth/spreadsheets')),
     SEARCH_PROVIDER: e.SEARCH_PROVIDER,
