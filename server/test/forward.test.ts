@@ -69,4 +69,15 @@ describe('receptionist forwarding', () => {
     expect(no.forwardAgents).toEqual([]);
     expect(tx.sent.at(-1)!.body).toContain('Not open for orders yet');
   });
+  it("matches the allow-list whether or not the sender id carries a plus (Meta sends digits only)", async () => {
+    const tx = new MockTransport();
+    const store = new FileFrontStore(join(mkdtempSync(join(tmpdir(), "fw4-")), "s.json"), "p".repeat(32));
+    const front = new FrontDesk({ agents: [saathiAgent, ovenAgent(null, "http://x/o", ["+919000000011"])], store, tx });
+    const ev = (from: string, t: string, b?: string) => ({ waMessageId: "w" + Math.random(), from, waTimestamp: new Date().toISOString(), phoneNumberId: "x", kind: (b ? "button" : "text") as "text" | "button", text: t, buttonId: b });
+    await front.route([ev("919000000011", "", "agent:oven")]);
+    const ok = await front.route([ev("919000000011", "pizza")]);
+    expect(ok.forwardAgents).toEqual(["oven"]);
+    const no = await front.route([ev("919000000012", "pizza")]);
+    expect(no.forwardAgents).toEqual([]);
+  });
 });

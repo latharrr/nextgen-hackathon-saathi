@@ -95,7 +95,7 @@ export class FrontDesk {
     }
     // 4. Saathi: the existing pipeline, byte for byte
     if (choice.mode === 'passthrough') return 'pass';
-    if (choice.allowPhones && !choice.allowPhones.includes(phone)) {
+    if (choice.allowPhones && !choice.allowPhones.some((a) => a.replace(/\D/g, "") === phone.replace(/\D/g, ""))) {
       await this.d.tx.sendText(phone, `*${choice.title}:* Not open for orders yet. Type /switch to pick another agent.`);
       return 'done';
     }
