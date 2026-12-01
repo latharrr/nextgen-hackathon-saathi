@@ -13,6 +13,8 @@ export function parseQuiet(v: string): Quiet {
 }
 
 const inQuiet = (h: number, q: NonNullable<Quiet>) => (q.start > q.end ? h >= q.start || h < q.end : h >= q.start && h < q.end);
+/** The instant falls in the IST quiet window. */
+export const isQuiet = (at: Date, q: Quiet) => !!q && inQuiet(istParts(at).hh, q);
 
 /**
  * A send inside the quiet window moves to the window's end, never past the deadline. If the window ends after the

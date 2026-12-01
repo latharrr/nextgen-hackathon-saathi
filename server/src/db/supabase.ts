@@ -4,6 +4,7 @@ import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
   CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, EmailSendInsert, EmailSendRow, FollowupRow, FollowupState, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  LpuConnection,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
@@ -424,6 +425,55 @@ export class SupabaseStore implements Store {
   async remindersOptedOut(studentId: string) {
     return !!(must(await this.db.from('students').select('reminders_opted_out').eq('id', studentId).maybeSingle(), 'remindersOptedOut') as { reminders_opted_out: boolean } | null)?.reminders_opted_out;
   }
+  private lpuOut = (r: Record<string, unknown>): LpuConnection => ({ ...(r as unknown as LpuConnection), login_ref_enc: fromBytea(r.login_ref_enc as string)! });
+  async getLpuConnection(studentId: string) {
+    const r = must(await this.db.from('lpu_live_connections').select('*').eq('student_id', studentId).maybeSingle(), 'getLpuConnection') as Record<string, unknown> | null;
+    return r ? this.lpuOut(r) : null;
+  }
+  async lpuIdTaken(lpuIdHash: string, studentId: string) {
+    return (must(await this.db.from('lpu_live_connections').select('student_id').eq('lpu_id_hash', lpuIdHash).neq('student_id', studentId).limit(1), 'lpuIdTaken') as unknown[]).length > 0;
+  }
+  async saveLpuConnection(studentId: string, loginRefEnc: Buffer, lpuIdHash: string, at: Date) {
+    if (await this.lpuIdTaken(lpuIdHash, studentId)) return 'taken' as const;
+    const old = await this.getLpuConnection(studentId);
+    const same = old && old.lpu_id_hash === lpuIdHash;
+    const t = at.toISOString();
+    const r = await this.db.from('lpu_live_connections').upsert({
+      student_id: studentId, login_ref_enc: toBytea(loginRefEnc), lpu_id_hash: lpuIdHash, status: 'connected', last_ok_at: t,
+      alerts_on: same ? old.alerts_on : false, last_seen_at: same ? old.last_seen_at : null, last_seen_hash: same ? old.last_seen_hash : null, last_alert_check_at: same ? old.last_alert_check_at : null, updated_at: t,
+    }, { onConflict: 'student_id' });
+    if (r.error?.code === '23505') return 'taken' as const; // the unique hash, raced by another student
+    must(r, 'saveLpuConnection');
+    return 'saved' as const;
+  }
+  async setLpuStatus(studentId: string, status: LpuConnection['status']) {
+    return (must(await this.db.from('lpu_live_connections').update({ status, updated_at: new Date().toISOString() }).eq('student_id', studentId).neq('status', status).select('student_id'), 'setLpuStatus') as unknown[]).length > 0;
+  }
+  async markLpuOk(studentId: string, at: Date) {
+    must(await this.db.from('lpu_live_connections').update({ last_ok_at: at.toISOString(), updated_at: new Date().toISOString() }).eq('student_id', studentId), 'markLpuOk');
+  }
+  async setLpuAlerts(studentId: string, on: boolean) {
+    return (must(await this.db.from('lpu_live_connections').update({ alerts_on: on, updated_at: new Date().toISOString() }).eq('student_id', studentId).select('student_id'), 'setLpuAlerts') as unknown[]).length > 0;
+  }
+  async setLpuSeen(studentId: string, at: string, hash: string) {
+    must(await this.db.from('lpu_live_connections').update({ last_seen_at: at, last_seen_hash: hash, updated_at: new Date().toISOString() }).eq('student_id', studentId), 'setLpuSeen');
+  }
+  async claimLpuAlertChecks(now: Date, minIntervalMinutes: number, limit: number) {
+    // shortcut: select-then-stamp, not a locked claim; fine for one scheduler process, needs an RPC if several run
+    const before = new Date(now.getTime() - minIntervalMinutes * 60_000).toISOString();
+    const rows = must(await this.db.from('lpu_live_connections').select('*').eq('alerts_on', true).eq('status', 'connected').or(`last_alert_check_at.is.null,last_alert_check_at.lte.${before}`).order('last_alert_check_at', { ascending: true, nullsFirst: true }).limit(limit), 'claimLpuAlertChecks') as Record<string, unknown>[];
+    const claimed: LpuConnection[] = [];
+    for (const r of rows) {
+      const q = this.db.from('lpu_live_connections').update({ last_alert_check_at: now.toISOString() }).eq('student_id', r.student_id as string);
+      const won = must(await (r.last_alert_check_at ? q.eq('last_alert_check_at', r.last_alert_check_at as string) : q.is('last_alert_check_at', null)).select('student_id'), 'claimLpuAlertChecks stamp') as unknown[];
+      if (won.length) claimed.push(this.lpuOut(r));
+    }
+    return claimed;
+  }
+  async deleteLpuConnection(studentId: string) {
+    return (must(await this.db.from('lpu_live_connections').delete().eq('student_id', studentId).select('student_id'), 'deleteLpuConnection') as unknown[]).length > 0;
+  }
+
   async lastInboundAt(studentId: string) {
     const r = must(await this.db.from('messages').select('at').eq('student_id', studentId).eq('direction', 'in').order('at', { ascending: false }).limit(1).maybeSingle(), 'lastInboundAt') as { at: string } | null;
     return r?.at ?? null;

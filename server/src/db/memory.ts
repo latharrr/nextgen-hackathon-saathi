@@ -8,6 +8,7 @@ import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
   CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, EmailSendInsert, EmailSendRow, FollowupRow, FollowupState, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  LpuConnection,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -591,6 +592,56 @@ export class MemoryStore implements Store {
   async remindersOptedOut(studentId: string) {
     return this.optedOut.has(studentId);
   }
+  lpu = new Map<string, LpuConnection>();
+  async getLpuConnection(studentId: string) {
+    const r = this.lpu.get(studentId);
+    return r ? { ...r } : null;
+  }
+  async lpuIdTaken(lpuIdHash: string, studentId: string) {
+    return [...this.lpu.values()].some((r) => r.lpu_id_hash === lpuIdHash && r.student_id !== studentId);
+  }
+  async saveLpuConnection(studentId: string, loginRefEnc: Buffer, lpuIdHash: string, at: Date) {
+    if (await this.lpuIdTaken(lpuIdHash, studentId)) return 'taken' as const;
+    const old = this.lpu.get(studentId);
+    const t = at.toISOString();
+    // a reconnect keeps the alert choice and marker, but only for the same LPU ID
+    const same = old && old.lpu_id_hash === lpuIdHash;
+    this.lpu.set(studentId, { student_id: studentId, login_ref_enc: loginRefEnc, lpu_id_hash: lpuIdHash, status: 'connected', last_ok_at: t, alerts_on: same ? old.alerts_on : false, last_seen_at: same ? old.last_seen_at : null, last_seen_hash: same ? old.last_seen_hash : null, last_alert_check_at: same ? old.last_alert_check_at : null, created_at: old?.created_at ?? t, updated_at: t });
+    return 'saved' as const;
+  }
+  async setLpuStatus(studentId: string, status: LpuConnection['status']) {
+    const r = this.lpu.get(studentId);
+    if (!r || r.status === status) return false;
+    Object.assign(r, { status, updated_at: new Date().toISOString() });
+    return true;
+  }
+  async markLpuOk(studentId: string, at: Date) {
+    const r = this.lpu.get(studentId);
+    if (r) Object.assign(r, { last_ok_at: at.toISOString(), updated_at: new Date().toISOString() });
+  }
+  async setLpuAlerts(studentId: string, on: boolean) {
+    const r = this.lpu.get(studentId);
+    if (!r) return false;
+    Object.assign(r, { alerts_on: on, updated_at: new Date().toISOString() });
+    return true;
+  }
+  async setLpuSeen(studentId: string, at: string, hash: string) {
+    const r = this.lpu.get(studentId);
+    if (r) Object.assign(r, { last_seen_at: at, last_seen_hash: hash, updated_at: new Date().toISOString() });
+  }
+  async claimLpuAlertChecks(now: Date, minIntervalMinutes: number, limit: number) {
+    const before = now.getTime() - minIntervalMinutes * 60_000;
+    const due = [...this.lpu.values()]
+      .filter((r) => r.alerts_on && r.status === 'connected' && (!r.last_alert_check_at || Date.parse(r.last_alert_check_at) <= before))
+      .sort((a, b) => (a.last_alert_check_at ?? '').localeCompare(b.last_alert_check_at ?? ''))
+      .slice(0, limit);
+    for (const r of due) r.last_alert_check_at = now.toISOString();
+    return due.map((r) => ({ ...r }));
+  }
+  async deleteLpuConnection(studentId: string) {
+    return this.lpu.delete(studentId);
+  }
+
   async lastInboundAt(studentId: string) {
     const ins = this.messages.filter((m) => m.student_id === studentId && m.direction === 'in').map((m) => m.at ?? '').sort();
     return ins[ins.length - 1] ?? null;

@@ -3,7 +3,9 @@ import { SLINES } from '../gmail/copy.js';
 import { toneFilter } from './tone.js';
 import { helpText } from './help.js';
 
-const INBOX_READS = new Set(['list_inbox', 'read_email']);
+const INBOX_READS = new Set(['list_inbox', 'read_email', 'lpu_live_notices']);
+const LPU_READS = new Set(['lpu_live_notices']);
+import { LLINES } from '../lpulive/copy.js';
 import type { CanonicalPayload, Store } from '../db/store.js';
 import { inputHash, type Dispatcher, type ToolResult } from '../tools/registry.js';
 import { nowIST } from '../tools/phase1.js';
@@ -47,6 +49,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   const fetched: string[] = [];
   const fixed: string[] = []; // tool-provided fixed replies (links, verification lines): sent instead of model wording
   let inboxTainted = false; // a turn that read the inbox: write and prepare tools refuse for the rest of it
+  let lpuRead = false; // the taint came (at least partly) from LPU Live: its own refusal line
   let emailShown = false; // read_email ran: the model's answer carries the inbox header
   const inboxNotes: string[] = []; // placeholders for history: inbox content never enters it
   let toolsRan = false;
@@ -86,6 +89,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
     const cards: string[] = [];
     // the whole batch is tainted when any call in it reads the inbox (the model may have planned around an email)
     if (res.toolCalls.some((c) => INBOX_READS.has(c.name))) inboxTainted = true;
+    if (res.toolCalls.some((c) => LPU_READS.has(c.name))) lpuRead = true;
     for (const call of res.toolCalls) {
       const key = `${call.name}:${inputHash(call.input)}`;
       let r: ToolResult;
@@ -118,7 +122,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
     lastBatchOk = results.every((x) => x.type !== 'tool_result' || (x.output as ToolResult).ok);
     if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'voice_needs_confirm')) return { text: '', modelUsed, cards: [], held: true };
     // an email (or a model obeying one) tried to make Saathi act: one fixed line, nothing else this turn
-    if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'inbox_tainted')) return out({ text: SLINES.tainted, modelUsed, cards: [] });
+    if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'inbox_tainted')) return out({ text: lpuRead ? LLINES.tainted : SLINES.tainted, modelUsed, cards: [] });
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
     // never continues as if the action happened.
     if (cards.length) return out({ text: finalText(res.text.replace(/\s+/g, ' ').trim().slice(0, 200)), modelUsed, cards });

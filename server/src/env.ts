@@ -129,6 +129,22 @@ const schema = z
     VOICE_MAX_SECONDS: z.coerce.number().int().positive().max(30).default(30), // Sarvam REST takes at most 30 s
     VOICE_MAX_BYTES: int(2_000_000),
     VOICE_PER_STUDENT_DAILY_MAX: int(20),
+    // LPU Live (read only, through Pomerado's real REST API). Works only when the Pomerado key and the groups tool id are
+    // set. While LPU_LIVE_ENABLED_FOR_ALL=false only OWNER_PHONE reads LPU Live (the owner's login saved at Pomerado).
+    LPU_LIVE_ENABLED_FOR_ALL: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    OWNER_PHONE: opt,
+    LPU_LIVE_ALERTS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    LPU_LIVE_ENC_KEY: opt,
+    LPU_LIVE_READS_PER_STUDENT_DAILY_MAX: int(20),
+    LPU_LIVE_ALERT_POLL_MINUTES: z.coerce.number().int().min(30).max(1440).default(30),
+    LPU_LIVE_ALERTS_PER_STUDENT_DAILY_MAX: int(4),
+    POMERADO_API_KEY: opt,
+    POMERADO_BASE_URL: z.string().url().default('https://api.pomerado.ai/v1'),
+    POMERADO_TOOL_LPU_GROUPS: opt,
+    POMERADO_TOOL_LPU_MESSAGES: opt,
+    POMERADO_LOGIN_MODE: z.enum(['saved', 'inline']).default('saved'),
+    POMERADO_OWNER_LOGIN_ID: opt,
+    POMERADO_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(600_000).default(240_000), // a sign-in takes about 1.5 minutes
   })
   .superRefine((e, ctx) => {
     const need = (cond: boolean, path: string, message: string) => {
@@ -159,6 +175,12 @@ const schema = z
     }
     need(!e.GMAIL_SEND_ENABLED || e.GMAIL_DRAFTS_ENABLED, 'GMAIL_SEND_ENABLED', 'GMAIL_SEND_ENABLED=true requires GMAIL_DRAFTS_ENABLED=true (every send goes through a draft)');
     need(!e.FOLLOWUPS_ENABLED || (e.GMAIL_SEND_ENABLED && e.GMAIL_INBOX_ENABLED), 'FOLLOWUPS_ENABLED', 'FOLLOWUPS_ENABLED=true requires GMAIL_SEND_ENABLED=true and GMAIL_INBOX_ENABLED=true (the reply check reads the inbox)');
+    // LPU Live: missing settings switch it off ("not available right now"); only values that are set but malformed stop the boot
+    need(!e.OWNER_PHONE || E164.test(e.OWNER_PHONE), 'OWNER_PHONE', 'must be E.164 like +919812345678');
+    need(!e.POMERADO_API_KEY || /^pom_[A-Za-z0-9_-]{8,}$/.test(e.POMERADO_API_KEY), 'POMERADO_API_KEY', 'a Pomerado API key starts with pom_');
+    for (const k of ['POMERADO_TOOL_LPU_GROUPS', 'POMERADO_TOOL_LPU_MESSAGES'] as const) need(!e[k] || /^tool_[0-9a-f]{32}$/.test(e[k]!), k, 'a Pomerado tool id (tool_ + 32 hex)');
+    need(!e.LPU_LIVE_ENC_KEY || Buffer.from(e.LPU_LIVE_ENC_KEY, 'base64').length === 32, 'LPU_LIVE_ENC_KEY', 'must be 32 bytes, base64 (openssl rand -base64 32)');
+    need(e.NODE_ENV !== 'production' || e.POMERADO_BASE_URL.replace(/\/$/, '') === 'https://api.pomerado.ai/v1', 'POMERADO_BASE_URL', 'must be https://api.pomerado.ai/v1 in production (overrides are for tests)');
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
     need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
     for (const s of ['gmail.readonly', 'gmail.modify', 'gmail.send', 'https://mail.google.com/']) need(!e.GOOGLE_SCOPES.includes(s), 'GOOGLE_SCOPES', 'must not include inbox or send scopes (gmail.readonly, gmail.modify, gmail.send, mail.google.com)');
@@ -206,6 +228,9 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     SARVAM_API_KEY_set: set(e.SARVAM_API_KEY),
     JOBSEARCH: e.JOBSEARCH_ENABLED ? `on (${e.JOBSEARCH_PER_STUDENT_DAILY_MAX}/day, via ${e.SEARCH_PROVIDER})` : 'off',
     REMINDERS: e.REMINDERS_ENABLED ? `on (quiet ${e.REMINDER_QUIET_HOURS}, template ${e.REMINDER_TEMPLATE_NAME ? 'set' : 'none'})` : 'off',
+    LPU_LIVE: !(e.POMERADO_API_KEY && e.POMERADO_TOOL_LPU_GROUPS) ? 'off (POMERADO_API_KEY or POMERADO_TOOL_LPU_GROUPS not set)' : `${e.LPU_LIVE_ENABLED_FOR_ALL ? 'on for all students' : `owner only (${e.OWNER_PHONE ? 'OWNER_PHONE set' : 'OWNER_PHONE NOT SET'})`}, read only via Pomerado, ${e.POMERADO_LOGIN_MODE} logins${e.LPU_LIVE_ALERTS_ENABLED ? `, alerts every ${e.LPU_LIVE_ALERT_POLL_MINUTES} min` : ''}`,
+    POMERADO_API_KEY_set: set(e.POMERADO_API_KEY),
+    LPU_LIVE_ENC_KEY_set: set(e.LPU_LIVE_ENC_KEY),
     STORE: e.SUPABASE_URL ? 'supabase' : 'memory',
     WA_TOKEN_set: set(e.WA_TOKEN),
     ANTHROPIC_API_KEY_set: set(e.ANTHROPIC_API_KEY),
@@ -218,6 +243,6 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
 
 /** Literal secret values, so redactText() can scrub them from free text. */
 export const secretValues = (e: Env) =>
-  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER, e.GOOGLE_CLIENT_SECRET, e.TOKEN_ENC_KEY, e.SARVAM_API_KEY].filter(
+  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER, e.GOOGLE_CLIENT_SECRET, e.TOKEN_ENC_KEY, e.SARVAM_API_KEY, e.POMERADO_API_KEY, e.LPU_LIVE_ENC_KEY].filter(
     (v): v is string => !!v && v.length >= 8,
   );

@@ -41,6 +41,26 @@ import { loadVoice } from './voice/transcribe.js';
 import { fakeProvider, sarvamProvider, type SttProvider } from './voice/stt.js';
 import { holdTranscript, takeIfConfirmed } from './voice/pending.js';
 import type { LoadImage, VoiceDeps } from './queue/worker.js';
+import { lpuLiveTools } from './tools/lpuLive.js';
+import { lpuLiveRoutes } from './lpulive/routes.js';
+import { pomeradoSource, type LpuLiveSource } from './lpulive/source.js';
+import { LpuRunner } from './lpulive/runner.js';
+import { claudeExtractor, type ExtractFn } from './lpulive/deadlines.js';
+import { LpuAlertScheduler } from './lpulive/alerts.js';
+import type { PomeradoCfg } from './lpulive/pomerado.js';
+
+/** The LPU Live kit (source + background runner), or null when Pomerado is not configured (then: "not available"). */
+export type LpuKit = { source: LpuLiveSource; runner: LpuRunner };
+export function makeLpu(env: Env, store: Store, log: Log, o: { fetch?: typeof fetch; pollMs?: number; now?: () => Date; startDelayMs?: number } = {}): LpuKit | null {
+  const encKey = env.LPU_LIVE_ENC_KEY ?? env.TOKEN_ENC_KEY; // a separate AAD purpose keeps the two uses apart
+  if (!env.POMERADO_API_KEY || !env.POMERADO_TOOL_LPU_GROUPS || !encKey) return null;
+  const pom: PomeradoCfg = { apiKey: env.POMERADO_API_KEY, baseUrl: env.POMERADO_BASE_URL, timeoutMs: env.POMERADO_TIMEOUT_MS, fetch: o.fetch, pollMs: o.pollMs };
+  return {
+    source: pomeradoSource({ pom, mode: env.POMERADO_LOGIN_MODE, groupsTool: env.POMERADO_TOOL_LPU_GROUPS, messagesTool: env.POMERADO_TOOL_LPU_MESSAGES ?? null, key: parseKey(encKey), pepper: env.PHONE_HASH_PEPPER, ownerPhone: env.OWNER_PHONE ?? null, ownerLoginId: env.POMERADO_OWNER_LOGIN_ID ?? null, now: o.now ?? (() => new Date()) }, store),
+    runner: new LpuRunner(2, log, o.startDelayMs),
+  };
+}
+const lpuLink = (env: Env) => (env.PUBLIC_BASE_URL ? { publicBaseUrl: env.PUBLIC_BASE_URL.replace(/\/$/, ''), ttlMinutes: env.CONNECT_LINK_TTL_MINUTES, linksPerDay: env.CONNECT_LINKS_PER_DAY } : null);
 
 /** null when GOOGLE_* is not configured. */
 export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
@@ -60,11 +80,13 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
   };
 }
 
-export function buildHttp(env: Env, store: Store, log: Log, google: GoogleDeps | null = makeGoogle(env, store)) {
+export function buildHttp(env: Env, store: Store, log: Log, google: GoogleDeps | null = makeGoogle(env, store), lpu: LpuKit | null = makeLpu(env, store, log)) {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 }); // no request logging: never log webhook headers/bodies or OAuth query strings
   app.get('/healthz', async () => ({ ok: true }));
   app.register(webhookRoutes, { store, log, appSecret: env.WA_APP_SECRET, verifyToken: env.WA_VERIFY_TOKEN, phoneId: env.WA_PHONE_ID });
   if (google) app.register(oauthRoutes, { google, log }); // absent -> /api/oauth/* is a 404
+  const link = lpuLink(env);
+  if (lpu && link) app.register(lpuLiveRoutes, { db: store, source: lpu.source, runner: lpu.runner, forAll: env.LPU_LIVE_ENABLED_FOR_ALL, publicBaseUrl: link.publicBaseUrl, ttlMinutes: link.ttlMinutes, log }); // not configured -> 404
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     log.error({ err: err.message }, 'request error');
     reply.code(err.statusCode && err.statusCode < 500 ? err.statusCode : 500).send({ error: 'request failed' });
@@ -116,7 +138,7 @@ export const gmailDeps = (env: Env, google: GoogleDeps | null, given?: GmailDeps
   given !== undefined ? (given ? { inbox: env.GMAIL_INBOX_ENABLED, ...given } : null) : google ? { google, inbox: env.GMAIL_INBOX_ENABLED } : null;
 export const followupCfg = (env: Env) => ({ enabled: env.FOLLOWUPS_ENABLED, days: env.FOLLOWUP_DAYS, testMinutes: env.FOLLOWUP_DAYS_TEST_MINUTES });
 
-export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean; calendar?: CalendarDeps | null };
+export type Extras = { lpu?: LpuKit | null; extract?: ExtractFn | null; sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean; calendar?: CalendarDeps | null };
 export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
   const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
   const gmail = gmailDeps(env, google, x.gmail);
@@ -143,6 +165,11 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
       enabled: env.JOBSEARCH_ENABLED, mock: x.jobsMock ?? env.LLM_MODE === 'stub', search: (x.research ?? researchDeps(env)).search, researchCap: env.RESEARCH_DAILY_CAP,
       dailyMax: env.JOBSEARCH_PER_STUDENT_DAILY_MAX, sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS, now: x.clock ?? (() => new Date()),
     }),
+    ...lpuLiveTools({
+      forAll: env.LPU_LIVE_ENABLED_FOR_ALL, ownerPhone: env.OWNER_PHONE ?? null, alertsEnabled: env.LPU_LIVE_ALERTS_ENABLED, source: x.lpu?.source ?? null, runner: x.lpu?.runner ?? null, extract: x.extract ?? null, link: lpuLink(env),
+      approvals: { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS },
+      dailyMax: env.LPU_LIVE_READS_PER_STUDENT_DAILY_MAX, leads: env.reminderLeads, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), maxActive: env.REMINDERS_PER_STUDENT_MAX, now: x.clock ?? (() => new Date()),
+    }),
   ];
   tools.push(bundleTool((name) => tools.find((t) => t.name === name)));
   return tools;
@@ -152,13 +179,15 @@ export function buildRuntime(
   env: Env,
   store: Store,
   log: Log,
-  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; reactions?: boolean; clock?: () => Date; mediaFetch?: typeof fetch; stt?: SttProvider; gmail?: GmailDeps | null } = {},
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; reactions?: boolean; clock?: () => Date; mediaFetch?: typeof fetch; stt?: SttProvider; gmail?: GmailDeps | null; lpu?: LpuKit | null; extract?: ExtractFn | null } = {},
 ) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
   const router = new ModelRouter(providers.primary, providers.fallback, store, log);
   const google = o.google !== undefined ? o.google : makeGoogle(env, store);
-  const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log), forms: formsDeps(env, google, sheetsDeps(env, google, log), log), clock: o.clock }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
+  const lpu = o.lpu !== undefined ? o.lpu : makeLpu(env, store, log, { now: o.clock });
+  const extract = o.extract !== undefined ? o.extract : claudeExtractor(providers.primary);
+  const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log), forms: formsDeps(env, google, sheetsDeps(env, google, log), log), clock: o.clock, lpu, extract }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
   const mediaKey = google?.cfg.key ?? (env.TOKEN_ENC_KEY ? parseKey(env.TOKEN_ENC_KEY) : null);
   const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS, mediaKey, now: o.clock };
   const media = { token: env.WA_TOKEN ?? '', graphVersion: env.WA_GRAPH_VERSION, timeoutMs: 15_000, fetch: o.mediaFetch };
@@ -182,5 +211,8 @@ export function buildRuntime(
   const scheduler = new ReminderScheduler(store, { pollSeconds: env.REMINDER_POLL_SECONDS, dailyCap: env.REMINDER_DAILY_SEND_CAP, templateName: env.REMINDER_TEMPLATE_NAME ?? null, now: o.clock ?? (() => new Date()) }, log);
   // built always, started only by index.ts when FOLLOWUPS_ENABLED=true. It never drafts or sends an email.
   const followups = new FollowupScheduler(store, gmailDeps(env, google, o.gmail), { pollSeconds: env.REMINDER_POLL_SECONDS, proposalsDailyMax: env.FOLLOWUP_PROPOSALS_PER_STUDENT_DAILY_MAX, templateName: env.REMINDER_TEMPLATE_NAME ?? null, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), now: o.clock ?? (() => new Date()) }, log);
-  return { worker, outbox, sender, router, dispatcher, providers, scheduler, followups };
+  // built only with LPU Live on; started only by index.ts when LPU_LIVE_ALERTS_ENABLED=true
+  const link = lpuLink(env);
+  const lpuAlerts = lpu && link ? new LpuAlertScheduler(store, lpu.source, { pollSeconds: 60, intervalMinutes: env.LPU_LIVE_ALERT_POLL_MINUTES, perTick: 3, dailyMax: env.LPU_LIVE_ALERTS_PER_STUDENT_DAILY_MAX, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), templateName: env.REMINDER_TEMPLATE_NAME ?? null, link, now: o.clock ?? (() => new Date()) }, log) : null;
+  return { worker, outbox, sender, router, dispatcher, providers, scheduler, followups, lpu, lpuAlerts };
 }

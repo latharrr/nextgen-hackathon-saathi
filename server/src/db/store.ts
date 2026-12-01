@@ -129,7 +129,12 @@ export type SubmissionInsert = Pick<FormSubmission, 'approval_id' | 'job_id' | '
   Partial<Pick<FormSubmission, 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
 export type SubmissionPatch = Partial<Pick<FormSubmission, 'status' | 'confirmation_text' | 'verified_row' | 'response_rows_before' | 'answers_enc' | 'answers_expires_at'>>;
 export type FormReview = { fingerprint: string; answers_hash: string; answers_enc: Buffer | null; job_id: number };
-export type ReminderRow = { id: string; student_id: string; title: string; due_at: string; source: 'tracker' | 'manual'; source_ref: string | null; status: 'active' | 'done' | 'cancelled'; created_at: string };
+/** LPU Live: Pomerado's login id (encrypted), never a password; the alert marker is a time and a hash, never text. */
+export type LpuConnection = {
+  student_id: string; login_ref_enc: Buffer; lpu_id_hash: string; status: 'connected' | 'needs_reconnect'; last_ok_at: string | null;
+  alerts_on: boolean; last_seen_at: string | null; last_seen_hash: string | null; last_alert_check_at: string | null; created_at: string; updated_at: string;
+};
+export type ReminderRow = { id: string; student_id: string; title: string; due_at: string; source: 'tracker' | 'manual' | 'lpulive'; source_ref: string | null; status: 'active' | 'done' | 'cancelled'; created_at: string };
 export type SendState = 'pending' | 'claimed' | 'sent' | 'skipped' | 'failed';
 export type SendRow = { id: string; reminder_id: string; lead_minutes: number; send_at: string; state: SendState; reason: string | null; attempts: number; claimed_at: string | null; retry_at: string | null; sent_at: string | null };
 export type ScanCandidate = { title: string; due_at: string; row: number; flags: string[]; source_ref: string };
@@ -374,6 +379,20 @@ export interface Store {
   skipOpenFollowups(studentId: string, reason: string): Promise<number>;
   setFollowupsOptedOut(studentId: string, optedOut: boolean): Promise<void>;
   followupsOptedOut(studentId: string): Promise<boolean>;
+  // LPU Live (one row per student; one LPU ID per student, enforced by a unique hash)
+  getLpuConnection(studentId: string): Promise<LpuConnection | null>;
+  /** The LPU ID hash belongs to another student. */
+  lpuIdTaken(lpuIdHash: string, studentId: string): Promise<boolean>;
+  /** Insert or replace the student's row; 'taken' when another student holds the same LPU ID hash. */
+  saveLpuConnection(studentId: string, loginRefEnc: Buffer, lpuIdHash: string, at: Date): Promise<'saved' | 'taken'>;
+  /** Moves the status; returns true only when it changed (so expiry is told to the student once). */
+  setLpuStatus(studentId: string, status: LpuConnection['status']): Promise<boolean>;
+  markLpuOk(studentId: string, at: Date): Promise<void>;
+  setLpuAlerts(studentId: string, on: boolean): Promise<boolean>;
+  setLpuSeen(studentId: string, at: string, hash: string): Promise<void>;
+  /** Connected rows with alerts on whose last check is older than minIntervalMinutes; each is stamped checked now (a claim). */
+  claimLpuAlertChecks(now: Date, minIntervalMinutes: number, limit: number): Promise<LpuConnection[]>;
+  deleteLpuConnection(studentId: string): Promise<boolean>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }

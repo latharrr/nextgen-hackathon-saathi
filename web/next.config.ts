@@ -7,12 +7,19 @@ const noStore = [
   { key: 'X-Frame-Options', value: 'DENY' },
 ];
 
+// The LPU Live password page: no scripts at all (the form works without them), posts only to this origin.
+const lpuLive = [
+  ...noStore,
+  { key: 'Content-Security-Policy', value: "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" },
+];
+
 const config: NextConfig = {
   poweredByHeader: false,
   async headers() {
     return [
       { source: '/connect', headers: noStore },
       { source: '/connect/:path*', headers: noStore },
+      { source: '/connect/lpu-live', headers: lpuLive },
     ];
   },
 };

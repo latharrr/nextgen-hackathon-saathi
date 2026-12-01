@@ -1,4 +1,4 @@
-import { buildHttp, buildRuntime } from './app.js';
+import { buildHttp, buildRuntime, makeLpu } from './app.js';
 import { configSummary, loadEnv, secretValues, type Env } from './env.js';
 import { MemoryStore } from './db/memory.js';
 import { SupabaseStore } from './db/supabase.js';
@@ -40,8 +40,9 @@ async function main() {
   const store = makeStore(env);
   for (const phone of env.allowedPhones) await store.createStudent(phone, null);
 
-  const http = buildHttp(env, store, log);
-  const rt = buildRuntime(env, store, log);
+  const lpu = makeLpu(env, store, log); // one source and runner for the connect page and the tools (one task per student)
+  const http = buildHttp(env, store, log, undefined, lpu);
+  const rt = buildRuntime(env, store, log, { lpu });
   await http.listen({ port: env.PORT, host: env.HOST });
   log.info({ host: env.HOST, port: env.PORT }, 'saathi server listening');
   rt.worker.start();
@@ -54,6 +55,11 @@ async function main() {
     rt.followups.start();
     log.info({ days: env.FOLLOWUP_DAYS }, 'follow-up proposals on (proposed only, never sent without a Yes)');
   }
+  if (env.LPU_LIVE_ALERTS_ENABLED && rt.lpuAlerts) {
+    rt.lpuAlerts.start();
+    log.info({ everyMinutes: env.LPU_LIVE_ALERT_POLL_MINUTES }, 'LPU Live alerts on (opted-in students only, quiet hours respected)');
+  }
+  log.info({ lpuLive: lpu ? (env.LPU_LIVE_ENABLED_FOR_ALL ? 'all students' : 'owner only') : 'not configured' }, 'LPU Live');
   if (env.FOLLOWUP_DAYS_TEST_MINUTES) log.warn({ minutes: env.FOLLOWUP_DAYS_TEST_MINUTES }, '!!! FOLLOWUP_DAYS_TEST_MINUTES is set: follow-ups are proposed after MINUTES, not days (phone tests only) !!!');
 
   let shuttingDown = false;
@@ -64,6 +70,7 @@ async function main() {
     await http.close().catch(() => {});
     await rt.scheduler.stop();
     await rt.followups.stop();
+    await rt.lpuAlerts?.stop();
     await rt.worker.stop(12_000);
     await rt.outbox.stop();
     process.exit(0);

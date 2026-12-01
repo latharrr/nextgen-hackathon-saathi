@@ -17,7 +17,8 @@
     "smoke": "tsx scripts/smoke.ts",
     "check:web-secrets": "tsx scripts/check-web-secrets.ts",
     "simulate:oauth": "tsx scripts/simulate-oauth.ts",
-    "check:form": "tsx scripts/check-form.ts"
+    "check:form": "tsx scripts/check-form.ts",
+    "check:lpulive": "tsx scripts/check-lpulive.ts"
   },
   "license": "ISC",
   "type": "module",

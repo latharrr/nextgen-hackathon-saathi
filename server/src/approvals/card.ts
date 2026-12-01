@@ -2,6 +2,8 @@
  * Card text is rendered by code from canonical_payload only, never from model-written text:
  * what the student reads is exactly what is hashed and what will run.
  */
+import { formatIst } from '../reminders/parseDates.js';
+import { LLINES } from '../lpulive/copy.js';
 import { LINES } from '../copy.js';
 import type { ApprovalRow, CardButtons } from '../db/store.js';
 import { factLabel } from '../profile/facts.js';
@@ -101,6 +103,19 @@ const RENDERERS: Record<string, Renderer> = {
       return `Step ${k + 1} of ${steps.length}: ${inner}`;
     });
     return [`One Yes runs these ${steps.length} steps in order. If a step fails, the rest do not run.`, ...blocks].join('\n\n');
+  },
+  lpu_live_add_deadlines: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (!Array.isArray(p.items)) return genericRender(a);
+    const items = p.items.map(obj);
+    const undated = Array.isArray(p.undated) ? p.undated : [];
+    return [
+      `Add ${items.length === 1 ? 'this' : `these ${items.length}`} to your tracker?`,
+      ...items.map((x) => `• ${clean(x.course, 20)} ${clean(x.title, 80)}: ${typeof x.due_at === 'string' ? formatIst(new Date(x.due_at)) : '?'}${x.time_assumed ? ' (no time given)' : ''}`),
+      ...(undated.length ? ['Mentioned without a date (not added):', ...undated.map((u) => `• ${clean(u, 100)}`)] : []),
+      'From LPU Live staff posts (not checked by Saathi).',
+      LLINES.cardFooter,
+    ].join('\n');
   },
   sheet_forget: (a) => {
     const p = obj(a.canonical_payload.payload);

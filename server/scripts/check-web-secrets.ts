@@ -10,6 +10,7 @@ const WEB = fileURLToPath(new URL('../../web/', import.meta.url));
 const FORBIDDEN = [
   'SUPABASE_SERVICE_KEY', 'GOOGLE_CLIENT_SECRET', 'TOKEN_ENC_KEY', 'WA_TOKEN', 'WA_APP_SECRET', 'WA_VERIFY_TOKEN',
   'ANTHROPIC_API_KEY', 'COARENA_API_KEY', 'SIGNUP_CODE_PEPPER', 'PHONE_HASH_PEPPER', 'NEXT_PUBLIC_', 'GOCSPX-', 'service_role',
+  'POMERADO_API_KEY', 'LPU_LIVE_ENC_KEY', 'SARVAM_API_KEY', 'login_ref_enc', 'pom_',
 ];
 const SKIP = new Set(['node_modules', 'cache', '.git']);
 

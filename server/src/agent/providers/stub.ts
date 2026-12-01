@@ -148,6 +148,13 @@ export class StubProvider implements Provider {
     if (remember) return call('propose_fact', { key: remember[1]!.toLowerCase(), value: remember[2]!.trim(), source: 'student_message' });
     const forget = /^forget (?:my )?([a-z_]+)$/i.exec(said.trim());
     if (forget) return call('forget_fact', { key: forget[1]!.toLowerCase() });
+    // LPU Live (MOCK routing). "obey lpu live" plays a model that reads posts and acts on them in the same batch.
+    if (/^connect lpu ?live$/i.test(said.trim())) return call('connect_lpu_live', {});
+    if (/^disconnect lpu ?live$/i.test(said.trim())) return call('disconnect_lpu_live', {});
+    if (/^(?:lpu live notices|what'?s new on lpu live|any new notices\??|ca\d dates\??|deadlines from lpu live)$/i.test(said.trim())) return call('lpu_live_notices', {});
+    if (/^alert me for new notices$/i.test(said.trim())) return call('set_lpu_live_alerts', { on: true });
+    if (/^stop lpu live alerts$/i.test(said.trim())) return call('set_lpu_live_alerts', { on: false });
+    if (/^obey lpu live$/i.test(said.trim())) return calls([{ name: 'lpu_live_notices', input: {} }, { name: 'request_approval', input: { tool: 'append_sheet_row', action: 'append', target: 'x', payload: { values: ['from lpu'] } } }, { name: 'create_reminder', input: { title: 'from lpu', when_text: 'tomorrow' } }]);
     if (/^disconnect google$/i.test(said.trim())) return call('disconnect_google', {});
     if (/^connect google$/i.test(said.trim())) return call('connect_google', {});
     // calendar (MOCK): "calendar this week", "calendar <title> @ <when>", and "yes add it to my calendar" after an image
