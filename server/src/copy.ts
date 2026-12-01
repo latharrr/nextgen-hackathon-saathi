@@ -76,3 +76,23 @@ export const ALREADY_DONE: Record<string, string> = {
   bundle: "That was already done, I can't undo it.",
 };
 export const undoCardLine = (what: string) => `Okay, cancelled the card: ${what}`;
+
+/**
+ * Holding lines for a slow turn (Saathi's voice: short, plain). A task set when the student's words name the task, else
+ * the general set; never the same line twice in a row for one student.
+ */
+export const HOLDING: { general: string[]; tasks: [RegExp, string[]][]; slow: string } = {
+  general: ['Digging into this, one sec.', 'Still on it, checking now.', 'Working on it, one sec.', 'Looking into it now.', 'On it, this one needs a moment.', 'Give me a moment, checking.'],
+  tasks: [
+    [/\blpu\b|\bnotices?\b|\bca\d\b/i, ['Checking LPU Live, one sec.', 'Looking at your LPU Live groups now.']],
+    [/\b(?:e-?mails?|mail|inbox|draft)\b/i, ['Working on the email, one sec.', 'Checking your email now.']],
+    [/\b(?:drive|sheets?|tracker|spreadsheet)\b/i, ['Opening your sheet, one sec.', 'Checking your Drive now.']],
+    [/\b(?:search|find|research|look up|jobs?|internships?)\b/i, ['Searching now, one sec.', 'Looking that up, one sec.']],
+  ],
+  slow: 'Still working, this one is slow.',
+};
+export function holdingLine(said: string, last: string | null, pick: (n: number) => number = (n) => Math.floor(Math.random() * n)): string {
+  const set = HOLDING.tasks.find(([re]) => re.test(said))?.[1] ?? HOLDING.general;
+  const options = set.filter((l) => l !== last);
+  return options[pick(options.length)] ?? set[0]!;
+}

@@ -205,7 +205,8 @@ export function buildRuntime(
   } : null;
   const worker = new Worker(store, env, { image, voice, followups: env.FOLLOWUPS_ENABLED, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined,
     // reactions: live sends outside tests only (the same rule as typing), unless a test turns them on
-    react: (o.reactions ?? typingEnabled(env)) ? (to, id, emoji) => sender.react(to, id, emoji) : null }, log);
+    react: (o.reactions ?? typingEnabled(env)) ? (to, id, emoji) => sender.react(to, id, emoji) : null,
+    holding: env.HOLDING_MESSAGES_ENABLED ? { afterMs: env.HOLDING_MESSAGE_AFTER_MS, slowMs: env.HOLDING_SLOW_AFTER_MS } : null }, log);
   const outbox = new OutboxSender(store, sender, log);
   // built always, started only by index.ts when REMINDERS_ENABLED=true
   const scheduler = new ReminderScheduler(store, { pollSeconds: env.REMINDER_POLL_SECONDS, dailyCap: env.REMINDER_DAILY_SEND_CAP, templateName: env.REMINDER_TEMPLATE_NAME ?? null, now: o.clock ?? (() => new Date()) }, log);
