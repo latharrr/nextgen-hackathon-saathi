@@ -12,7 +12,18 @@ export const RLINES = {
   nextStep: "Say 'fill this form' with the link and I'll start.",
 } as const;
 
-export const reminderLine = (title: string, due: Date, sentAt: Date) => `Reminder: ${title} is due ${formatIst(due)} (${timeLeftLabel(due, sentAt)}).`;
+/** "Call my friends" -> "call your friends": the student's own words, spoken back naturally. */
+const toAction = (title: string) =>
+  title
+    .trim()
+    .replace(/\bmy\b/gi, (m) => (m.startsWith('M') ? 'Your' : 'your'))
+    .replace(/^./, (c) => c.toLowerCase());
+
+/** Firing now: one short natural line, no date clutter. Firing ahead: title plus when it is due. */
+export const reminderLine = (title: string, due: Date, sentAt: Date) => {
+  const left = timeLeftLabel(due, sentAt);
+  return left === 'now' ? `Time to ${toAction(title)}.` : `Reminder: ${title} is due ${formatIst(due)} (${left}).`;
+};
 export const createdLine = (sendsSet: string, title: string, due: Date) => `Done. I'll remind you ${sendsSet} before ${title} (${formatIst(due)}). (I'll message you if you've chatted in the last 24 h.)`;
 export const unclearLine = (title: string) => `I'm not sure of the date for ${title}. What exact date and time should I use?`;
 export const cancelledLine = (title: string) => `Cancelled the reminder for ${title}.`;

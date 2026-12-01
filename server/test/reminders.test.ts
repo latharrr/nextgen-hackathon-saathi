@@ -263,7 +263,7 @@ describe('reminder tools', () => {
     expect(await t.say('start reminders')).toBe(RLINES.on);
     await t.say('remind: Zeta form | in 2 minutes');
     await t.advance(3);
-    expect(t.h.sender.sent[t.h.sender.sent.length - 1]!.body).toMatch(/^Reminder: Zeta form is due .+ \(now\)\./);
+    expect(t.h.sender.sent[t.h.sender.sent.length - 1]!.body).toBe('Time to zeta form.');
   });
 });
 
@@ -279,11 +279,27 @@ describe('scheduler', () => {
     expect(t.h.store.outbox.filter((o) => o.idempotency_key?.startsWith('reminder:') && o.status === 'queued')).toHaveLength(1);
     await t.h.drain(); // the outbox worker makes the send
     const msg = t.h.sender.sent[t.h.sender.sent.length - 1]!;
-    expect(msg.body).toBe(`${reminderLine('submit the Nimbus form', new Date(t.h.store.reminders[0]!.due_at), t.clock())}\n${RLINES.nextStep}`);
-    expect(msg.body).toMatch(/\(now\)\.\n/);
+    expect(msg.body).toBe(reminderLine('submit the Nimbus form', new Date(t.h.store.reminders[0]!.due_at), t.clock()));
+    expect(msg.body).toBe('Time to submit the Nimbus form.');
     expect(await t.advance(10)).toBe(0); // nothing left: queued once
     expect(t.h.store.sends[0]!.state).toBe('sent');
-    expect(t.h.sender.sent.filter((m) => m.body.startsWith('Reminder:'))).toHaveLength(1);
+    expect(t.h.sender.sent.filter((m) => m.body.startsWith('Time to'))).toHaveLength(1);
+  });
+  it('the form hint appears only on tracker (form deadline) reminders, and a firing-now line is natural', async () => {
+    const t = await setup();
+    await t.say('remind: Call my friends | in 2 minutes');
+    const sid = t.h.store.reminders[0]!.student_id;
+    const due = new Date(t.clock().getTime() + 2 * 60_000);
+    await t.h.store.createReminder(sid, { title: 'Nimbus form', due_at: due.toISOString(), source: 'tracker', source_ref: 'sheet:row2' }, [{ lead_minutes: 0, send_at: due.toISOString() }]);
+    t.setClock(due.getTime() + 1000);
+    await t.h.rt.scheduler.tick();
+    await t.h.drain();
+    const bodies = t.h.sender.sent.map((m) => m.body);
+    const manual = bodies.find((b) => b.includes('call your friends'))!;
+    const tracker = bodies.find((b) => b.includes('nimbus form'))!;
+    expect(manual).toBe('Time to call your friends.');
+    expect(manual).not.toContain(RLINES.nextStep);
+    expect(tracker).toBe(`Time to nimbus form.\n${RLINES.nextStep}`);
   });
   it('a one-shot reminder is done after its last send; list_reminders hides done, cancelled and past-due ones', async () => {
     const t = await setup();
@@ -320,10 +336,10 @@ describe('scheduler', () => {
     };
     await t.advance(3); // queued, then the mark failed: row goes back to pending with a backoff
     t.h.store.markSendResult = mark;
-    const sent = t.h.sender.sent.filter((m) => m.body.startsWith('Reminder: Acme form')).length;
+    const sent = t.h.sender.sent.filter((m) => m.body.startsWith('Time to acme form')).length;
     expect(sent).toBe(1);
     await t.advance(10); // re-claimed and re-queued with the same key: dropped
-    expect(t.h.sender.sent.filter((m) => m.body.startsWith('Reminder: Acme form'))).toHaveLength(1);
+    expect(t.h.sender.sent.filter((m) => m.body.startsWith('Time to acme form'))).toHaveLength(1);
     expect(t.h.store.outbox.filter((o) => o.idempotency_key?.startsWith('reminder:'))).toHaveLength(1);
   });
   it('cancelled, opted-out and stale sends are skipped; stale is measured from send_at, not due_at', async () => {
