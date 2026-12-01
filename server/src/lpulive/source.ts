@@ -198,7 +198,15 @@ export function pomeradoSource(c: PomeradoSourceCfg, db: Store): LpuLiveSource {
           e = embedded.get(studentId);
         }
         const ms = e?.groups.get(groupId);
-        return ms ? { ok: true, value: within(ms) } : { ok: false, fail: 'bad_result' };
+        if (ms) return { ok: true, value: within(ms) };
+        // the same tool reads one course thread when given its name (the list carries no messages): newest first, one page
+        const t = await run(c.groupsTool, { group_name: groupId, limit: 50 }, auth, signal);
+        if (!t.ok) return t.fail === 'expired' ? expired(studentId) : t;
+        if (saysUnauthorized(t.value)) return expired(studentId);
+        const tm = parseMessages(t.value);
+        if (!tm) return { ok: false, fail: 'bad_result' };
+        await db.markLpuOk(studentId, c.now());
+        return { ok: true, value: within(tm) };
       }
       const r = await run(c.messagesTool, { group_id: groupId, since_days: sinceDays }, auth, signal);
       if (!r.ok) return r.fail === 'expired' ? expired(studentId) : r;
