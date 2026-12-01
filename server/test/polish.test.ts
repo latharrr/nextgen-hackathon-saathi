@@ -82,8 +82,16 @@ describe('undo / cancel that', () => {
   it('a follow-up proposal is cancelled (follow-up tests cover the scheduler side)', async () => {
     expect(LINES.undoFollowup).toBe('Okay, cancelled the follow-up suggestion.');
   });
-  it('no client can call a delete API', () => {
-    for (const f of ['src/gmail/client.ts', 'src/calendar/client.ts', 'src/sheets/client.ts']) expect(readFileSync(f, 'utf8'), f).not.toMatch(/'DELETE'|method: "DELETE"|\/trash|batchDelete|:clear/);
+  it('no client can call a delete API, except the one calendar delete reached only through an approved card', () => {
+    for (const f of ['src/gmail/client.ts', 'src/sheets/client.ts']) expect(readFileSync(f, 'utf8'), f).not.toMatch(/'DELETE'|method: "DELETE"|\/trash|batchDelete|:clear/);
+    // calendar: the single DELETE is deleteEvent, and only the commit tool delete_calendar_event calls it
+    const cal = readFileSync('src/calendar/client.ts', 'utf8');
+    expect(cal).not.toMatch(/\/trash|batchDelete|:clear/);
+    expect(cal.match(/'DELETE'/g)).toHaveLength(3); // the guard rule, the call() method type, and deleteEvent's one call
+    const callers = files('src').filter((f) => /\bdeleteEvent\(/.test(readFileSync(f, 'utf8')) && !f.endsWith(join('calendar', 'client.ts')));
+    expect(callers).toEqual([join('src', 'tools', 'calendarDelete.ts')]);
+    const del = readFileSync('src/tools/calendarDelete.ts', 'utf8');
+    expect(del.slice(del.indexOf("name: 'delete_calendar_event'"))).toContain("level: 'commit'");
     const worker = readFileSync('src/queue/worker.ts', 'utf8');
     const undo = worker.slice(worker.indexOf('private async undo('), worker.indexOf('private async enqueueCards('));
     expect(undo).not.toMatch(/delete|sendDraft|createDraft|insertEvent|append|submit/i);

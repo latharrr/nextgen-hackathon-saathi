@@ -15,6 +15,7 @@ import { oauthRoutes } from './oauth/routes.js';
 import { parseKey } from './oauth/tokenCrypto.js';
 import { googleTools } from './tools/googleTools.js';
 import { sheetTools } from './tools/sheetTools.js';
+import { sheetCreateTools } from './tools/sheetCreate.js';
 import type { SheetsDeps } from './sheets/client.js';
 import { researchTools, type ResearchDeps } from './tools/research.js';
 import { formTools, type FormsDeps } from './tools/formTools.js';
@@ -145,6 +146,7 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
   const tools: Tool[] = [
     ...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google),
     ...sheetTools(sheets, sheetsCfg(env)),
+    ...sheetCreateTools(sheets),
     ...researchTools(x.research ?? researchDeps(env)),
     ...formTools(x.forms !== undefined ? x.forms : formsDeps(env, google, sheets)),
     ...reminderTools(remindersDeps(env, sheets, x.clock)),
@@ -189,7 +191,7 @@ export function buildRuntime(
   const extract = o.extract !== undefined ? o.extract : claudeExtractor(providers.primary);
   const dispatcher = new Dispatcher(o.tools ?? defaultTools(env, google, { sheets: sheetsDeps(env, google, log), research: researchDeps(env, log), forms: formsDeps(env, google, sheetsDeps(env, google, log), log), clock: o.clock, lpu, extract }), store, env.TOOL_TIMEOUT_MS, { ttlMinutes: env.APPROVAL_TTL_MINUTES, maxPending: env.MAX_PENDING_APPROVALS });
   const mediaKey = google?.cfg.key ?? (env.TOKEN_ENC_KEY ? parseKey(env.TOKEN_ENC_KEY) : null);
-  const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS, mediaKey, now: o.clock };
+  const loopDeps = { store, router, dispatcher, maxToolCalls: env.MAX_TOOL_CALLS_PER_TURN, historyMessages: env.HISTORY_MESSAGES, maxInputTokens: env.LLM_MAX_INPUT_TOKENS, mediaKey, now: o.clock, wit: env.WIT_ENABLED };
   const media = { token: env.WA_TOKEN ?? '', graphVersion: env.WA_GRAPH_VERSION, timeoutMs: 15_000, fetch: o.mediaFetch };
   const image: LoadImage | null = env.IMAGE_ENABLED ? (p) => loadImage(store, { media, maxBytes: env.IMAGE_MAX_BYTES, dailyMax: env.IMAGE_PER_STUDENT_DAILY_MAX }, p.studentId, p.mediaId, p.mime, p.signal) : null;
   const now = () => (o.clock ?? (() => new Date()))();

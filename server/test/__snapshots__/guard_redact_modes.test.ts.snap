@@ -248,6 +248,62 @@ exports[`tool schemas > every tool schema is a plain object schema > create_remi
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > create_sheet 1`] = `
+{
+  "description": "internal: create the approved Google Sheet",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "create",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "headers": {
+            "items": {
+              "maxLength": 50,
+              "minLength": 1,
+              "type": "string",
+            },
+            "maxItems": 26,
+            "minItems": 1,
+            "type": "array",
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "title",
+          "headers",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "const": "Google Sheets",
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "create_sheet",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > disconnect_google 1`] = `
 {
   "description": "Ask to disconnect the student's Google account. Sends a Yes / Edit / No card; nothing is deleted until they tap Yes.",
@@ -880,6 +936,38 @@ exports[`tool schemas > every tool schema is a plain object schema > prepare_for
     "type": "object",
   },
   "name": "prepare_form",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > prepare_sheet_create 1`] = `
+{
+  "description": "The student asked for a new Google Sheet ('make a sheet for today's class'). Give a short title and the column headers (from what they asked; sensible ones if they gave none). Saathi shows a Yes/Edit/No card and creates it only after Yes.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "headers": {
+        "items": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string",
+        },
+        "maxItems": 26,
+        "minItems": 1,
+        "type": "array",
+      },
+      "title": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "title",
+      "headers",
+    ],
+    "type": "object",
+  },
+  "name": "prepare_sheet_create",
 }
 `;
 

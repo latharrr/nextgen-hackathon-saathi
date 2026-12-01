@@ -525,6 +525,14 @@ export class SupabaseStore implements Store {
   async markCalendarEventFailed(id: string, studentId: string) {
     await this.eventPatch(id, studentId, { state: 'failed', lease_until: null }, 'markCalendarEventFailed');
   }
+  async listCreatedEvents(studentId: string, limit: number) {
+    const rows = must(await this.db.from('calendar_events').select(EVENT_COLS).eq('student_id', studentId).eq('state', 'created').order('created_at', { ascending: false }).limit(limit), 'listCreatedEvents') as Record<string, unknown>[];
+    return rows.map((r) => this.eventOut(r));
+  }
+  async getCreatedEventByGoogleId(studentId: string, googleEventId: string) {
+    const r = must(await this.db.from('calendar_events').select(EVENT_COLS).eq('student_id', studentId).eq('google_event_id', googleEventId).eq('state', 'created').limit(1).maybeSingle(), 'getCreatedEventByGoogleId') as Record<string, unknown> | null;
+    return r ? this.eventOut(r) : null;
+  }
   async findCreatedEventByHash(studentId: string, contentHash: string) {
     const r = must(await this.db.from('calendar_events').select(EVENT_COLS).eq('student_id', studentId).eq('content_hash', contentHash).eq('state', 'created').order('created_at', { ascending: false }).limit(1).maybeSingle(), 'findCreatedEventByHash') as Record<string, unknown> | null;
     return r ? this.eventOut(r) : null;

@@ -16,7 +16,7 @@ import { buildTurns, estimateTokens, type Part, type Turn } from './transcript.j
 import { AbortedError } from './types.js';
 import { IMAGE_RULES, IMAGE_TURN_TOOLS, imageContextBlock, imagePart, readImageContext, saveImageContext, splitExtract, type TurnImage } from '../vision/describeImage.js';
 
-export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number; mediaKey?: Buffer | null; now?: () => Date };
+export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number; mediaKey?: Buffer | null; now?: () => Date; wit?: boolean };
 export type EditContext = { approvalId: string; canonical: CanonicalPayload; text: string };
 /** onToolStart: called once, when the first tool of this turn runs (the worker reacts 👀). */
 export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null; fromVoice?: boolean; followup?: boolean; onToolStart?: () => void };
@@ -36,7 +36,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   ]);
   const now = d.now?.() ?? new Date();
   const lastImage = ctx.image ? null : await readImageContext(d.store, d.mediaKey ?? null, ctx.studentId, now).catch(() => null);
-  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null, jobSearch: !!d.dispatcher.get('search_jobs'), gmailSend: !!d.dispatcher.get('send_email'), inbox: !!d.dispatcher.get('read_email'), followup: !!ctx.followup }) + (ctx.image ? IMAGE_RULES : lastImage ? imageContextBlock(lastImage) : '');
+  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null, jobSearch: !!d.dispatcher.get('search_jobs'), gmailSend: !!d.dispatcher.get('send_email'), inbox: !!d.dispatcher.get('read_email'), followup: !!ctx.followup, wit: d.wit ?? true }) + (ctx.image ? IMAGE_RULES : lastImage ? imageContextBlock(lastImage) : '');
   const turns: Turn[] = buildTurns(history, userText, d.maxInputTokens, estimateTokens(system) + (ctx.image ? 1600 : 0));
   if (ctx.image) turns[turns.length - 1]!.parts.unshift(imagePart(ctx.image));
   // Image turns: no tools unless the student's own caption asks for something; never request_approval or a commit tool.

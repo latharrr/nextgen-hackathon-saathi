@@ -2,7 +2,8 @@
  * Job 8: Google Calendar. prepare_calendar_event (draft) resolves the time in code, checks grounding and duplicates,
  * and makes the card; create_calendar_event (commit, internal, never offered to the model) runs only on the card's
  * Yes, from the stored payload, with a deterministic event id so one approval can never create two events.
- * list_upcoming_events (read, optional) shows titles and times only. Nothing here invites, edits or deletes.
+ * list_upcoming_events (read, optional) shows titles and times only. Nothing here invites or edits; deleting is
+ * calendarDelete.ts (only events Saathi created, only after a Yes).
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -20,6 +21,7 @@ import { aadFor, encrypt } from '../oauth/tokenCrypto.js';
 import { istDay } from '../queue/worker.js';
 import { readImageContext } from '../vision/describeImage.js';
 import type { Tool, ToolCtx, ToolResult } from './registry.js';
+import { calendarDeleteTools } from './calendarDelete.js';
 
 export type CalendarToolDeps = { cal: CalendarDeps | null; enabled: boolean; dailyMax: number; now: () => Date };
 type R = ToolResult;
@@ -211,7 +213,7 @@ export function calendarTools(d: CalendarToolDeps): Tool[] {
     return { ...r, proof: { ...(r.proof as object), link: withAuthuser(link, (await ctx.db.getOAuthTokens(ctx.studentId, 'google'))?.google_email ?? null) } };
   };
 
-  const tools: Tool[] = [prepare as Tool, create as Tool];
+  const tools: Tool[] = [prepare as Tool, create as Tool, ...(d.cal ? calendarDeleteTools(d.cal, d.now, scoped, consent) : [])];
   if (d.cal?.listEnabled) {
     const list: Tool<Record<string, never>> = {
       name: 'list_upcoming_events',

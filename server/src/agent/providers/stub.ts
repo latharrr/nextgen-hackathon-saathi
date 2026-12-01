@@ -159,6 +159,12 @@ export class StubProvider implements Provider {
     if (/^connect google$/i.test(said.trim())) return call('connect_google', {});
     // calendar (MOCK): "calendar this week", "calendar <title> @ <when>", and "yes add it to my calendar" after an image
     if (/^calendar this week$/i.test(said.trim())) return call('list_upcoming_events', {});
+    // calendar delete (MOCK): "delete my 5pm class" (a time, then title words) or "delete my <title words>"
+    const del = /^delete (?:my |the )?(?:(\d{1,2}(?::\d{2})?\s*(?:am|pm))\s*)?(.*?)\s*$/i.exec(said.trim());
+    if (del && (del[1] || del[2])) return call('prepare_calendar_delete', { ...(del[1] ? { when_text: del[1] } : {}), ...(del[2] ? { title_words: del[2] } : {}) });
+    // sheet create (MOCK): "make a sheet <title> | col, col"
+    const mk = /^make a sheet (.+?)\s*\|\s*(.+)$/i.exec(said.trim());
+    if (mk) return call('prepare_sheet_create', { title: mk[1]!, headers: mk[2]!.split(',').map((x) => x.trim()) }, 'Here is the sheet.');
     const cal = /^calendar (.+?) @ (.+)$/i.exec(said.trim());
     if (cal) return call('prepare_calendar_event', { title: cal[1]!, when_text: cal[2]! }, 'Here is the event.');
     const ic = /<image_context[^>]*>\ntitle: (.*)\ndate: (.*)\n/.exec(req.system);
