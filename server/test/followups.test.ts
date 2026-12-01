@@ -189,6 +189,16 @@ describe('follow-up proposals', () => {
       expect(src, f).not.toMatch(/sendDraft|createDraft/);
     }
   });
+  it('0d: check:db calls claim_due_followups only on a local database and writes only its fixed test student', () => {
+    const src = readFileSync('scripts/check-db.ts', 'utf8');
+    const fn = src.slice(src.indexOf('async function checkPhase8'), src.indexOf('async function checkPhase7'));
+    const call = fn.indexOf('from claim_due_followups(');
+    expect(call).toBeGreaterThan(fn.indexOf('if (local) {'));
+    expect(fn.match(/from claim_due_followups\(/g)).toHaveLength(1);
+    expect(fn).toContain('insert into students (id, wa_phone) values ($1, $2)');
+    expect(fn).not.toMatch(/phone\(\)|randomUUID|now\(\)'?\)/);
+    expect(src).toMatch(/const PHASE8_STUDENT = '00000000-0000-4000-8000-0000000c0012'/);
+  });
   it('the proposal line is exact', () => {
     expect(followupProposalLine('a@b.co', 'S', 'Tue, 1 Dec 2026')).toBe('No reply yet from a@b.co to "S" (sent Tue, 1 Dec 2026). Want me to draft a follow-up? Reply yes or no.');
   });

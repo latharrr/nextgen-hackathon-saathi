@@ -411,11 +411,19 @@ async function checkEmailDrafts(c: pg.Client) {
   record('email_drafts: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
 }
 
+/** One fixed test student for the 0012 checks: every row these checks write belongs to it, and it is removed first and last. */
+const PHASE8_STUDENT = '00000000-0000-4000-8000-0000000c0012';
+const PHASE8_PHONE = '+99900000012';
 async function checkPhase8(c: pg.Client) {
   if (!(await c.query(MARKERS['0012_email_sends.sql']!)).rows[0].ok) return record('0012 checks', 'NOT RUN', '0012_email_sends.sql not applied (pass --migrate)');
-  const ph = phone();
-  created.phones.push(ph);
-  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const wipe = async () => {
+    await c.query('delete from email_followups where student_id = $1', [PHASE8_STUDENT]);
+    await c.query('delete from email_sends where student_id = $1', [PHASE8_STUDENT]);
+    await c.query('delete from approvals where student_id = $1', [PHASE8_STUDENT]);
+    await c.query('delete from students where id = $1 or wa_phone = $2', [PHASE8_STUDENT, PHASE8_PHONE]);
+  };
+  await wipe(); // a run that died half-way left its rows: start clean
+  const sid = (await c.query(`insert into students (id, wa_phone) values ($1, $2) returning id`, [PHASE8_STUDENT, PHASE8_PHONE])).rows[0].id as string;
   const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
   const appr = async () => (await c.query(`insert into approvals (student_id, tool, action, canonical_payload, payload_hash, expires_at) values ($1, 'send_email', 'send', '{}', $2, now() + interval '30 minutes') returning id`, [sid, `chk-${suffix()}`])).rows[0].id as string;
   const hash = `chk-hash-${suffix()}`;
@@ -443,16 +451,19 @@ async function checkPhase8(c: pg.Client) {
   await c.query(`insert into email_followups (student_id, email_send_id, due_at) values ($1, $2, '2020-01-01T00:00:00Z')`, [sid, sent]);
   const dupFollowup = await rejects(c.query(`insert into email_followups (student_id, email_send_id, due_at) values ($1, $2, '2020-01-01T00:00:00Z')`, [sid, sent]), '23505');
   const badFuState = await rejects(c.query(`insert into email_followups (student_id, email_send_id, due_at, state) values ($1, $2, '2020-01-01T00:00:00Z', 'sent')`, [sid, await ins(await appr(), 'sent', 'r-3', 'm-3')]), '23514');
-  const mine = async () => ((await c.query(`select id, student_id from claim_due_followups(50, 120)`)).rows as { student_id: string }[]).filter((r) => r.student_id === sid).length;
-  const first = await mine();
-  const second = await mine();
-  record('email_followups: one per email, state check, claim_due_followups leases once', dupFollowup && badFuState && first === 1 && second === 0 ? 'PASS' : 'FAIL', `dup=${dupFollowup} badState=${badFuState} firstClaim=${first} secondClaim=${second}`);
+  record('email_followups: one per email, state check', dupFollowup && badFuState ? 'PASS' : 'FAIL', `dup=${dupFollowup} badState=${badFuState}`);
+  // claim_due_followups has no student filter: it would lease any due row in the database. It is exercised only on a
+  // throwaway local Postgres, never on a shared or live one.
+  if (local) {
+    const mine = async () => ((await c.query(`select id, student_id from claim_due_followups(50, 120)`)).rows as { student_id: string }[]).filter((r) => r.student_id === sid).length;
+    const first = await mine();
+    const second = await mine();
+    record('claim_due_followups leases a due row once (local database only)', first === 1 && second === 0 ? 'PASS' : 'FAIL', `firstClaim=${first} secondClaim=${second}`);
+  } else record('claim_due_followups leases a due row once', 'NOT RUN', 'remote database: the claim would lease other students\' rows, so it runs only on a throwaway local Postgres');
   const optOut = (await c.query(`select followups_opt_out from students where id = $1`, [sid])).rows[0].followups_opt_out;
   const anonExec = (await c.query(`select has_function_privilege('anon', 'public.claim_due_followups(int,int)', 'execute') as a, has_function_privilege('authenticated', 'public.claim_due_followups(int,int)', 'execute') as b`)).rows[0];
   record('students.followups_opt_out defaults false; claim_due_followups not executable by anon/authenticated', optOut === false && !anonExec.a && !anonExec.b ? 'PASS' : 'FAIL', `optOut=${optOut} anon=${anonExec.a} authenticated=${anonExec.b}`);
-  await c.query('delete from email_followups where student_id = $1', [sid]);
-  await c.query('delete from email_sends where student_id = $1', [sid]);
-  await c.query('delete from students where id = $1', [sid]);
+  await wipe();
   const rls = (await c.query(`select bool_and(relrowsecurity and relforcerowsecurity) as ok from pg_class where oid in ('public.email_sends'::regclass, 'public.inbox_results'::regclass, 'public.email_followups'::regclass)`)).rows[0].ok;
   record('0012 tables: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
 }
