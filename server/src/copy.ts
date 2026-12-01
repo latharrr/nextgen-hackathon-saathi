@@ -10,11 +10,11 @@ export const LINES = {
   empty: "Sorry, I didn't get that. Could you say it another way?",
   // approval cards (fixed copy from the Phase 2 spec)
   cardFooter: 'Reply with a button, or type yes / edit / no.',
-  declined: "Okay, I won't do that.",
+  declined: 'Okay, dropped it.',
   /** A plain "ok" / "thanks" right after a card was dismissed with No. */
   declinedAck: 'Got it, nothing added.',
   editPrompt: 'What should I change?',
-  expired: 'That request expired. I can ask again if you want.',
+  expired: 'That card expired, so I dropped it.',
   alreadyHandled: 'That one is already handled.',
   replaced: 'That card was replaced. Use the latest one.',
   whichCard: 'You have more than one request open. Tap the button on the one you mean.',

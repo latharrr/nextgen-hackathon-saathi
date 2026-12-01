@@ -11,7 +11,7 @@ import type { CalendarEventRow } from '../db/store.js';
 import { eventIdFor } from '../calendar/eventId.js';
 import { getEvent, insertEvent, listUpcoming, type CalendarDeps, type EventPayload, type GoogleEvent } from '../calendar/client.js';
 import { calendarConsent, calendarCreated, calendarExists, calendarNotSure, CLINES } from '../calendar/copy.js';
-import { CALENDAR_HOME } from '../calendar/links.js';
+import { CALENDAR_HOME, withAuthuser } from '../calendar/links.js';
 import { resolveWhen, whenLabel } from '../calendar/when.js';
 import { inventedIn } from '../forms/draft.js';
 import { issueConnectToken, linksPerDay } from '../oauth/connectTokens.js';
@@ -104,8 +104,12 @@ export function calendarTools(d: CalendarToolDeps): Tool[] {
       const existing = await ctx.db.findCreatedEventByHash(ctx.studentId, eventContentHash(payload));
       if (existing) {
         const g = await getEvent(d.cal, ctx.studentId, existing.google_event_id, ctx.signal);
-        if (!g.ok && !g.missing) return fixed(calendarExists(existing.html_link ?? CALENDAR_HOME), { status: 'already_created' });
-        if (g.ok && live(g.event)) return fixed(calendarExists(g.event.htmlLink ?? existing.html_link ?? CALENDAR_HOME), { status: 'already_created' });
+        const email = (await ctx.db.getOAuthTokens(ctx.studentId, 'google'))?.google_email ?? null;
+        if (!g.ok && !g.missing) return fixed(calendarExists(existing.html_link ? withAuthuser(existing.html_link, email) : CALENDAR_HOME), { status: 'already_created' });
+        if (g.ok && live(g.event)) {
+          const l = g.event.htmlLink ?? existing.html_link;
+          return fixed(calendarExists(l ? withAuthuser(l, email) : CALENDAR_HOME), { status: 'already_created' });
+        }
       }
       const r = await ctx.requestApproval({ tool: 'create_calendar_event', action: 'create_event', target: title, payload, kind: 'action' });
       return r.ok ? { ok: true, data: { status: 'card_sent', ref: r.ref, note: 'Card sent; nothing is added until the student taps Yes.' }, approvalId: r.approvalId } : { ok: false, data: null, error: r.error };
@@ -197,6 +201,14 @@ export function calendarTools(d: CalendarToolDeps): Tool[] {
       }
       return insert(false);
     },
+  };
+  // the event link in the proof opens in the connected account (authuser), like the Gmail links
+  const createRaw = create.run;
+  create.run = async (ctx, input) => {
+    const r = await createRaw(ctx, input);
+    const link = (r.proof as { link?: unknown } | undefined)?.link;
+    if (typeof link !== 'string' || link === CALENDAR_HOME) return r;
+    return { ...r, proof: { ...(r.proof as object), link: withAuthuser(link, (await ctx.db.getOAuthTokens(ctx.studentId, 'google'))?.google_email ?? null) } };
   };
 
   const tools: Tool[] = [prepare as Tool, create as Tool];

@@ -131,7 +131,7 @@ describe('Calendar content', () => {
     expect(cal.bodies[0]).toEqual(eventBody(eventIdFor(h.store.approvals.at(-1)!.id), approved));
     expect(cal.calls[0]).toContain('sendUpdates=none');
     const ev = [...cal.events.values()][0]!;
-    expect(reply).toBe(`Added to your calendar. Nobody was invited. Open it: ${ev.htmlLink}. Placement talk, Fri, 4 Dec 2026, 4:00 PM IST.`);
+    expect(reply).toBe(`Added to your calendar. Nobody was invited. Open it: ${ev.htmlLink}&authuser=a%40example.com. Placement talk, Fri, 4 Dec 2026, 4:00 PM IST.`); // opens in the connected account
     expect(h.store.calendarEvents[0]).toMatchObject({ state: 'created', html_link: ev.htmlLink, google_event_id: ev.id });
     expect(JSON.stringify(h.store.calendarEvents)).not.toContain('Placement talk'); // title encrypted at rest
   });
@@ -141,7 +141,7 @@ describe('Calendar content', () => {
     await say('calendar Nimbus deadline @ 5 Dec');
     expect(renderCard(h.store.approvals.at(-1)!).body).toContain('Sat, 5 Dec 2026 (all day)');
     expect(renderCard(h.store.approvals.at(-1)!).body).toContain('Duration: all day');
-    expect(await press('no')).toBe("Okay, I won't do that.");
+    expect(await press('no')).toBe('Okay, dropped it.');
     expect((await say('calendar Old talk @ today 9am')).body).toBe(CLINES.pastDate);
     await say('calendar Nimbus deadline @ 5 Dec');
     const first = h.store.approvals.at(-1)!;
@@ -178,7 +178,7 @@ describe('Calendar idempotency', () => {
     expect(s.cal.events.size).toBe(1);
     const before = s.h.store.approvals.length;
     const reply = (await s.say('calendar Placement talk @ friday 4pm')).body;
-    expect(reply).toBe(calendarExists([...s.cal.events.values()][0]!.htmlLink));
+    expect(reply).toBe(calendarExists(`${[...s.cal.events.values()][0]!.htmlLink}&authuser=a%40example.com`));
     expect(s.h.store.approvals.length).toBe(before); // no card
   });
 
@@ -349,5 +349,14 @@ describe('Image to calendar', () => {
     const r = await s.tool('create_calendar_event', { approvalId: '2f0c5b7e-0000-4000-8000-000000000001', action: 'create_event', payload: payload() }, 'model');
     expect(r.error).toBe('approval_required');
     expect(s.cal.bodies).toHaveLength(0);
+  });
+});
+
+describe('calendar link account', () => {
+  it('authuser is added when the email is known; the link is unchanged without it or off Google', async () => {
+    const { withAuthuser } = await import('../src/calendar/links.js');
+    expect(withAuthuser('https://www.google.com/calendar/event?eid=abc', 'a+b@example.com')).toBe('https://www.google.com/calendar/event?eid=abc&authuser=a%2Bb%40example.com');
+    expect(withAuthuser('https://www.google.com/calendar/event?eid=abc', null)).toBe('https://www.google.com/calendar/event?eid=abc');
+    expect(withAuthuser('https://evil.example/x', 'a@b.example')).toBe('https://evil.example/x');
   });
 });
