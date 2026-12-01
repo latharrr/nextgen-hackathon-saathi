@@ -17,7 +17,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   // The marketing site is one static page in public/landing.html, served at "/".
   async rewrites() {
-    return { beforeFiles: [{ source: '/', destination: '/landing.html' }, { source: '/ppt', destination: '/ppt.html' }, { source: '/ppt/', destination: '/ppt.html' }], afterFiles: [], fallback: [] };
+    return { beforeFiles: [{ source: '/', destination: '/landing.html' }, { source: '/ppt', destination: '/ppt.html' }, { source: '/ppt/', destination: '/ppt.html' }, { source: '/privacy', destination: '/privacy.html' }, { source: '/privacy/', destination: '/privacy.html' }, { source: '/terms', destination: '/terms.html' }, { source: '/terms/', destination: '/terms.html' }], afterFiles: [], fallback: [] };
   },
   async headers() {
     return [

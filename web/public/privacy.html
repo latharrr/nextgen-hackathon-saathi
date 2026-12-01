@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Saathi Privacy Policy</title>
+<style>body{max-width:44rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,sans-serif;line-height:1.6;color:#1a1a1a}h1{font-size:1.6rem}h2{font-size:1.1rem;margin-top:1.8rem}</style></head>
+<body>
+<h1>Saathi Privacy Policy</h1>
+<p>Last updated: 30 November 2026</p>
+<p>Saathi is a personal project and hackathon prototype run by Deepanshu Lathar. It is a WhatsApp assistant for students: you message it on WhatsApp and it replies, helps you keep notes, tasks and reminders, remembers profile facts you approve, can read and write Google Sheets you explicitly approve, and can look things up on the public web when you ask.</p>
+<h2>What data is collected</h2>
+<ul>
+<li>Your WhatsApp phone number and the messages you send to Saathi, received through the WhatsApp Business Cloud API (Meta).</li>
+<li>Profile facts (for example your name, branch or year of study). These are saved only after you confirm them on an approval card in the chat. You can ask to see or forget them.</li>
+<li>Notes, tasks, reminders and sheet references you ask Saathi to keep.</li>
+<li>If you connect Google: an OAuth token that lets Saathi access Google Sheets. It is stored encrypted and is used only for the Sheets actions you approve on per-action approval cards. Saathi requests the openid, email, profile and Google Sheets scopes only.</li>
+</ul>
+<h2>How messages are processed</h2>
+<p>Your messages are sent to Anthropic's Claude model to generate replies. Web research fetches public pages you ask about. Message and profile data is stored in a Supabase (PostgreSQL) database and on the operator's server.</p>
+<h2>What is never done</h2>
+<ul>
+<li>Your data is never sold, and never shared with advertisers.</li>
+<li>No Google data is accessed without your explicit consent and per-action approval.</li>
+<li>No messages are sent from your number; Saathi only replies to you from its own number.</li>
+</ul>
+<h2>Deletion</h2>
+<p>You can ask Saathi to forget saved facts in the chat at any time. For full deletion of your data, email deepanshulathar@gmail.com and it will be removed.</p>
+<h2>Contact</h2>
+<p>Deepanshu Lathar, <a href="mailto:deepanshulathar@gmail.com">deepanshulathar@gmail.com</a></p>
+</body></html>
