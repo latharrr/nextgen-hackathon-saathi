@@ -125,3 +125,15 @@ describe('tone', () => {
     expect(h.stub.calls).toBe(0); // no model call
   });
 });
+
+describe('connect done page', () => {
+  it('shows an "Open WhatsApp" button to the fixed wa.me link and opens it after about 2 seconds, with no data in the URL', () => {
+    const src = readFileSync('../web/app/connect/done/page.tsx', 'utf8');
+    expect(src).toContain("const WHATSAPP = 'https://wa.me/919999602901';");
+    expect(src).toMatch(/<a\s[^>]*href=\{WHATSAPP\}[\s\S]*?>\s*Open WhatsApp\s*<\/a>/);
+    expect(src).toContain('<meta httpEquiv="refresh" content={`2;url=${WHATSAPP}`} />');
+    expect(src).toContain('You can close this page and go back to WhatsApp.'); // the existing text stays
+    expect(src).toContain('Go back to WhatsApp and ask Saathi to "connect google" again.');
+    expect(src).not.toMatch(/wa\.me\/919999602901[?&#]/); // nothing appended to the link
+  });
+});
