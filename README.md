@@ -3,6 +3,7 @@
 **Saathi is a WhatsApp assistant for students: it tracks deadlines, fills forms, updates Google Sheets and drafts email, and does nothing outward until you tap Yes.**
 
 <p><img src="docs/screenshots/home.png" width="32%" alt="Saathi home page"> <img src="docs/screenshots/apps-band.png" width="32%" alt="Apps Saathi works with"> <img src="docs/screenshots/menu-mobile.png" width="16%" alt="Menu on a phone"></p>
+- **Winner, AI for Education theme, NextGen AI Hackathon 2026.**
 - Live site: https://saathi.143.lat
 - Live: tested with 5 accounts.
 
