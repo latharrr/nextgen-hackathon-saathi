@@ -4,12 +4,16 @@ import { makeMessagesProvider } from '../agent/providers/anthropic.js';
 import { FileFrontStore } from './choice.js';
 import { FrontDesk } from './front.js';
 import { liveTransport, MockTransport } from './send.js';
-import { makeForward } from './forward.js';
+import { makeForward, type ForwardFn } from './forward.js';
 import { ovenAgent, receptionistAgentDef, saathiAgent } from './agents/index.js';
 
 /** Builds the front desk from env. Oven Express uses Claude Haiku (ANTHROPIC_API_KEY + OVEN_ANTHROPIC_MODEL); without both it answers with a fixed line. */
-export function makeForwarder(env: Env) {
-  return env.RECEPTIONIST_FORWARD_URL ? makeForward(env.RECEPTIONIST_FORWARD_URL) : undefined;
+/** One forward function per forward agent that has a URL. */
+export function makeForwarders(env: Env): Record<string, ForwardFn> {
+  const out: Record<string, ForwardFn> = {};
+  if (env.RECEPTIONIST_FORWARD_URL) out.receptionist = makeForward(env.RECEPTIONIST_FORWARD_URL);
+  if (env.OVEN_FORWARD_URL) out.oven = makeForward(env.OVEN_FORWARD_URL);
+  return out;
 }
 
 export function makeFront(env: Env, log: Log): FrontDesk {
@@ -22,7 +26,7 @@ export function makeFront(env: Env, log: Log): FrontDesk {
     ? makeMessagesProvider({ name: "anthropic-oven", apiKey: ovenKey, model: ovenModel, timeoutMs: env.LLM_TIMEOUT_MS, maxOutputTokens: 400 })
     : null;
   return new FrontDesk({
-    agents: [saathiAgent, receptionistAgentDef(env.RECEPTIONIST_FORWARD_URL), ovenAgent(oven)],
+    agents: [saathiAgent, receptionistAgentDef(env.RECEPTIONIST_FORWARD_URL), ovenAgent(oven, env.OVEN_FORWARD_URL, (env.OVEN_ALLOWED_PHONES ?? '').split(',').map((x) => x.trim()).filter(Boolean))],
     store: new FileFrontStore(env.ROUTER_STATE_FILE, env.PHONE_HASH_PEPPER),
     tx,
     log,

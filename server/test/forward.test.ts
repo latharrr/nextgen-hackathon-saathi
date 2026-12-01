@@ -3,7 +3,7 @@ import { makeForward } from '../src/router/forward.js';
 import { FrontDesk } from '../src/router/front.js';
 import { FileFrontStore } from '../src/router/choice.js';
 import { MockTransport } from '../src/router/send.js';
-import { receptionistAgentDef, saathiAgent } from '../src/router/agents/index.js';
+import { ovenAgent, receptionistAgentDef, saathiAgent } from '../src/router/agents/index.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,5 +44,29 @@ describe('receptionist forwarding', () => {
     expect(a.mode).toBe('reply');
     const t = await a.handle!({ agentId: 'receptionist', phone: '+91', text: 'x', history: [] });
     expect(t).not.toMatch(/own WhatsApp number/);
+  });
+  it('two forward agents: each user is forwarded to their own agent only', async () => {
+    const tx = new MockTransport();
+    const store = new FileFrontStore(join(mkdtempSync(join(tmpdir(), 'fw2-')), 's.json'), 'p'.repeat(32));
+    const front = new FrontDesk({ agents: [saathiAgent, receptionistAgentDef('http://x/r'), ovenAgent(null, 'http://x/o')], store, tx });
+    const ev = (from: string, t: string, b?: string) => ({ waMessageId: 'w' + Math.random(), from, waTimestamp: new Date().toISOString(), phoneNumberId: 'x', kind: (b ? 'button' : 'text') as 'text' | 'button', text: t, buttonId: b });
+    await front.route([ev('+919000000011', '', 'agent:oven'), ev('+919000000012', '', 'agent:receptionist')]);
+    const r = await front.route([ev('+919000000011', 'one pizza'), ev('+919000000012', 'quote please')]);
+    expect(r.forwardAgents.sort()).toEqual(['oven', 'receptionist']);
+    const r2 = await front.route([ev('+919000000011', 'two burgers')]);
+    expect(r2.forwardAgents).toEqual(['oven']);
+    expect(r2.passthrough).toEqual([]);
+  });
+  it('an allow-listed Oven agent is closed to everyone else', async () => {
+    const tx = new MockTransport();
+    const store = new FileFrontStore(join(mkdtempSync(join(tmpdir(), 'fw3-')), 's.json'), 'p'.repeat(32));
+    const front = new FrontDesk({ agents: [saathiAgent, ovenAgent(null, 'http://x/o', ['+919000000011'])], store, tx });
+    const ev = (from: string, t: string, b?: string) => ({ waMessageId: 'w' + Math.random(), from, waTimestamp: new Date().toISOString(), phoneNumberId: 'x', kind: (b ? 'button' : 'text') as 'text' | 'button', text: t, buttonId: b });
+    await front.route([ev('+919000000011', '', 'agent:oven'), ev('+919000000099', '', 'agent:oven')]);
+    const ok = await front.route([ev('+919000000011', 'pizza')]);
+    expect(ok.forwardAgents).toEqual(['oven']);
+    const no = await front.route([ev('+919000000099', 'pizza')]);
+    expect(no.forwardAgents).toEqual([]);
+    expect(tx.sent.at(-1)!.body).toContain('Not open for orders yet');
   });
 });
