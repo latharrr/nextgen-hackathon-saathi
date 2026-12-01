@@ -704,4 +704,4 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 All demo data is fictional MOCK data.
 
 ## Thanks
-Thanks to my teammates. Jay worked on the UI and data. Kratika worked on the PPT and data. Special thanks to both of you for believing in me.
+Thanks to my teammates. Jay worked on the UI, website, data and PPT. Kratika worked on testing. Special thanks to both of you for believing in me.
