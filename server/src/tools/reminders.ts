@@ -140,7 +140,8 @@ export function reminderTools(d: RemindersDeps): Tool[] {
     audit,
     input: z.object({}).strict(),
     run: async (ctx) => {
-      const rows = await ctx.db.listReminders(ctx.studentId);
+      const now = d.now().getTime();
+      const rows = (await ctx.db.listReminders(ctx.studentId)).filter((r) => Date.parse(r.due_at) > now); // active only (the store), and not past due
       const off = (await ctx.db.remindersOptedOut(ctx.studentId)) ? [RLINES.off] : [];
       if (!rows.length) return fixed(['You have no reminders.', ...off].join('\n'), { count: 0 });
       return fixed(['Your reminders:', ...rows.map((r) => `• ${r.title}: ${formatIst(new Date(r.due_at))}`), ...off].join('\n'), { count: rows.length });

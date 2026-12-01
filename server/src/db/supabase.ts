@@ -385,6 +385,12 @@ export class SupabaseStore implements Store {
   async claimDueSends(limit: number, _now: Date) {
     return this.rpc<SendRow[]>('claim_due_reminder_sends', { p_limit: limit });
   }
+  async completeReminderIfFinished(reminderId: string) {
+    const open = await this.db.from('reminder_sends').select('id', { count: 'exact', head: true }).eq('reminder_id', reminderId).in('state', ['pending', 'claimed']);
+    if (open.error) throw new Error(`completeReminderIfFinished: ${open.error.message}`);
+    if ((open.count ?? 0) > 0) return false;
+    return (must(await this.db.from('reminders').update({ status: 'done', updated_at: new Date().toISOString() }).eq('id', reminderId).eq('status', 'active').select('id'), 'completeReminderIfFinished') as unknown[]).length > 0;
+  }
   async markSendResult(sendId: string, patch: Partial<Pick<SendRow, 'state' | 'reason' | 'attempts' | 'retry_at' | 'sent_at'>>) {
     must(await this.db.from('reminder_sends').update(patch).eq('id', sendId), 'markSendResult');
   }

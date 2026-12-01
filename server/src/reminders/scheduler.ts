@@ -49,6 +49,7 @@ export class ReminderScheduler {
     for (const s of await this.store.claimDueSends(10, now)) {
       try {
         if (await this.handle(s, now)) queued++;
+        await this.store.completeReminderIfFinished(s.reminder_id); // one-shot: done after its last send
       } catch (e) {
         const attempts = s.attempts + 1;
         const failed = attempts >= MAX_SEND_ATTEMPTS;

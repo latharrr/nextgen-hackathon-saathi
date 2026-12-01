@@ -548,6 +548,12 @@ export class MemoryStore implements Store {
     for (const s of due) Object.assign(s, { state: 'claimed', claimed_at: now.toISOString() });
     return due.map((s) => ({ ...s }));
   }
+  async completeReminderIfFinished(reminderId: string) {
+    const r = this.reminders.find((x) => x.id === reminderId && x.status === 'active');
+    if (!r || this.sends.some((s) => s.reminder_id === reminderId && (s.state === 'pending' || s.state === 'claimed'))) return false;
+    r.status = 'done';
+    return true;
+  }
   async markSendResult(sendId: string, patch: Partial<Pick<SendRow, 'state' | 'reason' | 'attempts' | 'retry_at' | 'sent_at'>>) {
     const s = this.sends.find((x) => x.id === sendId);
     if (s) Object.assign(s, patch);

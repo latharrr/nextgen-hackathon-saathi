@@ -281,6 +281,8 @@ export interface Store {
   getReminder(id: string): Promise<ReminderRow | null>;
   /** Atomically claim due pending sends and sends a crashed worker left claimed > 5 min. `now` is the memory store's clock; Postgres uses now(). */
   claimDueSends(limit: number, now: Date): Promise<SendRow[]>;
+  /** A reminder whose sends are all finished (none pending or claimed) becomes 'done'. Returns whether it changed. */
+  completeReminderIfFinished(reminderId: string): Promise<boolean>;
   markSendResult(sendId: string, patch: Partial<Pick<SendRow, 'state' | 'reason' | 'attempts' | 'retry_at' | 'sent_at'>>): Promise<void>;
   saveDeadlineScan(studentId: string, candidates: ScanCandidate[], expiresAt: string): Promise<string>;
   latestOpenDeadlineScan(studentId: string, now: Date): Promise<DeadlineScan | null>;

@@ -285,6 +285,23 @@ describe('scheduler', () => {
     expect(t.h.store.sends[0]!.state).toBe('sent');
     expect(t.h.sender.sent.filter((m) => m.body.startsWith('Reminder:'))).toHaveLength(1);
   });
+  it('a one-shot reminder is done after its last send; list_reminders hides done, cancelled and past-due ones', async () => {
+    const t = await setup();
+    await t.say('remind: submit the Nimbus form | in 2 minutes');
+    await t.say('remind: Acme form | in 5 minutes');
+    await t.say('remind: Orbit form | in 10 days');
+    await t.say('cancel reminder orbit');
+    t.setClock(t.clock().getTime() + 2 * 60_000);
+    await t.h.rt.scheduler.tick();
+    await t.h.drain();
+    const nimbus = t.h.store.reminders.find((r) => r.title === 'submit the Nimbus form')!;
+    expect(nimbus.status).toBe('done');
+    expect(t.h.store.reminders.find((r) => r.title === 'Acme form')!.status).toBe('active'); // its send has not fired yet
+    t.setClock(t.clock().getTime() + 4 * 60_000); // Acme is now past due (its send fires at the next tick)
+    const list = await t.say('reminders');
+    expect(list).not.toMatch(/Nimbus|Orbit|Acme/);
+    expect(list).toBe('You have no reminders.');
+  });
   it('two workers claim disjoint rows', async () => {
     const t = await setup();
     for (const x of ['a', 'b', 'c', 'd']) await t.say(`remind: task ${x} | in 2 minutes`);
