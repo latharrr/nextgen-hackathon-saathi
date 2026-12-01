@@ -147,3 +147,40 @@ describe('welcome copy', () => {
     for (const w of WELCOME) expect(SIGNUP_LINES).toContain(w);
   });
 });
+
+describe('open signup (SIGNUP_CODE_REQUIRED=false)', () => {
+  it('a stranger with no code is registered and gets the welcome; the model does not run on that message', async () => {
+    const h = await harness({ env: { SIGNUP_CODE_REQUIRED: 'false' } });
+    await post(h.http, textPayload(STRANGER, 'hi'));
+    await h.drain();
+    expect(await h.store.findActiveStudentByPhone(STRANGER)).not.toBeNull();
+    expect(h.sender.sent.map((s) => s.body)).toEqual([...WELCOME]);
+    expect(h.stub.calls).toBe(0);
+    expect(h.store.audit.map((a) => a.result_summary)).toContain('registered');
+  });
+  it('the next message from that number runs normally', async () => {
+    const h = await harness({ env: { SIGNUP_CODE_REQUIRED: 'false' } });
+    await post(h.http, textPayload(STRANGER, 'hi'));
+    await h.drain();
+    await post(h.http, textPayload(STRANGER, 'what is due this week'));
+    await h.drain();
+    expect(h.stub.calls).toBeGreaterThan(0);
+  });
+  it('daily cap: over SIGNUP_OPEN_MAX_PER_DAY a new number gets only the invite line and is not registered', async () => {
+    const h = await harness({ env: { SIGNUP_CODE_REQUIRED: 'false', SIGNUP_OPEN_MAX_PER_DAY: '1' } });
+    await post(h.http, textPayload(STRANGER, 'hi'));
+    await h.drain();
+    await post(h.http, textPayload('+919822222222', 'hi'));
+    await h.drain();
+    expect(await h.store.findActiveStudentByPhone(STRANGER)).not.toBeNull();
+    expect(await h.store.findActiveStudentByPhone('+919822222222')).toBeNull();
+    expect(h.sender.sent.map((s) => s.body)).toContain(LINES.invite);
+  });
+  it('default (flag unset) still requires a code', async () => {
+    const h = await harness();
+    await post(h.http, textPayload(STRANGER, 'hi'));
+    await h.drain();
+    expect(await h.store.findActiveStudentByPhone(STRANGER)).toBeNull();
+    expect(h.sender.sent.map((s) => s.body)).toEqual([LINES.invite]);
+  });
+});

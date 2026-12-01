@@ -48,6 +48,9 @@ const schema = z
     SIGNUP_CODE_PEPPER: z.string().min(32),
     PHONE_HASH_PEPPER: z.string().min(32),
     SIGNUP_MAX_ATTEMPTS_PER_DAY: int(5),
+    /** false = anyone who messages is registered with no code (capped per day by SIGNUP_OPEN_MAX_PER_DAY). Flip back to true to require codes. */
+    SIGNUP_CODE_REQUIRED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+    SIGNUP_OPEN_MAX_PER_DAY: int(200),
     ALLOWED_PHONES: opt,
 
     MAX_TOOL_CALLS_PER_TURN: int(8),

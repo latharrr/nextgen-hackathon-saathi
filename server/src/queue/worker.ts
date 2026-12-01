@@ -55,7 +55,7 @@ export type VoiceDeps = {
 };
 /** react: null/absent = reactions off (mock mode and tests unless a test turns them on). Best effort only. */
 export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null; followups?: boolean; react?: ((to: string, waMessageId: string, emoji: string) => Promise<{ ok: boolean; code?: string }>) | null; holding?: { afterMs: number; slowMs: number } | null };
-type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
+type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_REQUIRED' | 'SIGNUP_OPEN_MAX_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
   readonly id = `${hostname()}:${process.pid}:${randomBytes(3).toString('hex')}`;
@@ -379,6 +379,17 @@ export class Worker {
     const isCodeAttempt = looksLikeCode(normalized);
     let outcome: string;
     let registered: Student | null = null;
+
+    // Open signup (SIGNUP_CODE_REQUIRED=false): any number that messages is registered, up to a daily cap. Over the cap it gets the one invite line.
+    if (!this.cfg.SIGNUP_CODE_REQUIRED && (await this.store.bumpDailyCounter(day, 'open_signup', 'all', this.cfg.SIGNUP_OPEN_MAX_PER_DAY))) {
+      const s = await this.store.createStudent(job.wa_phone, ev.profileName ?? null);
+      if (s.status !== 'active') {
+        await this.store.scrubPayload(job.id);
+        await this.signupAudit(job, 'disabled_silent', null);
+        return this.finish(job, 'dropped', null);
+      }
+      return this.completeSignup(job, s, 'registered');
+    }
 
     if (isCodeAttempt && !(await this.store.bumpDailyCounter(day, 'code_attempt', hp, this.cfg.SIGNUP_MAX_ATTEMPTS_PER_DAY))) {
       outcome = 'code_attempt_cap';
