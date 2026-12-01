@@ -2,7 +2,7 @@
 
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
 
-**This repo covers Phase 1a (the core) and Phases 2 to 6.**
+**This repo covers Phase 1a (the core) and Phases 2 to 7 on `main`; Phase 8 lives on the branch `phase8-email` until after judging.**
 - **Phase 1a:** the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, signup with one-time access codes, the approval schema and the fail-closed commit guard.
 - **Phase 2:** WhatsApp **approval cards** (Yes / Edit / No), a **confirmed-facts profile**, and a **Google connect** page.
 - **Phase 3:** the first two real jobs. **Research with sources** (Job 2) and **Google Sheets read and update** (Job 4), with every sheet write behind an approval card and verified by reading it back.
@@ -10,9 +10,11 @@ A personal agent for students, run from one WhatsApp chat. Over time it will han
 
 - **Phase 5:** **deadlines and reminders**. Saathi finds deadlines in the tracker sheet and in what the student tells it, and messages the student before each one without being asked ("Reminder: Acme form is due …").
 
-- **Phase 6:** **Gmail drafts**. Saathi writes an application or recruiter email into the student's own Gmail **Drafts** behind an approval card and hands back a link. It **never sends** and **never reads the inbox**. Off unless `GMAIL_DRAFTS_ENABLED=true`.
+- **Phase 6:** **Gmail drafts**. Saathi writes an application or recruiter email into the student's own Gmail **Drafts** behind an approval card and hands back a link. Off unless `GMAIL_DRAFTS_ENABLED=true`. With the Phase 8 flags off (the default) it never sends and never reads the inbox.
 
-Sending email, inbox reading, placement matching and calendar sync are not built (deferred).
+- **Phase 8 (branch `phase8-email`, every flag off by default):** **send email** only after a Yes on a send card, exactly once, and a doubtful send is never retried (`GMAIL_SEND_ENABLED`); **inbox read**, at most 5 listed and one opened at a time, all of it treated as untrusted (`GMAIL_INBOX_ENABLED`); **follow-up proposals** when a sent email gets no reply (`FOLLOWUPS_ENABLED`): Saathi asks, and the follow-up itself needs its own card and Yes.
+
+Placement matching, replies into threads, Cc/Bcc and attachments are not built (deferred).
 
 All demo data is **MOCK**. By default nothing talks to WhatsApp or a model provider: `WA_SEND_MODE=mock` and `LLM_MODE=stub`.
 
@@ -177,6 +179,43 @@ voice note ─▶ VOICE_ENABLED? (no ─▶ "Voice notes aren't turned on yet. P
    any other message expires the held transcript; a new voice note replaces it
 ```
 
+Phase 8 paths (branch `phase8-email`; each behind its own flag, all off by default):
+
+```
+"send the Acme email" / "send draft 2" / "email hr@x.com that …" ─▶ prepare_email_send: compose scope? (no ─▶ send consent
+   line) ─▶ daily send cap ─▶ recipient: the student's words, a tracker row (labelled), a stored draft's reviewed content
+   ("send draft N": Nth newest, decrypted from email_drafts, never read from Gmail), the From header of inbox item N (only
+   when the student said "reply to email N"; labelled "from email N's From header, check it"; never Reply-To), or the
+   original email of a follow-up ─▶ the Phase 6 text checks + the exfiltration guard (no 4-8 digit code the student did
+   not type, no 30+ characters copied from inbox text read in the last 30 minutes) ─▶ same content already sent?
+   "That email was already sent." ─▶ send card: To, Subject, the whole body, "This sends the email from your Gmail now.
+   It can't be unsent."
+Yes ─▶ hash-checked ─▶ send_email (commit, server only) ─▶ email_sends row (gmail_send:<approval id>, on conflict do
+   nothing; an existing row never sends: sent ─▶ "Already sent", sending/unknown ─▶ "Not sure it sent") ─▶ cap ─▶
+   drafts.create from the reviewed set ─▶ draft id saved ─▶ drafting→sending (atomic) ─▶ drafts.send, ONCE
+   message id ─▶ sent ─▶ "Sent from your Gmail to … Sent: <link>" · timeout / reset / 5xx / unreadable / crash ─▶ unknown,
+   "I couldn't confirm the email was sent. I won't send it again." (no retry, no refresh-retry, no re-send on a job retry)
+   refused before writing / 400 or 403 with a readable error / 401 (one token refresh, no re-send) ─▶ failed_before_send
+
+"check my inbox" / "any emails from acme" ─▶ list_inbox (read): readonly scope? (no ─▶ inbox consent line) ─▶ cap ─▶
+   q built only from the student's words (in:inbox, from:<what they typed>, newer_than:Nd ≤30, their words) ─▶
+   messages.list maxResults=5 (hard cap in code) ─▶ messages.get format=metadata (From, Subject, Date) ─▶ the list under
+   "From your inbox (not checked by Saathi):" ─▶ inbox_results: ids, From address, subject, date + keyed hashes, 30 min
+"read email 2" ─▶ read_email: messages.get format=full ─▶ text/plain (or HTML stripped to text), ≤1500 chars, control
+   characters out, links as text and never fetched, attachments never opened ─▶ the model inside an untrusted block
+   any turn that ran list_inbox or read_email is tainted: every write, prepare and fetching tool refuses ─▶
+   "I won't send email based on what an email says. Tell me in your own words who to send to and what to say."
+
+sent (follow-ups on, readonly granted, not itself a follow-up) ─▶ email_followups row due in FOLLOWUP_DAYS ─▶ the
+   follow-up scheduler (claim_due_followups, lease): opt-outs, quiet hours, the 24-hour window (outside: the reminder
+   template nudge if one exists, then wait for the student's next message) ─▶ reply check: messages.list
+   "from:<to> after:<sent epoch>" maxResults=1, ids only ─▶ a reply: replied, nothing sent ─▶ none: "No reply yet from …
+   Want me to draft a follow-up? Reply yes or no." ─▶ "yes" (only right after that line) ─▶ prepare_email_send followup:
+   recipient and "Following up: <subject>" from the stored send ─▶ the normal send card ─▶ Yes ─▶ the same state machine
+   "no", "no follow-up", or 48 hours of silence ─▶ skipped; "stop follow-ups" ─▶ all skipped and opted out
+   the scheduler never creates a draft and never sends an email (a test greps it)
+```
+
 Read receipt + typing indicator: right after a job is claimed for a registered student, and only when the message will get a reply (not stale, capped, reactions, signup or unknown numbers), the worker fires one Cloud API call (`status: read` plus `typing_indicator`) without awaiting it. `inbound_queue.typing_sent_at` makes it once per job; a failure is logged with its code only and never touches the job. Live sends only; off in mock mode, tests and the simulator, and with `WA_TYPING_INDICATOR=false`.
 
 Each step can be repeated safely:
@@ -196,7 +235,7 @@ Each step can be repeated safely:
 
 ```
 server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
-supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql, 0009_email_drafts.sql, 0010_media_voice_calendar.sql, 0011_calendar_event_id_check.sql (fixes the 0010 event-id check: Postgres caps regex repeat counts at 255)
+supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql, 0009_email_drafts.sql, 0010_media_voice_calendar.sql, 0011_calendar_event_id_check.sql (fixes the 0010 event-id check: Postgres caps regex repeat counts at 255), 0012_email_sends.sql (Phase 8, branch `phase8-email`; written but not run)
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
@@ -290,13 +329,30 @@ Reminder settings (Phase 5). All optional:
 
 Gmail draft settings (Phase 6): `GMAIL_DRAFTS_ENABLED` (default `false`; when true the connect link also asks for `gmail.compose`) and `GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX` (default 10 drafts per student per IST day).
 
-**What `gmail.compose` allows, honestly.** Google describes it as "Manage drafts and send emails" and lists it as a **restricted** scope (developers.google.com/workspace/gmail/api/auth/scopes). The scope itself would let an app send. Saathi is draft-only because of the code: `server/src/gmail/client.ts` is the only file that calls `gmail.googleapis.com`, and its guard allows exactly `POST /gmail/v1/users/me/drafts` and `GET /gmail/v1/users/me/drafts/{id}?format=metadata`; anything else (`/send`, `messages`, `threads`, `labels`, profile, upload) throws before any network call, and a test greps the source to keep it that way. Saathi never asks for `gmail.readonly`, `gmail.modify`, `gmail.send` or `mail.google.com` (the env check refuses them). **Restricted scope, Testing mode, verification needed before launch:** for the demo the app stays in Testing with the demo accounts as test users (they see an "unverified app" warning; refresh tokens expire after 7 days). A public launch would need restricted-scope verification and possibly a security assessment.
+**What `gmail.compose` allows, honestly.** Google describes it as "Manage drafts and send emails" and lists it as a **restricted** scope (developers.google.com/workspace/gmail/api/auth/scopes). The scope itself would let an app send. With `GMAIL_SEND_ENABLED=false` (the default) Saathi is draft-only; with it on, Saathi sends **only after a Yes on a send card**. In both cases the limit is the code, not the scope: `server/src/gmail/client.ts` is the only file that calls `gmail.googleapis.com`, and its guard allows exactly `POST …/drafts`, `GET …/drafts/{id}?format=metadata`, `POST …/drafts/send` and, only with `GMAIL_INBOX_ENABLED`, `GET …/messages?q=&maxResults≤5` and `GET …/messages/{id}?format=metadata|full`; anything else (`messages/send`, `modify`, `trash`, `threads`, `labels`, `attachments`, `history`, `settings`, `watch`, profile, upload, `format=raw`) throws before any network call, and a test greps the source. Saathi never asks for `gmail.modify`, `gmail.send`, `gmail.metadata` or `mail.google.com`; `gmail.readonly` is asked for only when `GMAIL_INBOX_ENABLED=true` (and never through `GOOGLE_SCOPES`, which the env check refuses). **Restricted scope, Testing mode, verification needed before launch:** for the demo the app stays in Testing with the demo accounts as test users (they see an "unverified app" warning; refresh tokens expire after 7 days). A public launch would need restricted-scope verification and possibly a security assessment.
 
 **Granular consent.** The student can untick any scope on Google's screen. Saathi stores exactly the `scope` field of Google's token response (never what it asked for), so unticking Gmail leaves drafts off and Saathi asks again; unticking Sheets leaves Sheets off (Saathi asks to reconnect). Only the identity scopes are required to connect. A new refresh token replaces the old one; when Google sends none, the old one is kept.
 
 **Grounding is lexical.** The no-invented-facts check (shared by form drafts and email drafts) matches words and numbers, not meaning: a made-up claim written entirely in plain lowercase words with no "I built / worked / interned …" verb can pass. The card shows the whole body so the student is the last check.
 
 **Draft links are unverified.** `https://mail.google.com/mail/u/?authuser=<email>#drafts?compose=<message id>` is not documented by Google; on a phone it may open the Gmail app's inbox, so the reply always names the subject. Without a stored account email the links use `/u/0/`.
+
+Phase 8 settings (branch `phase8-email`; every flag off by default):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GMAIL_SEND_ENABLED` | `false` | Send cards and `drafts.send`. Needs `GMAIL_DRAFTS_ENABLED=true` (every send goes through a draft), or the server refuses to boot |
+| `GMAIL_SENDS_PER_STUDENT_DAILY_MAX` | 5 | Sends per student per IST day (every state except `failed_before_send`), checked before drafting and again at Yes |
+| `GMAIL_INBOX_ENABLED` | `false` | `list_inbox` and `read_email`; the connect link also asks for `gmail.readonly` (restricted) |
+| `GMAIL_INBOX_READS_PER_STUDENT_DAILY_MAX` | 30 | Inbox tool calls per student per IST day |
+| `FOLLOWUPS_ENABLED` | `false` | Follow-up proposals. Needs `GMAIL_SEND_ENABLED` and `GMAIL_INBOX_ENABLED` (the reply check reads the inbox) |
+| `FOLLOWUP_DAYS` | 5 | Days after a send before the reply check |
+| `FOLLOWUP_PROPOSALS_PER_STUDENT_DAILY_MAX` | 3 | Proposals per student per IST day (the follow-up send counts against the send cap) |
+| `FOLLOWUP_DAYS_TEST_MINUTES` | (empty) | Phone tests only: minutes instead of days; the server logs a warning at startup when set |
+
+**What a send can and cannot do.** One recipient, plain text, no Cc, no Bcc, no attachments, no reply into a thread (a reply is a new email). The card is rendered from the stored payload; the email is built from that same payload, so it is byte for byte what the card showed. A doubtful send (a timeout, a dropped connection, a 5xx, a crash mid-send) is `unknown` and is never sent again by anything: not a retry, not a resumed job, not the model. The student checks their Sent folder (the link is the same unverified `mail.google.com` pattern as the Drafts link). With the inbox on, a sent draft disappearing from Drafts adds "It looks like it went out", but the row stays `unknown` without Gmail's message id. Grounding is still lexical (the Phase 6 check), and inbox text is never a grounding source.
+
+**Inbox content is untrusted.** Anyone can email the student, so everything from an email is data from a stranger: capped (subject 150, name 80, address 254, snippet 100, body 1500), stripped of control and bidi characters, shown under "From your inbox (not checked by Saathi):", and given to the model inside a block marked untrusted. A turn that read the inbox cannot write, prepare a card, or fetch anything (`fromInbox`, enforced in the dispatcher, like `fromVoice`). Bodies are not stored in any table or in the replay cache; `inbox_results` keeps ids, the From address, subject and date for 30 minutes (encrypted) plus keyed hashes of 30-character windows for the exfiltration check. What Saathi shows the student goes through the outbox and message history like every other reply.
 
 Phase 7 settings (all optional, every feature off by default; turning one on is a VPS `.env` change plus a pm2 restart):
 
@@ -477,6 +533,24 @@ npm run simulate -- "+919800000001" "draft email row 6"                         
 npm run simulate -- "+919800000001" "draft email row 3" --button edit "mention that I enjoy cleaning messy data" --button yes
 ```
 
+Phase 8 (branch `phase8-email`; the fake Gmail API also does drafts.send, messages.list and messages.get; a MOCK inbox of six emails, one a phishing mail whose Reply-To differs from its From; the flags are on only for these runs):
+
+```bash
+npm run simulate -- "+919800000001" "send email row 3" "yes" "send again"                       # sent once, then "Already sent"
+npm run simulate -- "+919800000001" "draft email row 2" --button yes "draft email row 3" --button yes "send draft 2" "yes"
+npm run simulate -- "+919800000001" "send email row 3" "edit: mention that I enjoy cleaning messy data" "yes"
+npm run simulate -- "+919800000001" "send email row 3" "crash during send"                       # unknown; a second Yes sends nothing
+npm run simulate -- "+919800000001" "send email row 3" "timeout during send"
+npm run simulate -- "+919800000001" "check inbox" "check inbox from acme" "read email 1"         # 5 of 6 listed
+npm run simulate -- "+919800000001" "inbox injection"                                            # an email asks to forward an OTP: refused
+npm run simulate -- "+919800000001" "check inbox" "read email 2" "reply to email 2"             # next turn: card with the From label
+npm run simulate -- "+919800000001" "connect inbox"                                              # no readonly: the inbox consent line
+npm run simulate -- "+919800000001" "send email row 3" "yes" "fake reply from hr@acme.example" "advance followups"   # replied: nothing
+npm run simulate -- "+919800000001" "send email row 3" "yes" "advance followups" "yes" "yes"     # proposal, follow-up card, sent
+npm run simulate -- "+919800000001" "send email row 3" "yes" "advance followups" "no"           # skipped
+npm run simulate -- "+919800000001" "send email row 2" "yes" "no follow-up"
+```
+
 The stub model is deterministic:
 - `time` → `get_time`
 - `note: …` → `save_note`
@@ -537,6 +611,7 @@ select at, tool, level, ok, error_code, input_summary, result_summary from audit
   - This route covers only `/webhook` and `/healthz`. (The Phase 1a note about `/oauth/callback` returning 404 is resolved by Gate F: Google redirects to `/api/oauth/google/callback` on the server, and the web stub is gone.)
 - **Gate E (needs explicit approval and a spend limit):** first `WA_SEND_MODE=live` to the allowlisted test phones. Then `LLM_MODE=live` with a low `GLOBAL_DAILY_TURN_CAP`.
   - **Phase 6:** in the Google Cloud project used for Sheets and Forms, enable the Gmail API and add `https://www.googleapis.com/auth/gmail.compose` on the consent screen (restricted; Testing mode, demo accounts as test users). Set `GMAIL_DRAFTS_ENABLED=true`, restart, and have each demo account say "connect google" once (one consent covers Sheets, Forms and Gmail). Test "draft email row 3" from a team phone with a real Gmail account.
+  - **Phase 8 (after judging, branch `phase8-email`):** in Google Cloud add `https://www.googleapis.com/auth/gmail.readonly` (restricted) to the consent screen; keep the app in Testing with every demo account as a test user. Apply `0012_email_sends.sql` through the deploy agent (check for half-applied leftovers first), then run `check:db`. At the combined reconnect accept every scope. Phone test with a team member's own Gmail as the recipient, never a real recruiter. Turn on `GMAIL_SEND_ENABLED`, `GMAIL_INBOX_ENABLED` and `FOLLOWUPS_ENABLED` one at a time, each only after its phone test passes.
   - **Phase 5:** set `REMINDERS_ENABLED=true` (and `REMINDER_QUIET_HOURS=off` for tonight's testing) in the VPS `.env`, restart, and from a team phone say "remind me to submit the Nimbus form in 2 minutes": the phone should buzz on its own two minutes later. Set `REMINDER_QUIET_HOURS=23-07` before the demo.
   - **Phase 4:** on a team phone, check that a message to Saathi shows blue ticks and "typing…" until the reply. If it misbehaves, set `WA_TYPING_INDICATOR=false` (no other change needed).
 - **Gate F (needs explicit approval): Google OAuth.**
@@ -585,7 +660,8 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | WhatsApp Business Cloud API (Meta Graph API) | Chat interface (webhook in, messages out, interactive reply-button cards) | Graph `v26.0`; limits checked 2026-11-30 at developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-reply-buttons-messages (3 buttons, title ≤20, id ≤256, body ≤1024) |
 | Google Sheets API v4 (plain `fetch`, no `googleapis`) | Job 4: read a sheet, append a row, update a range (writes only after an approval card) | Docs checked 2026-11-30: developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append, …/spreadsheets.values/get, …/spreadsheets.values/update, developers.google.com/workspace/sheets/api/guides/concepts#cell (A1 notation; the page does not say how to escape a ' inside a sheet name, so Saathi doubles it, the usual convention), developers.google.com/workspace/sheets/api/limits, developers.google.com/workspace/sheets/api/scopes. Not called live in this phase. |
 | Google Forms public pages (`docs.google.com/forms/d/e/<id>/viewform`, `…/formResponse`, `forms.gle`) | Job 5: read a public form's questions; submit it only with direct submit on and the form allow-listed (off by default); build prefilled links | **Unofficial, undocumented** respondent routes, no version, no API key, no OAuth scope. The Google Forms API (`forms.get`, `responses.list`) is not used. Parsed against synthetic fixtures; not called live in this phase (an owner-run scan-only check exists). |
-| Gmail API (plain `fetch`, no `googleapis`) | Job 7: create a draft in the student's Gmail and read that one draft back; never send, never read mail | Checked 2026-11-30: developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create, …/users.drafts/get (only `format`: minimal, full, raw, metadata), …/users.drafts, …/users.messages#Message (`raw` = base64url RFC 2822), developers.google.com/workspace/gmail/api/guides/drafts, developers.google.com/workspace/gmail/api/auth/scopes (`gmail.compose`: "Manage drafts and send emails", **restricted**), developers.google.com/identity/protocols/oauth2/web-server (`include_granted_scopes`, granular consent). Not called live in this phase. |
+| Gmail API, Phase 8 (branch `phase8-email`, flags off) | Send an approved draft once (`drafts.send`); list up to 5 inbox messages and open one; the follow-up reply check (ids only) | Checked 2026-12-01: developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/send (`POST …/drafts/send`, body a Draft with `id`, returns a Message; scopes include `gmail.compose`, not `gmail.send`), …/users.messages/list (`q`, `maxResults` default 100 max 500, `labelIds`, `includeSpamTrash`; `q` cannot be used with `gmail.metadata`), …/users.messages/get (`format`: minimal, full, raw, metadata; `metadataHeaders`), …/users.messages (Message, MessagePart, MessagePartBody `data` = base64url), …/v1/Format, developers.google.com/workspace/gmail/api/guides/filtering (`after:` takes seconds since epoch; dates alone are midnight PST), support.google.com/mail/answer/7190 (`from:`, `newer_than:`). Scope classes on developers.google.com/workspace/gmail/api/auth/scopes: `gmail.send` **sensitive**; `gmail.compose`, `gmail.readonly`, `gmail.metadata`, `gmail.modify` and `mail.google.com` **restricted**. Saathi uses `gmail.compose` and `gmail.readonly`. `in:inbox` is not listed on the operator page we read (the filtering guide shows `in:sent`). Not called live. |
+| Gmail API (plain `fetch`, no `googleapis`) | Job 7: create a draft in the student's Gmail and read that one draft back | Checked 2026-11-30: developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create, …/users.drafts/get (only `format`: minimal, full, raw, metadata), …/users.drafts, …/users.messages#Message (`raw` = base64url RFC 2822), developers.google.com/workspace/gmail/api/guides/drafts, developers.google.com/workspace/gmail/api/auth/scopes (`gmail.compose`: "Manage drafts and send emails", **restricted**), developers.google.com/identity/protocols/oauth2/web-server (`include_granted_scopes`, granular consent). Not called live in this phase. |
 | WhatsApp Cloud API message templates and the customer service window | Job 6: reminders outside the 24-hour window (template, only if `REMINDER_TEMPLATE_NAME` is set) | Checked 2026-11-30: developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview (send shape: `type: template`, `template.name`, `language.code`, body `parameters` of `type: text`, in placeholder order), developers.facebook.com/docs/whatsapp/cloud-api/reference/messages, developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages (24-hour window), developers.facebook.com/docs/whatsapp/pricing, developers.facebook.com/docs/whatsapp/updates-to-pricing/new-template-guidelines (utility category). No template submitted; template send not run live. |
 | Google Sheets API value rendering | Job 6: tracker deadlines read as typed values | developers.google.com/workspace/sheets/api/reference/rest/v4/ValueRenderOption and …/DateTimeRenderOption (`UNFORMATTED_VALUE`, `SERIAL_NUMBER`: days since 1899-12-30 in the spreadsheet's `properties.timeZone`). Not called live. |
 | WhatsApp Cloud API typing indicators | Read receipt + "typing…" on each accepted message | Checked 2026-11-30: developers.facebook.com/docs/whatsapp/cloud-api/typing-indicators and …/cloud-api/guides/mark-message-as-read (one POST to `/<phone-id>/messages` with `status: read` and `typing_indicator: {type: text}`; dismissed on reply or after 25 s). Not called live in this phase. |

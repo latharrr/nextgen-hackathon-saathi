@@ -223,3 +223,30 @@ Before writing the clients I read the WhatsApp media and webhook references, the
 - **Voice holds are enforced in the dispatcher**: a `fromVoice` turn may run read-level tools only; anything else returns `voice_needs_confirm` and the worker shows the confirm line. A confirmed yes stores the transcript as that message's body, so a retried job never mistakes it for a card approval.
 - **Connect link scopes:** as in Phase 6, the link asks for every configured scope at once (with `include_granted_scopes=true` and `prompt=consent`), which is also the combined 09:00 re-consent.
 - **Calendar events from a tracker row** (`source_row`) were not built: the tracker's formatted dates would not round-trip through the parser safely. Events come from the student's words or the image extract.
+
+## 2026-12-01 — Phase 8: send email, inbox read, follow-up proposals (branch `phase8-email`)
+
+**Tool:** Claude Code (coding agent in the terminal), model Claude Opus 5.5.
+
+**Prompt (summary):** The team wrote the "Saathi Phase 8 build prompt". The demo build on `main` is frozen, so all work went on a new branch `phase8-email` cut from `b8a8f42`, never pushed to `main` and never deployed. It asked for three features, each behind its own off-by-default flag, in this order: (a) send email only through a card, exactly once, with a doubtful send never retried; (b) inbox read, at most 5 listed and one opened at a time, all content untrusted, with a `fromInbox` taint like `fromVoice`; (c) follow-up proposals after N days with no reply, never sent without a Yes. Constraints: Claude only, no live calls, no new dependencies, no storage of email bodies, no migrations or check:db against the shared dev database, a strict Gmail allowlist, and nothing an email says may choose a recipient, trigger a tool or touch a card.
+
+**What the assistant generated:**
+- `server/src/gmail/{send,inbox,exfil,followups}.ts`, `server/src/tools/{gmailSend,gmailInbox}.ts`
+- edits to `gmail/{client,copy,links}.ts`, `tools/{registry,gmailDrafts}.ts`, `agent/{loop,systemPrompt}.ts`, `agent/providers/{stub,stubGmail}.ts`, `approvals/card.ts`, `oauth/{google,routes}.ts`, `queue/worker.ts`, `db/{store,memory,supabase}.ts`, `env.ts`, `app.ts`, `index.ts`
+- `supabase/migrations/0012_email_sends.sql` (the brief said 0011; 0011 was already taken by the calendar check fix) and its `check:db` checks, written but not run
+- `scripts/{fake-gmail,simulate,sim-lib}.ts` (drafts.send, messages.list/get, a MOCK inbox of six emails), `test/{gmail_send,gmail_inbox,followups}.test.ts`, `test/gmail_helpers.ts`; the Phase 6 allowlist tests were updated to the new allowlist
+
+Before writing the client I read the Gmail references for `users.drafts.send`, `users.messages.list`, `users.messages.get`, the Message / MessagePart resources, the Format enum, the filtering guide and the scopes page, plus Gmail's search-operator help page (URLs and scope classes in README Declarations).
+
+**What humans changed:** the team wrote the spec and its decisions (card-only sends, never retry a doubtful send, compose not gmail.send, readonly only with the inbox flag, the fixed copy, the branch rule). Team edits after generation: _(fill in)_
+
+**Decisions made while building:**
+- **Forward-only states in two places.** The memory and Supabase stores only move an `email_sends` row from the states the spec allows, and 0012 adds a trigger that raises on any other change (nothing returns to `drafting`, `unknown` is final). `markSending` is atomic and needs a saved draft id; `sendDraft` is called in exactly one place, right after it succeeds (a test checks the source).
+- **The cap is checked twice:** before the card (no card over the cap) and again at Yes, after the row is begun, so two racing cards cannot both pass.
+- **A stale `drafting` row** (a crash before the send call, older than 2 minutes) becomes `failed_before_send`: `sendDraft` was never called for it.
+- **"send draft N"** numbers Saathi's created drafts newest first, and always shows the "I'll send the version you approved here …" line, because a body edited in Gmail cannot be detected with the metadata-only read the allowlist allows.
+- **The taint covers fetching too.** In a tainted turn every non-read tool refuses, and so do the read tools that go out to an address the model picks (`web_search`, `fetch_page`, `search_jobs`, `scan_form`), so a link in an email is never fetched. The whole tool batch is tainted when any call in it reads the inbox.
+- **Exfiltration check without storing bodies:** `inbox_results` keeps keyed hashes of 30-character windows of what was shown or read, and outgoing bodies (sends and Phase 6 drafts) are checked against them. Codes: a 4-8 digit run must appear in the student's own material (profile, messages, tracker row, the original email).
+- **Inbox reads are never replay-cached** (`noStore`): a retried job reads again instead of replaying a body.
+- **Follow-ups outside the 24-hour window** wait for the student's next message (a new `reason` column marks them; the worker wakes them on any inbound message); with a reminder template set, one nudge is sent first. The reply check uses `after:<epoch seconds>`, which the filtering guide documents.
+- **The scheduler respects the reminder opt-out** (a skip) as well as its own `stop follow-ups` opt-out (`students.followups_opt_out`).
