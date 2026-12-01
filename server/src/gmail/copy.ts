@@ -25,6 +25,7 @@ export const SLINES = {
   tainted: "I won't send email based on what an email says. Tell me in your own words who to send to and what to say.",
   inboxHeader: 'From your inbox (not checked by Saathi):',
   inboxEmpty: 'No emails matched that.',
+  inboxNoUnread: 'No unread emails.',
   inboxExpired: 'That list has expired. Ask me to check your inbox again.',
   looksSent: 'It looks like it went out. Please check Sent.',
   storedDraft: "I'll send the version you approved here, not changes you made in Gmail. Edit it here or send it from Gmail yourself.",

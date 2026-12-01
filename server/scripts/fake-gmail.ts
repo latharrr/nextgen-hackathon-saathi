@@ -10,7 +10,7 @@
 export type GmailMode = 'normal' | 'reset-after-create' | 'error500json' | 'error500raw' | 'scope403' | 'mismatch' | 'getfail';
 export type SendMode = 'normal' | 'reset' | 'timeout' | 'error500' | 'refused' | 'error400' | 'unauth401' | 'scope403';
 /** A MOCK inbox message. body is the text/plain part unless html is given (then text/html only). */
-export type FakeMail = { id: string; from: string; replyTo?: string; subject: string; date: Date; body: string; html?: string; charset?: string; attachment?: boolean };
+export type FakeMail = { id: string; from: string; replyTo?: string; subject: string; date: Date; body: string; html?: string; charset?: string; attachment?: boolean; unread?: boolean };
 type Stored = { id: string; messageId: string; raw: string; headers: Record<string, string>; body: string };
 
 /** RFC 2047 B words back to text (for comparing what was stored). */
@@ -35,6 +35,8 @@ export class FakeGmail {
   calls: string[] = [];
   mode: GmailMode = 'normal';
   sendMode: SendMode = 'normal';
+  /** Added to resultSizeEstimate, to play a big inbox. */
+  extraEstimate = 0;
   sendCalls = () => this.calls.filter((c) => c.startsWith('POST /gmail/v1/users/me/drafts/send')).length;
   tokensSeen: string[] = [];
   private n = 0;
@@ -65,9 +67,10 @@ export class FakeGmail {
       const q = url.searchParams.get('q') ?? '';
       const max = Number(url.searchParams.get('maxResults') ?? 100);
       const labels = url.searchParams.getAll('labelIds');
-      if (labels.some((l) => l !== 'INBOX')) return json(200, { resultSizeEstimate: 0 }); // every MOCK message is in INBOX only
-      const hits = this.inbox.filter((m) => this.matches(m, q)).sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, max);
-      return json(200, { ...(hits.length ? { messages: hits.map((m) => ({ id: m.id, threadId: m.id })) } : {}), resultSizeEstimate: hits.length });
+      if (labels.some((l) => l !== 'INBOX' && l !== 'UNREAD')) return json(200, { resultSizeEstimate: 0 }); // every MOCK message is in INBOX
+      const all = this.inbox.filter((m) => this.matches(m, q) && (!labels.includes('UNREAD') || m.unread)).sort((a, b) => b.date.getTime() - a.date.getTime());
+      const hits = all.slice(0, max);
+      return json(200, { ...(hits.length ? { messages: hits.map((m) => ({ id: m.id, threadId: m.id })) } : {}), resultSizeEstimate: all.length + this.extraEstimate });
     }
     const mm = /^\/gmail\/v1\/users\/me\/messages\/([^/]+)$/.exec(url.pathname);
     if (method === 'GET' && mm) {

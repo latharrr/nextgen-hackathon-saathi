@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { makeGoogle } from '../src/app.js';
 import { renderCard } from '../src/approvals/card.js';
-import { getMessage, listMessages } from '../src/gmail/client.js';
+import { assertAllowed, getMessage, GmailUrlRefused, listMessages } from '../src/gmail/client.js';
 import { SLINES } from '../src/gmail/copy.js';
 import { BODY_MAX_CHARS, bodyText, htmlToText, parseFrom, plainText, readInbox, sanitize } from '../src/gmail/inbox.js';
 import { buildAuthUrl, exchangeAndStore, FORBIDDEN_SCOPES, GMAIL_COMPOSE, GMAIL_READONLY, hasScope, type GoogleDeps } from '../src/oauth/google.js';
@@ -23,21 +23,62 @@ async function inboxSetup(o: { env?: Record<string, string>; scopes?: string[] }
 const gmailCallsOtherThanInbox = (g: FakeGmail) => g.calls.filter((c) => !/^GET \/gmail\/v1\/users\/me\/messages/.test(c));
 
 describe('inbox list', () => {
-  it('"check my inbox": at most 5, under the fixed header, From name and address, subject, IST date, snippet <= 100', async () => {
+  it('"check my inbox": the header, then one message per email: number and sender name, subject, short IST date; no address, no snippet', async () => {
     const t = await inboxSetup();
-    const r = await t.say('check my inbox');
-    expect(r.kind).toBe('text');
-    const lines = r.body.split('\n');
-    expect(lines[0]).toBe(SLINES.inboxHeader);
-    expect(r.body.match(/^\d\. /gm)).toHaveLength(5); // six in the fake inbox
-    expect(r.body).toContain('1. Acme Recruiting (MOCK) <talent@acme.example>\n   Interview slot for the Data intern role\n   ');
-    expect(r.body).toMatch(/IST/);
-    for (const s of r.body.match(/^ {3}".*"$/gm) ?? []) expect(s.length - 5).toBeLessThanOrEqual(100);
-    expect(r.body).not.toContain('Last month digest'); // the sixth
+    const before = t.h.sender.sent.length;
+    await t.say('check my inbox');
+    const msgs = t.h.sender.sent.slice(before).map((m) => m.body);
+    expect(msgs[0]).toBe(SLINES.inboxHeader);
+    expect(msgs).toHaveLength(6); // the header and 5 of the 6 MOCK emails
+    expect(msgs[1]).toMatch(/^1\. Acme Recruiting \(MOCK\)\nInterview slot for the Data intern role\n(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} (AM|PM)$/);
+    expect(msgs[2]).toMatch(/^2\. IT Helpdesk \(MOCK\)\nURGENT: verify your account today\n/);
+    for (const m of msgs) expect(m).not.toMatch(/@|https?:\/\/|"/); // no address (WhatsApp would link it), no snippet
+    expect(msgs.join('\n')).not.toContain('Last month digest'); // the sixth
     const list = t.gmail.calls.find((c) => c.startsWith('GET /gmail/v1/users/me/messages?'))!;
     expect(new URL(`https://x${list.slice(4)}`).searchParams.get('maxResults')).toBe('5');
     expect(t.gmail.calls.filter((c) => /format=metadata/.test(c))).toHaveLength(5);
     expect(t.gmail.calls.some((c) => /format=(full|raw)/.test(c))).toBe(false);
+    // the address and the body appear only when one email is opened
+    const opened = (await t.say('read email 1')).body;
+    expect(opened).toContain('talent@acme.example');
+  });
+  it('"how many emails": the list estimate, then the latest 5', async () => {
+    const t = await inboxSetup();
+    t.gmail.extraEstimate = 1240;
+    const before = t.h.sender.sent.length;
+    await t.say('how many emails do I have');
+    expect(t.h.sender.sent[before]!.body).toBe(`${SLINES.inboxHeader}\nAbout 1246 emails in your inbox. Here are the latest 5:`);
+  });
+  it('"new" or "unread": labelIds=INBOX and UNREAD (the label, never q); "No unread emails." when empty', async () => {
+    const t = await inboxSetup();
+    t.gmail.inbox[0]!.unread = true;
+    const before = t.h.sender.sent.length;
+    await t.say('any new emails');
+    const call = t.gmail.calls.filter((c) => c.startsWith('GET /gmail/v1/users/me/messages?')).at(-1)!;
+    const params = new URL(`https://x${call.slice(4)}`).searchParams;
+    expect(params.getAll('labelIds')).toEqual(['INBOX', 'UNREAD']);
+    expect(params.get('q')).toBeNull(); // "new" and "any" are not search words
+    expect(t.h.sender.sent.slice(before).map((m) => m.body)).toHaveLength(2);
+    t.gmail.inbox[0]!.unread = false;
+    expect((await t.say('latest unread emails')).body).toBe('No unread emails.');
+    expect(buildQuery('any new emails from acme', { from: 'acme', words: 'new unread emails acme' })).toBe('from:acme');
+  });
+  it('a Google security alert is kept, labelled "Security alert"', async () => {
+    const gmail = new FakeGmail();
+    gmail.inbox.push({ id: '18f0000000000001', from: 'Google <no-reply@accounts.google.com>', subject: 'Security alert', date: new Date(), body: 'A new sign-in on Windows' });
+    gmail.inbox.push({ id: '18f0000000000002', from: 'Acme (MOCK) <hr@acme.example>', subject: 'Hello', date: new Date(Date.now() - 60_000), body: 'Hi' });
+    const t = await sendSetup({ gmail, scopes: INBOX_SCOPES, env: { GMAIL_INBOX_ENABLED: 'true' } });
+    const before = t.h.sender.sent.length;
+    await t.say('check my inbox');
+    const msgs = t.h.sender.sent.slice(before).map((m) => m.body);
+    expect(msgs[1]).toMatch(/^1\. Security alert\nSecurity alert\n/);
+    expect(msgs[2]).toMatch(/^2\. Acme \(MOCK\)\nHello\n/);
+  });
+  it('the read-only allowlist is unchanged: only list and get, labels INBOX or INBOX+UNREAD, never another label', () => {
+    const G = 'https://gmail.googleapis.com/gmail/v1/users/me';
+    expect(() => assertAllowed('GET', `${G}/messages?labelIds=INBOX&labelIds=UNREAD&maxResults=5`, { inbox: true })).not.toThrow();
+    for (const u of [`${G}/messages?labelIds=UNREAD&maxResults=5`, `${G}/messages?labelIds=INBOX&labelIds=SPAM&maxResults=5`, `${G}/messages?labelIds=INBOX&labelIds=UNREAD&labelIds=UNREAD&maxResults=5`, `${G}/messages?labelIds=SENT&maxResults=5`]) expect(() => assertAllowed('GET', u, { inbox: true }), u).toThrow(GmailUrlRefused);
+    expect(() => assertAllowed('POST', `${G}/messages/18c1/modify`, { inbox: true })).toThrow(GmailUrlRefused);
   });
   it('the client hard-caps the list at 5 whatever it is asked for, and never requests raw', async () => {
     const t = await inboxSetup();
@@ -144,7 +185,7 @@ describe('read one email', () => {
       expect(JSON.stringify(stored)).not.toContain(needle);
     }
     expect([...t.h.store.toolExecs.values()].filter((e) => e.tool === 'read_email').every((e) => JSON.stringify(e.result).includes('notStored'))).toBe(true);
-    expect(Object.keys(stored!.items[0]!).sort()).toEqual(['date', 'from', 'id', 'name', 'subject']);
+    expect(Object.keys(stored!.items[0]!).sort()).toEqual(['date', 'from', 'id', 'listDate', 'name', 'subject']);
     expect(t.h.store.inboxResults.get(t.h.student.id)!.items_enc.toString('utf8')).not.toContain('acme');
   });
   it('a retried job runs the read again instead of replaying a stored body', async () => {

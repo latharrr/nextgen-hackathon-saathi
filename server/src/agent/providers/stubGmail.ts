@@ -139,6 +139,8 @@ export function stubInbox(turns: Turn[]): Out {
   if (results.length) return null;
   const c = CHECK_INBOX.exec(s);
   if (c) return { calls: [{ name: 'list_inbox', input: c[1] ? { from: c[1] } : {} }] };
+  // MOCK: "how many emails ...", "any new emails", "latest unread emails" (the server picks the label and the count)
+  if (/^(?:how many emails|any new emails|new emails|unread emails|latest unread emails)\b/i.test(s)) return { calls: [{ name: 'list_inbox', input: { words: s } }] };
   const r = READ_EMAIL.exec(s);
   if (r) return { calls: [{ name: 'read_email', input: { n: Number(r[1]) } }] };
   return null;

@@ -43,6 +43,9 @@ export function splitLinks(text: string): string[] {
   return parts.length ? parts : [text];
 }
 
-/** A text reply as the messages to send: size chunks, then one link per message. Never used for cards. */
-export const messageParts = (text: string) => splitForWhatsApp(text).flatMap(splitLinks).slice(0, MAX_PARTS);
+/** Put between parts of a fixed reply that must arrive as separate messages (the inbox list: one email per message). */
+export const MSG_BREAK = '\u001e';
+/** A text reply as the messages to send: explicit breaks, size chunks, then one link per message. Never used for cards. */
+export const messageParts = (text: string) =>
+  text.split(MSG_BREAK).map((t) => t.trim()).filter(Boolean).flatMap((t) => splitForWhatsApp(t).flatMap(splitLinks)).slice(0, MAX_PARTS);
 export const hasLink = (text: string) => URL_RE.test(text);

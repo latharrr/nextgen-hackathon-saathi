@@ -55,8 +55,9 @@ export function assertAllowed(method: string, url: string, o: { inbox?: boolean 
   }
   if (o.inbox && method === 'GET' && u.pathname === MESSAGES_PATH) {
     const max = Number(u.searchParams.get('maxResults'));
+    // labels: INBOX, optionally with UNREAD (the "new emails" filter); nothing else, no repeats
     const labels = u.searchParams.getAll('labelIds');
-    const labelsOk = labels.length === 0 || (labels.length === 1 && labels[0] === 'INBOX');
+    const labelsOk = labels.length === 0 || (labels[0] === 'INBOX' && (labels.length === 1 || (labels.length === 2 && labels[1] === 'UNREAD')));
     if (keys.every((k) => k === 'q' || k === 'maxResults' || k === 'labelIds') && labelsOk && u.searchParams.getAll('maxResults').length === 1 && Number.isInteger(max) && max >= 1 && max <= LIST_MAX) return;
   }
   if (o.inbox && method === 'GET' && u.pathname.startsWith(`${MESSAGES_PATH}/`)) {
@@ -164,19 +165,22 @@ export async function sendDraft(d: GmailDeps, studentId: string, draftId: string
   return { kind: 'unknown', reason: `http ${res.status}${json?.error ? '' : ' unreadable'}` };
 }
 
-export type ListOutcome = { ok: true; ids: string[] } | { ok: false; scope?: boolean; reason: string };
+/** estimate: Gmail's resultSizeEstimate for the whole query (an estimate, not an exact count). */
+export type ListOutcome = { ok: true; ids: string[]; estimate: number | null } | { ok: false; scope?: boolean; reason: string };
 /** Message ids only (users.messages.list), at most LIST_MAX, whatever the caller asks for. inbox: labelIds=INBOX. */
-export async function listMessages(d: GmailDeps, studentId: string, q: string, maxResults: number, signal?: AbortSignal, o: { inboxOnly?: boolean } = {}): Promise<ListOutcome> {
+export async function listMessages(d: GmailDeps, studentId: string, q: string, maxResults: number, signal?: AbortSignal, o: { inboxOnly?: boolean; unread?: boolean } = {}): Promise<ListOutcome> {
   const n = Math.max(1, Math.min(LIST_MAX, Math.floor(maxResults)));
   const u = new URL(`${GMAIL_HOST}${MESSAGES_PATH}`);
-  if (o.inboxOnly) u.searchParams.set('labelIds', 'INBOX');
+  if (o.inboxOnly) u.searchParams.append('labelIds', 'INBOX');
+  if (o.inboxOnly && o.unread) u.searchParams.append('labelIds', 'UNREAD'); // the label only, never q=is:unread
   if (q.trim()) u.searchParams.set('q', q.slice(0, 500));
   u.searchParams.set('maxResults', String(n));
   const r = await call(d, studentId, 'GET', u.toString(), undefined, signal);
   if (r.kind !== 'response') return { ok: false, reason: r.kind };
-  const json = await readJson<{ messages?: { id?: unknown }[] } & GmailError>(r.res);
+  const json = await readJson<{ messages?: { id?: unknown }[]; resultSizeEstimate?: unknown } & GmailError>(r.res);
   if (!r.res.ok) return { ok: false, scope: isScope403(r.res.status, json), reason: `http ${r.res.status}` };
-  return { ok: true, ids: (json?.messages ?? []).map((m) => m.id).filter((id): id is string => typeof id === 'string' && MESSAGE_ID.test(id)).slice(0, n) };
+  const estimate = typeof json?.resultSizeEstimate === 'number' && json.resultSizeEstimate >= 0 ? Math.floor(json.resultSizeEstimate) : null;
+  return { ok: true, ids: (json?.messages ?? []).map((m) => m.id).filter((id): id is string => typeof id === 'string' && MESSAGE_ID.test(id)).slice(0, n), estimate };
 }
 
 export type GmailHeader = { name?: string; value?: string };

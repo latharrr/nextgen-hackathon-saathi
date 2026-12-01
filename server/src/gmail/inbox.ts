@@ -14,7 +14,7 @@ import { isSingleAddress } from './draftText.js';
 export const INBOX_TTL_MS = 30 * 60_000;
 export const SNIPPET_MAX = 100;
 export const BODY_MAX_CHARS = 1500;
-export type InboxItem = { id: string; name: string; from: string | null; subject: string; date: string; snippet: string };
+export type InboxItem = { id: string; name: string; from: string | null; subject: string; date: string; listDate: string; snippet: string };
 type Stored = { items: Omit<InboxItem, 'snippet'>[]; shingles: string[] };
 
 const aad = (studentId: string) => aadFor(studentId, 'inbox_results');
@@ -44,7 +44,17 @@ export function itemFrom(m: GmailMessage): InboxItem {
   const f = parseFrom(header(m, 'From'));
   const d = Date.parse(header(m, 'Date'));
   const at = Number.isFinite(d) ? new Date(d) : m.internalDate ? new Date(Number(m.internalDate)) : null;
-  return { id: String(m.id ?? ''), name: f.name, from: f.from, subject: sanitize(header(m, 'Subject'), 150) || '(no subject)', date: at && Number.isFinite(at.getTime()) ? formatIst(at) : '(no date)', snippet: sanitize(decodeEntities(m.snippet ?? ''), SNIPPET_MAX) };
+  const valid = !!at && Number.isFinite(at.getTime());
+  const subject = sanitize(header(m, 'Subject'), 150) || '(no subject)';
+  // a Google security alert is still listed, under a plain label instead of a long sender name
+  const alert = !!f.from && /(^|\.)google\.com$/.test(f.from.split('@')[1] ?? '') && /security alert|sign-in|new sign in|security/i.test(`${f.name} ${subject}`);
+  return { id: String(m.id ?? ''), name: alert ? 'Security alert' : f.name, from: f.from, subject, date: valid ? formatIst(at!) : '(no date)', listDate: valid ? shortIst(at!) : '(no date)', snippet: sanitize(decodeEntities(m.snippet ?? ''), SNIPPET_MAX) };
+}
+
+/** "Tue 1 Dec, 10:48 AM" in IST. */
+export function shortIst(d: Date): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.weekday} ${p.day} ${p.month}, ${p.hour}:${p.minute} ${String(p.dayPeriod).toUpperCase()}`;
 }
 
 const b64url = (s: string) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
