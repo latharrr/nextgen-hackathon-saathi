@@ -20,6 +20,8 @@ export interface WhatsAppSender {
   sendTemplate(to: string, name: string, lang: string, params: string[], ctx: { outboxId: string }): Promise<SendResult>;
   /** Blue ticks + "typing…" for an inbound message, in one call. Never throws; failures come back as a code. */
   markReadAndTyping(waMessageId: string): Promise<TypingResult>;
+  /** A reaction on the student's message ('' removes it). Never throws; failures come back as a code. */
+  react(to: string, waMessageId: string, emoji: string): Promise<TypingResult>;
 }
 export type TypingResult = { ok: true } | { ok: false; code: string };
 
@@ -57,6 +59,11 @@ export class MockSender implements WhatsAppSender {
   typing: string[] = [];
   async markReadAndTyping(waMessageId: string): Promise<TypingResult> {
     this.typing.push(waMessageId);
+    return { ok: true };
+  }
+  reactions: { to: string; waMessageId: string; emoji: string }[] = [];
+  async react(to: string, waMessageId: string, emoji: string): Promise<TypingResult> {
+    this.reactions.push({ to, waMessageId, emoji });
     return { ok: true };
   }
 }
@@ -115,6 +122,25 @@ export class LiveSender implements WhatsAppSender {
       if (res.ok) return { ok: true };
       const b = (await res.json().catch(() => null)) as { error?: { code?: number } } | null;
       return { ok: false, code: `http_${res.status}${b?.error?.code !== undefined ? `_graph_${b.error.code}` : ''}` }; // code only: never the body
+    } catch (e) {
+      return { ok: false, code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network' };
+    }
+  }
+
+  /**
+   * https://developers.facebook.com/docs/whatsapp/cloud-api/messages/reaction-messages: type "reaction" with the message
+   * id and the emoji. Removing with an empty emoji is not stated on that page (unverified). Best effort, never retried.
+   */
+  async react(to: string, waMessageId: string, emoji: string): Promise<TypingResult> {
+    try {
+      if (!(await this.o.store.isActiveStudentPhone(to))) return { ok: false, code: 'recipient_refused' };
+      const res = await (this.o.fetchImpl ?? fetch)(`https://graph.facebook.com/${this.o.graphVersion}/${this.o.phoneId}/messages`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.o.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: to.replace(/^\+/, ''), type: 'reaction', reaction: { message_id: waMessageId, emoji } }),
+        signal: AbortSignal.timeout(this.o.typingTimeoutMs ?? 3000),
+      });
+      return res.ok ? { ok: true } : { ok: false, code: `http_${res.status}` }; // code only: never the body
     } catch (e) {
       return { ok: false, code: (e as Error).name === 'TimeoutError' ? 'timeout' : 'network' };
     }

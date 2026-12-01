@@ -14,7 +14,7 @@ const TRACKER = '1SENDtrackerMock00000000000000000000000Ab';
 export const SENT = sentFolderLink('asha@example.com');
 export const ALL_SCOPES = ['openid', 'https://www.googleapis.com/auth/userinfo.email', SHEETS_SCOPE, GMAIL_COMPOSE];
 
-export async function sendSetup(o: { env?: Record<string, string>; scopes?: string[]; gmail?: FakeGmail; clock?: () => Date; provider?: Provider } = {}) {
+export async function sendSetup(o: { env?: Record<string, string>; scopes?: string[]; gmail?: FakeGmail; clock?: () => Date; provider?: Provider; reactions?: boolean } = {}) {
   const gmail = o.gmail ?? new FakeGmail();
   const sheets = new FakeSheets();
   sheets.addBook(TRACKER, 'Applications Tracker (MOCK)', {
@@ -44,6 +44,7 @@ export async function sendSetup(o: { env?: Record<string, string>; scopes?: stri
     google,
     clock: o.clock,
     provider: o.provider,
+    reactions: o.reactions,
     extras: (_s, g) => ({
       sheets: { google: g!, baseUrl: 'https://sheets.fake', fetchImpl: ((u: string, i?: RequestInit) => sheets.fetch(u, i)) as typeof fetch, sleep: async () => {}, requestTimeoutMs: 200 },
       gmail: { google: g!, fetchImpl: gmail.fetch, timeoutMs: 300 },

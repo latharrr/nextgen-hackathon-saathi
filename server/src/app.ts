@@ -152,7 +152,7 @@ export function buildRuntime(
   env: Env,
   store: Store,
   log: Log,
-  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date; mediaFetch?: typeof fetch; stt?: SttProvider; gmail?: GmailDeps | null } = {},
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; reactions?: boolean; clock?: () => Date; mediaFetch?: typeof fetch; stt?: SttProvider; gmail?: GmailDeps | null } = {},
 ) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
@@ -174,7 +174,9 @@ export function buildRuntime(
     hold: (studentId, text, language) => holdTranscript(store, mediaKey, studentId, text, language, now()),
     confirm: (studentId, typed, lastOut) => takeIfConfirmed(store, mediaKey, studentId, typed, lastOut, now()),
   } : null;
-  const worker = new Worker(store, env, { image, voice, followups: env.FOLLOWUPS_ENABLED, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
+  const worker = new Worker(store, env, { image, voice, followups: env.FOLLOWUPS_ENABLED, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined,
+    // reactions: live sends outside tests only (the same rule as typing), unless a test turns them on
+    react: (o.reactions ?? typingEnabled(env)) ? (to, id, emoji) => sender.react(to, id, emoji) : null }, log);
   const outbox = new OutboxSender(store, sender, log);
   // built always, started only by index.ts when REMINDERS_ENABLED=true
   const scheduler = new ReminderScheduler(store, { pollSeconds: env.REMINDER_POLL_SECONDS, dailyCap: env.REMINDER_DAILY_SEND_CAP, templateName: env.REMINDER_TEMPLATE_NAME ?? null, now: o.clock ?? (() => new Date()) }, log);

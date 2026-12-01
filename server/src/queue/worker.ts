@@ -24,7 +24,17 @@ const UNDO_WINDOW_MS = 10 * 60_000;
 const NO_FOLLOWUP = /^\s*no follow-?up[.!]?\s*$/i;
 const STOP_FOLLOWUPS = /^\s*(?:stop|no more) follow-?ups[.!]?\s*$/i;
 const YES_NO = /^\s*(yes|no)[.!]?\s*$/i;
-const ACK = /^\s*(ok|okay|okk|k|cool|fine|alright|thanks|thank you|thanks a lot|thx|ty|ok thanks|okay thanks|ok thank you)[.!]*\s*$/i;
+/** "ok" / "thanks" with nothing waiting for an answer: a 👍 reaction and no text. */
+const ACK = /^\s*(?:ok|okay|thanks|thank you|ty|👍)[.!]*\s*$/i;
+/** Casual chat: at most one emoji, from this fixed table (first match wins), never chosen by the model. */
+export const CASUAL_EMOJI: [RegExp, string][] = [
+  [/\b(?:haha+|lol|lmao)\b|😂|🤣/i, '😄'],
+  [/\b(?:love (?:it|this|you)|you'?re the best|awesome|amazing)\b|❤️/i, '❤️'],
+  [/^\s*(?:hi|hey|hello|yo|namaste)\b/i, '🙌'],
+  [/\b(?:please|pls|plz)\b/i, '🙏'],
+  [/\b(?:cool|nice|great|perfect)\b/i, '👍'],
+];
+export const casualEmoji = (text: string) => CASUAL_EMOJI.find(([re]) => re.test(text))?.[1] ?? null;
 const RETRY_DELAYS = [5, 30, 120];
 export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
 
@@ -40,7 +50,8 @@ export type VoiceDeps = {
   /** Consumes any pending transcript; returns it only for a fresh yes answering the confirm line. */
   confirm(studentId: string, typed: string, lastOut: string | null): Promise<string | null>;
 };
-export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null; followups?: boolean };
+/** react: null/absent = reactions off (mock mode and tests unless a test turns them on). Best effort only. */
+export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null; followups?: boolean; react?: ((to: string, waMessageId: string, emoji: string) => Promise<{ ok: boolean; code?: string }>) | null };
 type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
@@ -249,13 +260,10 @@ export class Worker {
       return fixed(await this.undo(job, student, ev.waMessageId, signal));
     }
 
-    // "ok" / "thanks" right after a card was dismissed with No: one short fixed line, no model turn
-    if (ev.kind === 'text' && !fromTranscript && ACK.test(ev.text ?? '')) {
-      const lastOut = (await this.store.recentMessages(student.id, ev.waMessageId, 6)).filter((m) => m.direction === 'out').at(-1)?.body ?? null;
-      if (lastOut === LINES.declined) {
-        this.typing(job, ev.waMessageId);
-        return fixed(LINES.declinedAck);
-      }
+    // "ok" / "thanks" with nothing waiting for an answer: a 👍 and no text, no model turn. Anything pending: normal path.
+    if (ev.kind === 'text' && !fromTranscript && !edit && !followupYes && ACK.test(ev.text ?? '') && !(await this.somethingPending(student.id, ev.waMessageId))) {
+      this.react(job, ev.waMessageId, '👍');
+      return fixed('');
     }
     const day = istDay();
     const studentOk = await this.store.bumpDailyCounter(day, 'turn', student.id, this.cfg.STUDENT_DAILY_TURN_CAP);
@@ -285,8 +293,37 @@ export class Worker {
       if (!got.ok) return fixed(got.text);
       image = { ...got.image, captioned: !!ev.text };
     }
-    const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image, followup: followupYes };
-    return this.deps.runTurn(ctx, fromTranscript ?? (ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? ''));
+    const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image, followup: followupYes, onToolStart: () => this.react(job, ev.waMessageId, '👀') };
+    const turn = await this.deps.runTurn(ctx, fromTranscript ?? (ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? ''));
+    // ✅ replaces 👀 when the task finished with proof; a failure or a card waiting for Yes removes it
+    if (turn.toolOutcome === 'ok') this.react(job, ev.waMessageId, '✅');
+    else if (turn.toolOutcome === 'failed' || turn.toolOutcome === 'card') this.react(job, ev.waMessageId, '');
+    else if (turn.toolOutcome === 'none' && ev.kind === 'text') {
+      const e = casualEmoji(ev.text ?? '');
+      if (e) this.react(job, ev.waMessageId, e);
+    }
+    return turn;
+  }
+
+  /**
+   * Is anything waiting for the student's answer? An open card of any kind, an Edit in progress, a form review, a voice
+   * transcript, a follow-up proposal, an open deadline offer, or any question Saathi asked last.
+   */
+  private async somethingPending(studentId: string, waMessageId: string): Promise<boolean> {
+    if ((await this.store.listPendingApprovals(studentId)).length) return true;
+    const lastOut = (await this.store.recentMessages(studentId, waMessageId, 6)).filter((m) => m.direction === 'out').at(-1)?.body ?? '';
+    if (lastOut.includes(LINES.formReviewAsk) || lastOut.endsWith(MEDIA_LINES.voiceConfirm) || lastOut.startsWith(PROPOSAL_PREFIX) || lastOut.trim().endsWith('?') || lastOut === LINES.editPrompt) return true;
+    if (this.deps.followups && (await this.store.latestFollowup(studentId, ['proposed']))) return true;
+    return !!(await this.store.latestOpenDeadlineScan(studentId, new Date()));
+  }
+
+  /** Fire and forget: never awaited by the turn, never retried, a failure is a debug line. */
+  private react(job: Job, waMessageId: string, emoji: string) {
+    const send = this.deps.react;
+    if (!send) return;
+    void send(job.wa_phone, waMessageId, emoji)
+      .then((r) => (r.ok ? undefined : this.log.debug({ job: job.id, code: r.code }, 'reaction failed')))
+      .catch((e: Error) => this.log.debug({ job: job.id, code: e.name }, 'reaction failed'));
   }
 
   private async undo(job: Job, student: Student, waMessageId: string, signal: AbortSignal): Promise<string> {
@@ -392,6 +429,7 @@ export class Worker {
     if (!student) await this.store.scrubPayload(job.id).catch(() => {});
     if (!last) return void (await this.finish(job, 'queued', e.message, RETRY_DELAYS[job.attempts - 1] ?? 120).catch(() => {}));
     if (student) {
+      this.react(job, job.wa_message_id, ''); // the task failed: no 👀 left behind, and the plain failure line follows
       await this.store
         .enqueueOutbox([{ student_id: student.id, job_id: job.id, chunk_index: FAILURE_CHUNK, to_phone: job.wa_phone, kind: 'text', body: LINES.failure }])
         .catch(() => {});

@@ -16,12 +16,14 @@ import { IMAGE_RULES, IMAGE_TURN_TOOLS, imageContextBlock, imagePart, readImageC
 
 export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number; mediaKey?: Buffer | null; now?: () => Date };
 export type EditContext = { approvalId: string; canonical: CanonicalPayload; text: string };
-export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null; fromVoice?: boolean; followup?: boolean };
+/** onToolStart: called once, when the first tool of this turn runs (the worker reacts 👀). */
+export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null; fromVoice?: boolean; followup?: boolean; onToolStart?: () => void };
 /**
  * held: a voice turn wanted a non-read tool; the worker asks the student to confirm the transcript first.
  * historyText: the reply showed inbox content; history, the transcript and the saved reply keep only this placeholder.
  */
-export type TurnOut = { text: string; modelUsed: string; cards: string[]; held?: boolean; historyText?: string };
+/** toolOutcome: none (casual chat), ok (finished with proof), failed, or card (waiting for the student's Yes). */
+export type TurnOut = { text: string; modelUsed: string; cards: string[]; held?: boolean; historyText?: string; toolOutcome?: 'none' | 'ok' | 'failed' | 'card' };
 
 export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Promise<TurnOut> {
   if (/^\s*help[.!?]*\s*$/i.test(userText) && !ctx.image && !ctx.edit) return { text: helpText((n) => !!d.dispatcher.get(n)), modelUsed: 'none', cards: [] };
@@ -47,7 +49,12 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   let inboxTainted = false; // a turn that read the inbox: write and prepare tools refuse for the rest of it
   let emailShown = false; // read_email ran: the model's answer carries the inbox header
   const inboxNotes: string[] = []; // placeholders for history: inbox content never enters it
-  const out = (o: TurnOut): TurnOut => (inboxNotes.length ? { ...o, historyText: inboxNotes.join(' ') } : o);
+  let toolsRan = false;
+  let lastBatchOk = true;
+  const out = (o: TurnOut): TurnOut => {
+    const toolOutcome = o.cards.length ? 'card' : !toolsRan ? 'none' : lastBatchOk && o.text !== LINES.stepLimit ? 'ok' : 'failed';
+    return { ...o, toolOutcome, ...(inboxNotes.length ? { historyText: inboxNotes.join(' ') } : {}) };
+  };
   // fixed tool lines win; model wording goes through the tone backstop (never inbox text the student asked to see)
   const finalText = (model: string) => (fixed.length ? fixed.join('\n\n') : emailShown && model && !model.startsWith(SLINES.inboxHeader) ? `${SLINES.inboxHeader}\n${model}` : toneFilter(model));
 
@@ -55,7 +62,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
     if (ctx.signal.aborted) throw new AbortedError('aborted');
     const res = await d.router.call({ system, turns, tools, signal: ctx.signal }, { jobId: ctx.jobId, studentId: ctx.studentId });
     modelUsed = `${res.provider}:${res.model}`;
-    if (res.stop === 'refusal') return { text: LINES.refusal, modelUsed, cards: [] };
+    if (res.stop === 'refusal') return out({ text: LINES.refusal, modelUsed, cards: [] });
     if (res.stop === 'max_tokens') return out({ text: `${res.text || LINES.empty}\n\n(cut short)`, modelUsed, cards: [] });
     if (res.stop === 'pause') {
       turns.push({ role: 'assistant', parts: res.text ? [{ type: 'text', text: res.text }] : [], providerRaw: res.raw, provider: res.provider });
@@ -88,6 +95,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       else if (toolCalls >= d.maxToolCalls) r = { ok: false, data: null, error: 'tool budget exhausted' };
       else {
         toolCalls++;
+        if (!toolsRan) ctx.onToolStart?.();
+        toolsRan = true;
         const out = await d.dispatcher.run(
           { studentId: ctx.studentId, signal: ctx.signal, origin: 'model', waMessageId: ctx.waMessageId, editOf: ctx.edit?.approvalId ?? null, fromVoice: !!ctx.fromVoice, fromInbox: inboxTainted },
           call,
@@ -106,15 +115,16 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       const note = r.ok ? (r.data as { historyNote?: unknown } | null)?.historyNote : undefined;
       if (typeof note === 'string' && !inboxNotes.includes(note)) inboxNotes.push(note);
     }
+    lastBatchOk = results.every((x) => x.type !== 'tool_result' || (x.output as ToolResult).ok);
     if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'voice_needs_confirm')) return { text: '', modelUsed, cards: [], held: true };
     // an email (or a model obeying one) tried to make Saathi act: one fixed line, nothing else this turn
     if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'inbox_tainted')) return out({ text: SLINES.tainted, modelUsed, cards: [] });
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
     // never continues as if the action happened.
-    if (cards.length) return { text: finalText(res.text.replace(/\s+/g, ' ').trim().slice(0, 200)), modelUsed, cards };
+    if (cards.length) return out({ text: finalText(res.text.replace(/\s+/g, ' ').trim().slice(0, 200)), modelUsed, cards });
     if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).ok && (p.output as ToolResult).endTurn)) return out({ text: finalText(LINES.empty), modelUsed, cards: [] });
     // The stored Google grant lacks the Sheets scope: one fixed line, no model wording.
-    if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).error === 'missing_scope')) return { text: LINES.sheetsReconnect, modelUsed, cards: [] };
+    if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).error === 'missing_scope')) return out({ text: LINES.sheetsReconnect, modelUsed, cards: [] });
     turns.push({ role: 'user', parts: results }); // all results of one assistant turn in one message, in call order
   }
   return out({ text: LINES.stepLimit, modelUsed, cards: [] });

@@ -28,14 +28,14 @@ export const baseEnv = {
 export const testEnv = (over: Record<string, string> = {}) => loadEnv({ ...baseEnv, ...over });
 export const silent = pino({ level: 'silent' });
 
-export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps; extras?: (s: MemoryStore, g: GoogleDeps | null) => Extras; typing?: boolean; sender?: MockSender; clock?: () => Date; mediaFetch?: typeof fetch } = {}) {
+export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps; extras?: (s: MemoryStore, g: GoogleDeps | null) => Extras; typing?: boolean; reactions?: boolean; sender?: MockSender; clock?: () => Date; mediaFetch?: typeof fetch } = {}) {
   const env = testEnv(o.env);
   const store = new MemoryStore();
   const sender = o.sender ?? new MockSender(false);
   const stub = (o.provider ?? new StubProvider()) as StubProvider;
   const google = o.google ? o.google(store) : null;
   const extras = o.extras?.(store, google);
-  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...extras, ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, clock: o.clock, mediaFetch: o.mediaFetch, gmail: extras?.gmail });
+  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...extras, ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, reactions: o.reactions, clock: o.clock, mediaFetch: o.mediaFetch, gmail: extras?.gmail });
   const http = buildHttp(env, store, silent, google);
   await http.ready();
   const student = await store.createStudent(STUDENT, 'Asha');
