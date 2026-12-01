@@ -2,9 +2,11 @@
 
 **Saathi is a WhatsApp assistant for students: it tracks deadlines, fills forms, updates Google Sheets and drafts email, and does nothing outward until you tap Yes.**
 
-<!-- screenshots: see docs/screenshots (add after the team picks the final three) -->
+<p><img src="docs/screenshots/home.png" width="32%" alt="Saathi home page"> <img src="docs/screenshots/apps-band.png" width="32%" alt="Apps Saathi works with"> <img src="docs/screenshots/menu-mobile.png" width="16%" alt="Menu on a phone"></p>
 - Live site: https://saathi.143.lat
-- Live: tested on: _(owner to fill in)_
+- Live: tested with 5 accounts.
+
+License: MIT (see `LICENSE`).
 
 ## Details
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
@@ -246,7 +248,6 @@ supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql,
 web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
-docs/ai-log.md
 ```
 
 ## Setup
@@ -697,6 +698,6 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | nginx (existing on the VPS) | Reverse proxy and TLS | VPS version, unchanged |
 | pm2 | Process manager | VPS version |
 | Oracle Cloud VPS | Hosting | — |
-| Claude Code (model Claude Opus 5.5), AI coding assistant | Code generation and review during development; prompts and decisions logged in `docs/ai-log.md` | — |
+| Claude Code (model Claude Opus 5.5), AI coding assistant | Code generation and review during development | — |
 
 All demo data is fictional MOCK data.
