@@ -427,7 +427,7 @@ fieldset.fld{border:0;padding:0;margin:0}
 <div class="scrim" id="menu" role="dialog" aria-modal="true" aria-label="Menu">
  <div class="mcard">
   <nav><a href="#home">Home</a><a href="#how-it-works">How it works</a><a href="#safety">Safety</a><a href="#access">Get access</a></nav>
-  <div class="sm"><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><button data-qr>QR code</button><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918235010569">+91 82350 10569</a></div>
+  <div class="sm"><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><button data-qr>QR code</button><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918221016809">+91 82210 16809</a><a href="tel:+918235010569">+91 82350 10569</a></div>
   <button class="dl" data-wa>Start on WhatsApp</button>
  </div>
  <button class="close" id="closeMenu" aria-label="Close menu"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
@@ -736,7 +736,8 @@ fieldset.fld{border:0;padding:0;margin:0}
   <p>For privacy questions or grievances, write to us. We reply within 7 days.</p>
   <div class="contact">
    <a href="mailto:saathi@143.lat"><small>Email</small><b>saathi@143.lat</b></a>
-   <a href="tel:+918235010569"><small>Phone</small><b>+91 82350 10569</b></a>
+   <a href="tel:+918221016809"><small>Phone</small><b>+91 82210 16809</b></a>
+   <a href="tel:+918235010569"><small>Phone (Jay)</small><b>+91 82350 10569</b></a>
    <a href="https://wa.me/919999602901" target="_blank" rel="noopener"><small>Saathi on WhatsApp</small><b>+91 99996 02901</b></a>
   </div>
  </article>
@@ -794,8 +795,8 @@ fieldset.fld{border:0;padding:0;margin:0}
   <div class="done" id="delDone" hidden>
    <b>Your request is ready. Send it one of these ways:</b>
    <pre id="delText"></pre>
-   <div class="row"><a class="btn" id="delMail" href="mailto:saathi@143.lat">Send by email</a><a class="btn alt" id="delWa" href="https://wa.me/918235010569" target="_blank" rel="noopener">Send on WhatsApp</a><button class="btn alt" type="button" id="delCopy">Copy text</button></div>
-   <p class="small" id="delNote">If the buttons don't open anything, email the text above to saathi@143.lat or WhatsApp it to +91 82350 10569.</p>
+   <div class="row"><a class="btn" id="delMail" href="mailto:saathi@143.lat">Send by email</a><a class="btn alt" id="delWa" href="https://wa.me/918221016809" target="_blank" rel="noopener">Send on WhatsApp</a><button class="btn alt" type="button" id="delCopy">Copy text</button></div>
+   <p class="small" id="delNote">If the buttons don't open anything, email the text above to saathi@143.lat or WhatsApp it to +91 82210 16809 or +91 82350 10569.</p>
   </div>
  </article>
 </section>
@@ -828,7 +829,7 @@ fieldset.fld{border:0;padding:0;margin:0}
   <div class="fcols">
    <div><a href="#home">Home</a><a href="#how-it-works">How it works</a><a href="#safety">Safety</a><a href="#access">Get access</a></div>
    <div><button data-wa>WhatsApp +91 99996 02901</button><button data-qr>QR code</button><button data-open-card>Try a card</button></div>
-   <div><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918235010569">+91 82350 10569</a></div>
+   <div><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918221016809">+91 82210 16809</a><a href="tel:+918235010569">+91 82350 10569</a></div>
   </div>
   <button class="ib round" id="toTop" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
  </div>
@@ -957,7 +958,7 @@ dF.addEventListener('submit',e=>{
  const txt=`Saathi data deletion request\nWhatsApp number: ${ph}\nDelete: ${sc}${em?`\nReply to: ${em}`:''}${why?`\nNote: ${why}`:''}`;
  $('#delText').textContent=txt;
  $('#delMail').href='mailto:saathi@143.lat?subject='+encodeURIComponent('Delete my Saathi data')+'&body='+encodeURIComponent(txt);
- $('#delWa').href='https://wa.me/918235010569?text='+encodeURIComponent(txt);
+ $('#delWa').href='https://wa.me/918221016809?text='+encodeURIComponent(txt);
  $('#delDone').hidden=false; $('#delDone').scrollIntoView({block:'nearest'});
 });
 $('#delCopy').addEventListener('click',async()=>{ try{ await navigator.clipboard.writeText($('#delText').textContent); $('#delNote').textContent='Copied. Paste it into an email to saathi@143.lat or a WhatsApp message to +91 82350 10569.'; }catch(e){ $('#delNote').textContent='Copy was blocked here. Select the text above and copy it by hand.'; } });
