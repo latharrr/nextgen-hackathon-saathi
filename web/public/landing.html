@@ -891,7 +891,7 @@ const IC={
  insta:'<rect x="3" y="5" width="18" height="15" rx="4"/><circle cx="12" cy="12.5" r="3.6"/>',
  search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>'
 };
-const PL=[['Google Sheets','#0F9D58','sheet',1],['Google Forms','#7248B9','form',1],['Gmail','#EA4335','mail',1],['Google Calendar','#4285F4','cal',1],['Reminders','#2A5CFF','bell',1],['Job search','#0B7A75','search',1],['LPU Live','#F58220','chat',0],['LPU UMS','#C1272D','cap',0],['LinkedIn','#0A66C2','brief',0],['Instagram','#D6249F','insta',0]];
+const PL=[['Google Sheets','#0F9D58','sheet',1],['Google Forms','#7248B9','form',1],['Gmail','#EA4335','mail',1],['Google Calendar','#4285F4','cal',1],['Reminders','#2A5CFF','bell',1],['Job search','#0B7A75','search',1],['LPU Live','#F58220','chat',1],['LPU UMS','#C1272D','cap',0],['LinkedIn','#0A66C2','brief',0],['Instagram','#D6249F','insta',0]];
 const pill=([n,c,i,live])=>`<div class="pa${live?'':' soon'}"><span class="pi" style="--c:${c}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[i]}</svg></span><span><b>${n}</b><small>${live?'Live now':'Coming soon'}</small></span></div>`;
 const row1=PL.map(pill).join(''), row2=[...PL].reverse().map(pill).join('');
 $('#pbar1 .ptrack').innerHTML=row1+row1; $('#pbar2 .ptrack').innerHTML=row2+row2;
