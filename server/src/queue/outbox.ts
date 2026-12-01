@@ -61,7 +61,9 @@ export class OutboxSender {
     switch (r.kind) {
       case 'sent':
         await this.store.updateOutbox(row.id, { status: 'sent', wa_message_id: r.waMessageId, last_error: null });
-        await this.store.insertMessage({ student_id: row.student_id, direction: 'out', wa_message_id: r.waMessageId, kind: row.kind, body: row.body ?? null });
+        // inbox replies: the student gets the text, the history keeps only the placeholder
+        const override = row.kind === 'text' && row.template_params && !Array.isArray(row.template_params) && 'historyBody' in row.template_params ? row.template_params.historyBody : undefined;
+        await this.store.insertMessage({ student_id: row.student_id, direction: 'out', wa_message_id: r.waMessageId, kind: row.kind, body: override !== undefined ? override || null : row.body ?? null });
         if (row.kind === 'interactive' && row.student_id) await this.store.markCardShown((row.template_params as CardButtons).approvalId, row.student_id, r.waMessageId);
         return;
       case 'rejected':

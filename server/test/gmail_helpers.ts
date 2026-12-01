@@ -7,13 +7,14 @@ import { aadFor, encrypt } from '../src/oauth/tokenCrypto.js';
 import { SHEETS_SCOPE } from '../src/sheets/client.js';
 import { FakeGmail } from '../scripts/fake-gmail.js';
 import { FakeSheets } from '../scripts/fake-sheets.js';
+import type { Provider } from '../src/agent/types.js';
 import { buttonPayload, harness, post, STUDENT, textPayload } from './helpers.js';
 
 const TRACKER = '1SENDtrackerMock00000000000000000000000Ab';
 export const SENT = sentFolderLink('asha@example.com');
 export const ALL_SCOPES = ['openid', 'https://www.googleapis.com/auth/userinfo.email', SHEETS_SCOPE, GMAIL_COMPOSE];
 
-export async function sendSetup(o: { env?: Record<string, string>; scopes?: string[]; gmail?: FakeGmail; clock?: () => Date } = {}) {
+export async function sendSetup(o: { env?: Record<string, string>; scopes?: string[]; gmail?: FakeGmail; clock?: () => Date; provider?: Provider } = {}) {
   const gmail = o.gmail ?? new FakeGmail();
   const sheets = new FakeSheets();
   sheets.addBook(TRACKER, 'Applications Tracker (MOCK)', {
@@ -42,6 +43,7 @@ export async function sendSetup(o: { env?: Record<string, string>; scopes?: stri
     env: { GMAIL_DRAFTS_ENABLED: 'true', GMAIL_SEND_ENABLED: 'true', REMINDER_QUIET_HOURS: 'off', ...o.env },
     google,
     clock: o.clock,
+    provider: o.provider,
     extras: (_s, g) => ({
       sheets: { google: g!, baseUrl: 'https://sheets.fake', fetchImpl: ((u: string, i?: RequestInit) => sheets.fetch(u, i)) as typeof fetch, sleep: async () => {}, requestTimeoutMs: 200 },
       gmail: { google: g!, fetchImpl: gmail.fetch, timeoutMs: 300 },

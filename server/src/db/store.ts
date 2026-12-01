@@ -28,10 +28,12 @@ export type OutboxInsert = {
   kind: OutboxKind;
   body?: string | null;
   template_name?: string | null;
-  template_params?: string[] | CardButtons | null; // interactive cards reuse this jsonb column
+  /** Interactive cards reuse this jsonb column; a text row may carry { historyBody }: what the history keeps instead of the text (inbox replies). */
+  template_params?: string[] | CardButtons | HistoryOverride | null;
   /** Rows with no job (reminders): reminder:<send id>. A second insert with the same key is dropped. */
   idempotency_key?: string | null;
 };
+export type HistoryOverride = { historyBody: string };
 export type OutboxRow = OutboxInsert & { id: string; status: OutboxStatus; attempts: number; wa_message_id: string | null };
 export type OutboxPatch = Partial<Pick<OutboxRow, 'status' | 'wa_message_id'>> & { last_error?: string | null; retry_in_seconds?: number };
 

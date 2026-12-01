@@ -15,8 +15,11 @@ import { IMAGE_RULES, IMAGE_TURN_TOOLS, imageContextBlock, imagePart, readImageC
 export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number; mediaKey?: Buffer | null; now?: () => Date };
 export type EditContext = { approvalId: string; canonical: CanonicalPayload; text: string };
 export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null; fromVoice?: boolean; followup?: boolean };
-/** held: a voice turn wanted a non-read tool; the worker asks the student to confirm the transcript first. */
-export type TurnOut = { text: string; modelUsed: string; cards: string[]; held?: boolean };
+/**
+ * held: a voice turn wanted a non-read tool; the worker asks the student to confirm the transcript first.
+ * historyText: the reply showed inbox content; history, the transcript and the saved reply keep only this placeholder.
+ */
+export type TurnOut = { text: string; modelUsed: string; cards: string[]; held?: boolean; historyText?: string };
 
 export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Promise<TurnOut> {
   const [history, facts, tasks] = await Promise.all([
@@ -40,6 +43,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   const fixed: string[] = []; // tool-provided fixed replies (links, verification lines): sent instead of model wording
   let inboxTainted = false; // a turn that read the inbox: write and prepare tools refuse for the rest of it
   let emailShown = false; // read_email ran: the model's answer carries the inbox header
+  const inboxNotes: string[] = []; // placeholders for history: inbox content never enters it
+  const out = (o: TurnOut): TurnOut => (inboxNotes.length ? { ...o, historyText: inboxNotes.join(' ') } : o);
   const finalText = (model: string) => (fixed.length ? fixed.join('\n\n') : emailShown && model && !model.startsWith(SLINES.inboxHeader) ? `${SLINES.inboxHeader}\n${model}` : model);
 
   for (let i = 0; i <= d.maxToolCalls; i++) {
@@ -47,7 +52,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
     const res = await d.router.call({ system, turns, tools, signal: ctx.signal }, { jobId: ctx.jobId, studentId: ctx.studentId });
     modelUsed = `${res.provider}:${res.model}`;
     if (res.stop === 'refusal') return { text: LINES.refusal, modelUsed, cards: [] };
-    if (res.stop === 'max_tokens') return { text: `${res.text || LINES.empty}\n\n(cut short)`, modelUsed, cards: [] };
+    if (res.stop === 'max_tokens') return out({ text: `${res.text || LINES.empty}\n\n(cut short)`, modelUsed, cards: [] });
     if (res.stop === 'pause') {
       turns.push({ role: 'assistant', parts: res.text ? [{ type: 'text', text: res.text }] : [], providerRaw: res.raw, provider: res.provider });
       continue;
@@ -59,7 +64,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
         text = s.text;
         if (s.extract) await saveImageContext(d.store, d.mediaKey ?? null, ctx.studentId, s.extract, now).catch(() => {});
       }
-      return { text: finalText(researched ? enforceSources(text, fetched) : text || LINES.empty), modelUsed, cards: [] };
+      return out({ text: finalText(researched ? enforceSources(text, fetched) : text || LINES.empty), modelUsed, cards: [] });
     }
 
     const parts: Part[] = res.text ? [{ type: 'text', text: res.text }] : [];
@@ -94,17 +99,19 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       if (r.ok && r.approvalId && !cards.includes(r.approvalId)) cards.push(r.approvalId);
       if (r.ok && r.reply && !fixed.includes(r.reply)) fixed.push(r.reply);
       if (call.name === 'read_email' && r.ok && !r.reply) emailShown = true;
+      const note = r.ok ? (r.data as { historyNote?: unknown } | null)?.historyNote : undefined;
+      if (typeof note === 'string' && !inboxNotes.includes(note)) inboxNotes.push(note);
     }
     if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'voice_needs_confirm')) return { text: '', modelUsed, cards: [], held: true };
     // an email (or a model obeying one) tried to make Saathi act: one fixed line, nothing else this turn
-    if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'inbox_tainted')) return { text: SLINES.tainted, modelUsed, cards: [] };
+    if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'inbox_tainted')) return out({ text: SLINES.tainted, modelUsed, cards: [] });
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
     // never continues as if the action happened.
     if (cards.length) return { text: finalText(res.text.replace(/\s+/g, ' ').trim().slice(0, 200)), modelUsed, cards };
-    if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).ok && (p.output as ToolResult).endTurn)) return { text: finalText(LINES.empty), modelUsed, cards: [] };
+    if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).ok && (p.output as ToolResult).endTurn)) return out({ text: finalText(LINES.empty), modelUsed, cards: [] });
     // The stored Google grant lacks the Sheets scope: one fixed line, no model wording.
     if (results.some((p) => p.type === 'tool_result' && (p.output as ToolResult).error === 'missing_scope')) return { text: LINES.sheetsReconnect, modelUsed, cards: [] };
     turns.push({ role: 'user', parts: results }); // all results of one assistant turn in one message, in call order
   }
-  return { text: LINES.stepLimit, modelUsed, cards: [] };
+  return out({ text: LINES.stepLimit, modelUsed, cards: [] });
 }

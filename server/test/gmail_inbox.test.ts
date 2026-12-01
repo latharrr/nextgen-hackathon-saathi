@@ -10,6 +10,7 @@ import { SHEETS_SCOPE } from '../src/sheets/client.js';
 import { buildQuery, INBOX_CAP_LINE } from '../src/tools/gmailInbox.js';
 import { TAINT_BLOCKED_READS } from '../src/tools/registry.js';
 import { FakeGmail, seedMockInbox } from '../scripts/fake-gmail.js';
+import { StubProvider } from '../src/agent/providers/stub.js';
 import { ALL_SCOPES, sendSetup } from './gmail_helpers.js';
 import { harness, post, STUDENT, testEnv, textPayload } from './helpers.js';
 
@@ -155,6 +156,33 @@ describe('read one email', () => {
     expect(b.result.replayed).toBeUndefined();
     expect(JSON.stringify(b.result.data)).toBe(JSON.stringify(a.result.data));
     expect(t.gmail.calls.filter((c) => /format=full/.test(c))).toHaveLength(2);
+  });
+});
+
+describe('0b: inbox content never enters history', () => {
+  it('history, the saved reply and a later turn\'s model input hold only placeholders; the student still got the full text', async () => {
+    class Recording extends StubProvider {
+      inputs: string[] = [];
+      override async call(req: Parameters<StubProvider['call']>[0]) {
+        this.inputs.push(JSON.stringify(req.turns));
+        return super.call(req);
+      }
+    }
+    const provider = new Recording();
+    const gmail = new FakeGmail();
+    seedMockInbox(gmail);
+    const t = await sendSetup({ gmail, provider, scopes: INBOX_SCOPES, env: { GMAIL_INBOX_ENABLED: 'true' } });
+    await t.say('check my inbox');
+    const opened = await t.say('read email 1');
+    expect(opened.body).toContain('Could you pick a 30 minute slot'); // the student got the text
+    provider.inputs = [];
+    await t.say('what time is it');
+    const later = provider.inputs.join('\n');
+    expect(later).toContain('[listed 5 emails]');
+    expect(later).toContain('[opened email 1 from t***@acme.example]');
+    for (const needle of ['Interview slot for the Data intern role', 'Could you pick a 30 minute slot', 'verify your account', 'Reply with your password', 'talent@acme.example', 'Your mailbox will be closed']) expect(later, needle).not.toContain(needle);
+    const stored = JSON.stringify([...t.h.store.turnStates.values()]) + JSON.stringify(t.h.store.messages);
+    for (const needle of ['Interview slot for the Data intern role', 'Could you pick a 30 minute slot', 'Reply with your password']) expect(stored, needle).not.toContain(needle);
   });
 });
 

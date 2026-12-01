@@ -137,7 +137,12 @@ export class Worker {
         const out = await this.respond(job, student, ev, signal, fromTranscript);
         if (!out) return; // daily cap: job already finished
         if (signal.aborted) throw new AbortedError('lease lost');
-        await this.store.saveTurnState(job.id, studentId, out.text, out.modelUsed, out.cards);
+        if (out.historyText !== undefined) {
+          // inbox content: queue the real text now (rows marked with the placeholder for history), then keep only the
+          // placeholder as the saved reply. A retry before the save re-reads the inbox; its rows collide and are dropped.
+          await this.store.enqueueOutbox(splitForWhatsApp(out.text).map((body, i) => ({ student_id: studentId, job_id: job.id, chunk_index: i, to_phone: job.wa_phone, kind: 'text' as const, body, template_params: { historyBody: i === 0 ? out.historyText! : '' } })));
+        }
+        await this.store.saveTurnState(job.id, studentId, out.historyText ?? out.text, out.modelUsed, out.cards);
         state = (await this.store.getTurnState(job.id))!;
       }
       if (signal.aborted) throw new AbortedError('lease lost');
