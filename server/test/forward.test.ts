@@ -80,4 +80,15 @@ describe('receptionist forwarding', () => {
     const no = await front.route([ev("919000000012", "pizza")]);
     expect(no.forwardAgents).toEqual([]);
   });
+  it("a user whose chosen agent was taken off the menu gets the menu, never that agent", async () => {
+    const tx = new MockTransport();
+    const store = new FileFrontStore(join(mkdtempSync(join(tmpdir(), "fw5-")), "s.json"), "p".repeat(32));
+    const both = new FrontDesk({ agents: [saathiAgent, ovenAgent(null, "http://x/o")], store, tx });
+    const ev = (from: string, t: string, b?: string) => ({ waMessageId: "w" + Math.random(), from, waTimestamp: new Date().toISOString(), phoneNumberId: "x", kind: (b ? "button" : "text") as "text" | "button", text: t, buttonId: b });
+    await both.route([ev("919000000011", "", "agent:saathi")]);
+    const oven = new FrontDesk({ agents: [ovenAgent(null, "http://x/o")], store, tx });
+    const r = await oven.route([ev("919000000011", "hello")]);
+    expect(r.passthrough).toEqual([]);
+    expect(r.forwardAgents).toEqual([]);
+  });
 });

@@ -48,6 +48,8 @@ const schema = z
     OVEN_FORWARD_URL: opt,
     /** Comma-separated E.164 numbers allowed to use the Oven agent. Empty = everyone. */
     OVEN_ALLOWED_PHONES: opt,
+    /** Comma-separated agent ids taken off the menu (for example saathi,receptionist). Their users see the menu without them. */
+    DISABLED_AGENTS: opt,
     LLM_TIMEOUT_MS: int(30000),
     LLM_MAX_OUTPUT_TOKENS: int(1024),
     LLM_MAX_INPUT_TOKENS: int(24000),

@@ -26,7 +26,7 @@ export function makeFront(env: Env, log: Log): FrontDesk {
     ? makeMessagesProvider({ name: "anthropic-oven", apiKey: ovenKey, model: ovenModel, timeoutMs: env.LLM_TIMEOUT_MS, maxOutputTokens: 400 })
     : null;
   return new FrontDesk({
-    agents: [saathiAgent, receptionistAgentDef(env.RECEPTIONIST_FORWARD_URL), ovenAgent(oven, env.OVEN_FORWARD_URL, (env.OVEN_ALLOWED_PHONES ?? '').split(',').map((x) => x.trim()).filter(Boolean))],
+    agents: [saathiAgent, receptionistAgentDef(env.RECEPTIONIST_FORWARD_URL), ovenAgent(oven, env.OVEN_FORWARD_URL, (env.OVEN_ALLOWED_PHONES ?? '').split(',').map((x) => x.trim()).filter(Boolean))].filter((a) => !(env.DISABLED_AGENTS ?? '').split(',').map((x) => x.trim().toLowerCase()).includes(a.id)),
     store: new FileFrontStore(env.ROUTER_STATE_FILE, env.PHONE_HASH_PEPPER),
     tx,
     log,
