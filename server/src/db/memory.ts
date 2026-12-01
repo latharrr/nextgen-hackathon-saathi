@@ -697,6 +697,13 @@ export class MemoryStore implements Store {
   async markCalendarEventFailed(id: string, studentId: string) {
     this.eventPatch(id, studentId, { state: 'failed', lease_until: null });
   }
+  async listCreatedEvents(studentId: string, limit: number) {
+    return [...this.calendarEvents].reverse().filter((x) => x.student_id === studentId && x.state === 'created').slice(0, limit).map((r) => ({ ...r }));
+  }
+  async getCreatedEventByGoogleId(studentId: string, googleEventId: string) {
+    const r = this.calendarEvents.find((x) => x.student_id === studentId && x.google_event_id === googleEventId && x.state === 'created');
+    return r ? { ...r } : null;
+  }
   async findCreatedEventByHash(studentId: string, contentHash: string) {
     const r = [...this.calendarEvents].reverse().find((x) => x.student_id === studentId && x.content_hash === contentHash && x.state === 'created');
     return r ? { ...r } : null;

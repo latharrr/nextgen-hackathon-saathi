@@ -59,6 +59,7 @@ const schema = z
     GLOBAL_DAILY_TURN_CAP: int(300),
     APPROVAL_TTL_MINUTES: int(30),
     MAX_PENDING_APPROVALS: int(5),
+    WIT_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'), // the wit tone block in the prompt
     // A turn that takes longer than this gets one short holding line first; still running at HOLDING_SLOW_AFTER_MS, one more.
     HOLDING_MESSAGES_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
     HOLDING_MESSAGE_AFTER_MS: int(10000),

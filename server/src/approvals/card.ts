@@ -10,6 +10,8 @@ import { factLabel } from '../profile/facts.js';
 import { cellRef, parseCellRange } from '../sheets/ranges.js';
 import { GLINES, SLINES } from '../gmail/copy.js';
 import { CLINES } from '../calendar/copy.js';
+import { DLINES } from '../tools/calendarDelete.js';
+import { SHEET_CREATE_FOOTER } from '../tools/sheetCreate.js';
 import { whenLabel } from '../calendar/when.js';
 
 export const BODY_MAX = 1024; // WhatsApp interactive body limit
@@ -93,6 +95,16 @@ const RENDERERS: Record<string, Renderer> = {
       ...(typeof p.notes === 'string' && p.notes ? ['Notes:', '```', clean(p.notes, 400), '```'] : []),
       CLINES.cardFooter,
     ].join('\n');
+  },
+  delete_calendar_event: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (typeof p.title !== 'string') return genericRender(a);
+    return ['Delete this event from your Google Calendar?', `Title: ${clean(p.title, 120)}`, `When: ${whenLabel({ start: typeof p.start === 'string' ? p.start : null, allDayDate: typeof p.allDayDate === 'string' ? p.allDayDate : null })}`, DLINES.footer].join('\n');
+  },
+  create_sheet: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (typeof p.title !== 'string' || !Array.isArray(p.headers)) return genericRender(a);
+    return ['Create a new Google Sheet in your Drive?', `Title: ${clean(p.title, 100)}`, `Columns: ${p.headers.map((h) => clean(h, 50)).join(' | ')}`, SHEET_CREATE_FOOTER].join('\n');
   },
   bundle: (a) => {
     const steps = obj(a.canonical_payload.payload).steps;

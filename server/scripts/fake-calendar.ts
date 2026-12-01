@@ -37,6 +37,13 @@ export class FakeCalendar {
       const ev = this.events.get(u.pathname.slice(base.length + 1));
       return ev ? json(200, ev) : json(404, { error: { code: 404, message: 'Not Found' } });
     }
+    if (method === 'DELETE' && u.pathname.startsWith(`${base}/`)) {
+      const ev = this.events.get(u.pathname.slice(base.length + 1));
+      if (!ev) return json(404, { error: { code: 404, message: 'Not Found' } });
+      if (ev.status === 'cancelled') return json(410, { error: { code: 410, message: 'Resource has been deleted' } });
+      ev.status = 'cancelled';
+      return new Response(null, { status: 204 });
+    }
     if (method === 'GET' && u.pathname === base) {
       const min = Date.parse(u.searchParams.get('timeMin')!);
       const max = Date.parse(u.searchParams.get('timeMax')!);

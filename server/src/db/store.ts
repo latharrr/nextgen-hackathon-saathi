@@ -333,6 +333,10 @@ export interface Store {
   findCreatedEventByHash(studentId: string, contentHash: string): Promise<CalendarEventRow | null>;
   /** Rows started today (IST calendar day of `now`) in any state except failed. */
   countEventsToday(studentId: string, now: Date): Promise<number>;
+  /** Events Saathi created for this student (state created), newest first. */
+  listCreatedEvents(studentId: string, limit: number): Promise<CalendarEventRow[]>;
+  /** The student's own created row for a Google event id, or null (an event Saathi did not make). */
+  getCreatedEventByGoogleId(studentId: string, googleEventId: string): Promise<CalendarEventRow | null>;
   /** The student's created drafts, newest first ("send draft 2" is the second newest). */
   listCreatedDrafts(studentId: string, limit: number): Promise<EmailDraftRow[]>;
   // Gmail send (Phase 8). Forward-only states: nothing moves 'sending' or 'unknown' back to 'drafting'.

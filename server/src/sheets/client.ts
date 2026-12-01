@@ -44,7 +44,7 @@ type Req = { method: 'GET' | 'POST' | 'PUT'; path: string; query?: Record<string
 
 async function call<T>(d: SheetsDeps, studentId: string, r: Req): Promise<SheetsResult<T>> {
   if (!(await hasSheetsScope(d, studentId))) return { ok: false, code: 'missing_scope' };
-  const url = new URL(`${d.baseUrl.replace(/\/$/, '')}/v4/spreadsheets/${r.path}`);
+  const url = new URL(`${d.baseUrl.replace(/\/$/, '')}/v4/spreadsheets${r.path ? `/${r.path}` : ''}`);
   for (const [k, v] of Object.entries(r.query ?? {})) url.searchParams.set(k, v);
   const sleep = d.sleep ?? sleepReal;
   let refreshed = false;
@@ -148,4 +148,20 @@ export async function updateRange(d: SheetsDeps, studentId: string, id: string, 
     method: 'PUT', path: `${enc(id)}/values/${enc(range)}`, query: { valueInputOption: 'USER_ENTERED' }, body: { range, majorDimension: 'ROWS', values }, signal, retryUnknown: true,
   });
   return r.ok ? { ok: true, data: { updatedRange: r.data.updatedRange ?? null } } : r;
+}
+
+/**
+ * spreadsheets.create (https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/create), under
+ * the same spreadsheets scope. Headers go in as plain strings (stringValue), so nothing can become a formula. Never
+ * retried: create has no idempotency, and a doubtful outcome is reported, not repeated.
+ */
+export async function createSpreadsheet(d: SheetsDeps, studentId: string, title: string, headers: string[], signal?: AbortSignal): Promise<SheetsResult<{ spreadsheetId: string; url: string }>> {
+  const r = await call<{ spreadsheetId?: string; spreadsheetUrl?: string }>(d, studentId, {
+    method: 'POST', path: '', query: { fields: 'spreadsheetId,spreadsheetUrl' },
+    body: { properties: { title }, sheets: [{ properties: { title: 'Sheet1' }, data: [{ startRow: 0, startColumn: 0, rowData: [{ values: headers.map((h) => ({ userEnteredValue: { stringValue: h } })) }] }] }] },
+    signal, retryUnknown: false,
+  });
+  if (!r.ok) return r;
+  if (!r.data.spreadsheetId) return { ok: false, code: 'unknown' };
+  return { ok: true, data: { spreadsheetId: r.data.spreadsheetId, url: r.data.spreadsheetUrl ?? `https://docs.google.com/spreadsheets/d/${r.data.spreadsheetId}/edit` } };
 }

@@ -4,8 +4,10 @@
  *   getEvent     GET  https://www.googleapis.com/calendar/v3/calendars/primary/events/{id}
  *   listUpcoming GET  https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin&timeMax&maxResults&singleEvents&orderBy&fields
  *                (only when CALENDAR_LIST_ENABLED)
- * https://developers.google.com/workspace/calendar/api/v3/reference/events/insert, …/get, …/list
- * The scope also allows editing and deleting events; this allowlist is what keeps Saathi add-only.
+ *   deleteEvent  DELETE https://www.googleapis.com/calendar/v3/calendars/primary/events/{id}?sendUpdates=none
+ *                (callers delete only ids of events Saathi itself created, after a Yes on a card)
+ * https://developers.google.com/workspace/calendar/api/v3/reference/events/insert, …/get, …/list, …/delete
+ * The scope also allows editing events; this allowlist is what keeps Saathi from ever editing or moving one.
  * Never logs tokens, event titles, notes or Google response bodies.
  */
 import type { Log } from '../log.js';
@@ -33,6 +35,7 @@ export function assertAllowed(method: string, url: string, listEnabled: boolean,
   if (method === 'POST' && u.pathname === EVENTS && keys.length === 1 && u.searchParams.get('sendUpdates') === 'none') return;
   const id = u.pathname.startsWith(`${EVENTS}/`) ? u.pathname.slice(EVENTS.length + 1) : null;
   if (method === 'GET' && id !== null && EVENT_ID.test(id) && !keys.length) return;
+  if (method === 'DELETE' && id !== null && EVENT_ID.test(id) && keys.length === 1 && u.searchParams.get('sendUpdates') === 'none') return;
   if (method === 'GET' && listEnabled && u.pathname === EVENTS && keys.length === LIST_KEYS.length && LIST_KEYS.every((k) => u.searchParams.has(k)) && u.searchParams.get('fields') === LIST_FIELDS && Number(u.searchParams.get('maxResults')) <= 10) return;
   throw new CalendarUrlRefused(`Calendar call not allowed: ${method} ${u.pathname}`);
 }
@@ -68,7 +71,7 @@ const toEvent = (j: Ev): GoogleEvent => ({
   start: typeof j.start?.dateTime === 'string' ? new Date(j.start.dateTime).toISOString() : typeof j.start?.date === 'string' ? j.start.date : null,
 });
 
-async function call(d: CalendarDeps, studentId: string, method: 'GET' | 'POST', url: string, body?: unknown, signal?: AbortSignal) {
+async function call(d: CalendarDeps, studentId: string, method: 'GET' | 'POST' | 'DELETE', url: string, body?: unknown, signal?: AbortSignal) {
   assertAllowed(method, url, d.listEnabled, d.origin);
   const send = async (force: boolean) => {
     const token = await getGoogleAccessToken(d.google, studentId, force).catch(() => null);
@@ -129,4 +132,18 @@ export async function listUpcoming(d: CalendarDeps, studentId: string, now: Date
   const j = (await r.res.json().catch(() => null)) as { items?: Ev[]; error?: { status?: string; message?: string } } | null;
   if (!r.res.ok) return { ok: false, scope: isScope(r.res.status, j) };
   return { ok: true, events: (j?.items ?? []).slice(0, 10).map(toEvent) };
+}
+
+/** 'deleted' also when Google says the event is already gone (404/410). */
+export async function deleteEvent(d: CalendarDeps, studentId: string, id: string, signal?: AbortSignal): Promise<{ kind: 'deleted' | 'gone' | 'scope' } | { kind: 'failed' | 'unknown'; reason: string }> {
+  if (!EVENT_ID.test(id)) return { kind: 'failed', reason: 'bad id' };
+  const r = await call(d, studentId, 'DELETE', `${d.origin ?? ORIGIN}${EVENTS}/${id}?sendUpdates=none`, undefined, signal);
+  if (r.kind === 'noauth') return { kind: 'failed', reason: 'google_auth' };
+  if (r.kind === 'neterr') return r.notSent ? { kind: 'failed', reason: 'unreachable' } : { kind: 'unknown', reason: r.name === 'TimeoutError' ? 'timeout' : 'network' };
+  if (r.res.ok) return { kind: 'deleted' };
+  if (r.res.status === 404 || r.res.status === 410) return { kind: 'gone' };
+  const j = (await r.res.json().catch(() => null)) as { error?: { status?: string; message?: string; errors?: { reason?: string }[] } } | null;
+  d.log?.debug({ status: r.res.status }, 'calendar delete error');
+  if (isScope(r.res.status, j)) return { kind: 'scope' };
+  return r.res.status >= 500 ? { kind: 'unknown', reason: `http ${r.res.status}` } : { kind: 'failed', reason: `http ${r.res.status}` };
 }

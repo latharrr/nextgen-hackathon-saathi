@@ -71,6 +71,19 @@ export class FakeSheets {
     const method = init?.method ?? 'GET';
     this.tokensSeen.push(String((init?.headers as Record<string, string> | undefined)?.authorization ?? ''));
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (method === 'POST' && url.pathname === '/v4/spreadsheets') {
+      this.calls.push('POST create');
+      const forcedC = this.forced.shift();
+      if (forcedC) return json(typeof forcedC === 'object' ? forcedC.status : forcedC, typeof forcedC === 'object' ? forcedC.body : { error: { code: forcedC } });
+      const b = JSON.parse(String(init?.body)) as { properties: { title: string }; sheets: { properties: { title: string }; data: { rowData: { values: { userEnteredValue: { stringValue?: string; formulaValue?: string } }[] }[] }[] }[] };
+      const id = `NEWSHEET${String(this.books.size).padStart(4, '0')}abcdefghijklmnop`;
+      const header = b.sheets[0]!.data[0]!.rowData[0]!.values.map((v) => {
+        if (v.userEnteredValue.stringValue === undefined) this.liveFormulas++;
+        return v.userEnteredValue.stringValue ?? '';
+      });
+      this.addBook(id, b.properties.title, { [b.sheets[0]!.properties.title]: [header] });
+      return json(200, { spreadsheetId: id, spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${id}/edit` });
+    }
     const m = /^\/v4\/spreadsheets\/([^/]+)(?:\/values\/(.+?))?(:append)?$/.exec(url.pathname);
     this.calls.push(`${method} ${m?.[2] ? `values${m[3] ?? ''}` : 'meta'}`);
     const forced = this.forced.shift();
