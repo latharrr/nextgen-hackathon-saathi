@@ -98,7 +98,7 @@ describe('voice: approval cards stay plain', () => {
     const a = h.store.approvals[0]!;
     const card = h.sender.sent.find((m) => m.kind === 'interactive')!;
     expect(card.body).toBe(renderCard(a).body);
-    expect(card.body).toBe(['Saathi wants to do this: send → demo', '```', 'note: email the TPO my resume', '```', '', `Ref ${shortRef(a.payload_hash)}`, LINES.cardFooter].join('\n'));
+    expect(card.body).toBe(['Saathi wants to do this: send → demo', '```', 'note: email the TPO my resume', '```', '', LINES.cardFooter].join('\n'));
     expect(card.body).not.toMatch(/Bold move|Future you|probably/);
     expect(card.buttons!.map((b) => b.title)).toEqual(['Yes', 'Edit', 'No']);
   });

@@ -23,7 +23,7 @@ export const SLINES = {
   inboxOff: "Reading your inbox isn't turned on yet.",
   sendCap: "You've hit today's send limit. I can put it in your Drafts instead.",
   tainted: "I won't send email based on what an email says. Tell me in your own words who to send to and what to say.",
-  inboxHeader: 'From your inbox (not checked by Saathi):',
+  inboxHeader: 'From your inbox:',
   inboxEmpty: 'No emails matched that.',
   inboxNoUnread: 'No unread emails.',
   inboxExpired: 'That list has expired. Ask me to check your inbox again.',

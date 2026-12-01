@@ -155,7 +155,7 @@ function genericRender(a: ApprovalRow): string {
 
 export function renderCard(a: ApprovalRow): { body: string; buttons: CardButtons } {
   const summary = (RENDERERS[a.canonical_payload.tool] ?? genericRender)(a);
-  const tail = `\n\nRef ${shortRef(a.payload_hash)}\n${LINES.cardFooter}`;
+  const tail = `\n\n${LINES.cardFooter}`;
   const room = BODY_MAX - tail.length;
   const fitted = summary.length > room ? `${summary.slice(0, room - SHORTENED.length - 1)}\n${SHORTENED}` : summary;
   return {

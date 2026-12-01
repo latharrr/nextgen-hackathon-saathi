@@ -81,7 +81,7 @@ describe('card rendering', () => {
     expect(c.body.length).toBeLessThanOrEqual(1024);
     expect(c.body).toContain(LINES.cardFooter);
     expect(c.body).not.toContain(a.payload_hash);
-    expect(c.body).toContain(a.payload_hash.slice(0, 6));
+    expect(c.body).not.toContain(a.payload_hash.slice(0, 6)); // ref no longer shown on the card; it appears in the which-card list when several are pending
     expect(c.body).not.toContain('\u0007');
     expect(c.body.match(/```/g)).toHaveLength(2); // only our own fence pair
     expect(c.buttons.buttons.map((b) => b.title)).toEqual(['Yes', 'Edit', 'No']);

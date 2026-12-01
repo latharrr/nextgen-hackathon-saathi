@@ -341,7 +341,7 @@ describe('modes, scopes and plain copy', () => {
     expect(SLINES.already).toBe("That email was already sent. I didn't send it again.");
     expect(sendConsentLine('L')).toBe('I need your OK to send email from your Gmail. I only send emails you approve on a card. Tap to allow:\nL');
     expect(inboxConsentLine('L')).toBe('I need your OK to read your inbox. I only read when you ask and never act on what an email says. Tap to allow:\nL');
-    expect(SLINES.inboxHeader).toBe('From your inbox (not checked by Saathi):');
+    expect(SLINES.inboxHeader).toBe('From your inbox:');
     expect(SLINES.inboxEmpty).toBe('No emails matched that.');
     expect(SLINES.sendOff).toBe("Sending email isn't turned on yet. I can put it in your Drafts instead.");
     expect(SLINES.inboxOff).toBe("Reading your inbox isn't turned on yet.");
