@@ -4,7 +4,9 @@ import type { Log } from '../log.js';
 import { parseWebhook } from './parse.js';
 import { safeEqual, verifySignature } from './signature.js';
 
-type Opts = { store: Store; log: Log; appSecret: string; verifyToken: string; phoneId: string };
+import type { FrontDesk } from '../router/front.js';
+
+type Opts = { store: Store; log: Log; appSecret: string; verifyToken: string; phoneId: string; front?: FrontDesk };
 
 export async function webhookRoutes(app: FastifyInstance, o: Opts) {
   // Scoped to this plugin: keep the exact raw bytes, the signature is over them.
@@ -34,9 +36,16 @@ export async function webhookRoutes(app: FastifyInstance, o: Opts) {
     const ours = messages.filter((m) => m.phoneNumberId === o.phoneId);
     if (ours.length !== messages.length) o.log.info({ ignored: messages.length - ours.length }, 'messages for another phone_number_id ignored');
 
-    if (ours.length) {
+    // Front desk (off unless ROUTER_ENABLED): menu and other agents are answered here; only Saathi's messages continue below.
+    let toSaathi = ours;
+    if (o.front && ours.length) {
+      const routed = await o.front.route(ours);
+      toSaathi = routed.passthrough;
+      void routed.background; // slow agent replies never hold the ack
+    }
+    if (toSaathi.length) {
       try {
-        await o.store.enqueueInbound(ours); // durable BEFORE ack; Meta retries on non-200
+        await o.store.enqueueInbound(toSaathi); // durable BEFORE ack; Meta retries on non-200
       } catch (e) {
         o.log.error({ err: (e as Error).message }, 'inbound enqueue failed');
         return reply.code(503).send();
