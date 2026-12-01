@@ -241,6 +241,7 @@ describe('approval flow', () => {
     const second = t.newest();
     expect(second.id).not.toBe(first.id);
     expect(card.body).toContain('I enjoy cleaning messy data.');
+    expect(t.creates()).toHaveLength(0); // the edit made a new card, not a draft
     expect(await t.press('yes', first)).toBe(LINES.replaced);
     await t.press('yes', second);
     expect(t.gmail.drafts).toHaveLength(1);

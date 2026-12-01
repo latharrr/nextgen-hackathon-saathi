@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { LINES } from '../src/copy.js';
 import { describe, expect, it } from 'vitest';
 import { buttonId, renderCard } from '../src/approvals/card.js';
 import { assertAllowed, eventBody, LIST_FIELDS, type EventPayload } from '../src/calendar/client.js';
@@ -151,6 +152,8 @@ describe('Calendar content', () => {
     expect(edited.id).not.toBe(first.id);
     expect(renderCard(edited).body).toContain('Sun, 6 Dec 2026 (all day)');
     expect(cal.bodies).toHaveLength(0);
+    expect(await press('yes', first)).toBe(LINES.replaced); // the replaced card's buttons do nothing
+    expect(cal.bodies).toHaveLength(0); // an edit never creates anything
   });
 
   it('a stale or wrong-hash Yes is refused', async () => {
