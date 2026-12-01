@@ -155,7 +155,7 @@ describe('public website', () => {
     const src = web('app/page.tsx');
     expect(src).toContain("const WHATSAPP = 'https://wa.me/919999602901';");
     expect(src).toMatch(/<a\s[^>]*href=\{WHATSAPP\}[\s\S]*?>\s*Open WhatsApp\s*<\/a>/);
-    expect(src).toContain('One WhatsApp chat that researches jobs, updates sheets, fills forms and drafts and sends your emails, only after your approval, with proof.');
+    expect(src).toContain('One WhatsApp chat that researches jobs, updates sheets, fills and creates forms, and drafts and sends your emails, only after your approval, with proof.');
     expect(src).toContain('Built for college students.');
     expect(src).not.toMatch(/\d+\s*(?:students|users|emails|forms)|searchParams|fetch\(/);
   });

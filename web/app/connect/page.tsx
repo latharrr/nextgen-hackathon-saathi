@@ -16,7 +16,7 @@ export default async function Connect({ searchParams }: { searchParams: Promise<
             <li>your email address</li>
             <li>your name and profile picture</li>
           </ul>
-          <p>Nothing else: no Gmail, Drive, Sheets or Forms access yet. Saathi never sees your Google password.</p>
+          <p>Google then lists any other access Saathi asks for, such as Sheets, Forms, Gmail or Calendar, and you can untick it. Each is used only for actions you approve in WhatsApp. Saathi never sees your Google password.</p>
           <p>You can disconnect any time by telling Saathi &ldquo;disconnect google&rdquo;.</p>
           <a
             href={`/api/oauth/google/start?t=${encodeURIComponent(t)}`}

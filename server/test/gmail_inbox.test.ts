@@ -5,7 +5,7 @@ import { renderCard } from '../src/approvals/card.js';
 import { assertAllowed, getMessage, GmailUrlRefused, listMessages } from '../src/gmail/client.js';
 import { SLINES } from '../src/gmail/copy.js';
 import { BODY_MAX_CHARS, bodyText, htmlToText, parseFrom, plainText, readInbox, sanitize } from '../src/gmail/inbox.js';
-import { buildAuthUrl, exchangeAndStore, FORBIDDEN_SCOPES, GMAIL_COMPOSE, GMAIL_READONLY, hasScope, type GoogleDeps } from '../src/oauth/google.js';
+import { buildAuthUrl, exchangeAndStore, FORBIDDEN_SCOPES, FORMS_BODY, GMAIL_COMPOSE, GMAIL_READONLY, hasScope, type GoogleDeps } from '../src/oauth/google.js';
 import { SHEETS_SCOPE } from '../src/sheets/client.js';
 import { buildQuery, INBOX_CAP_LINE } from '../src/tools/gmailInbox.js';
 import { TAINT_BLOCKED_READS } from '../src/tools/registry.js';
@@ -296,12 +296,13 @@ describe('scopes and consent', () => {
   const g = { GOOGLE_CLIENT_ID: 'c', GOOGLE_CLIENT_SECRET: 's', GOOGLE_REDIRECT_URI: 'https://x/cb', TOKEN_ENC_KEY: randomBytes(32).toString('base64'), PUBLIC_BASE_URL: 'https://saathi.example' };
   const scopesFor = (env: Record<string, string>) => new URL(buildAuthUrl(makeGoogle(testEnv({ ...g, ...env }), null as never)!, 'state', 'v'.repeat(64))).searchParams.get('scope')!.split(' ');
   it('each scope follows its flag; never modify, send, metadata or mail.google.com', () => {
-    expect(scopesFor({})).toEqual(['openid', 'email', 'profile', SHEETS_SCOPE]);
+    expect(scopesFor({})).toEqual(['openid', 'email', 'profile', SHEETS_SCOPE, FORMS_BODY]); // forms creation is on by default
+    expect(scopesFor({ FORMS_CREATE_ENABLED: 'false' })).toEqual(['openid', 'email', 'profile', SHEETS_SCOPE]);
     expect(scopesFor({ GMAIL_DRAFTS_ENABLED: 'true' })).not.toContain(GMAIL_READONLY);
     const all = scopesFor({ GMAIL_DRAFTS_ENABLED: 'true', GMAIL_SEND_ENABLED: 'true', GMAIL_INBOX_ENABLED: 'true', CALENDAR_ENABLED: 'true' });
-    expect(all).toEqual(['openid', 'email', 'profile', SHEETS_SCOPE, GMAIL_COMPOSE, 'https://www.googleapis.com/auth/calendar.events.owned', GMAIL_READONLY]);
+    expect(all).toEqual(['openid', 'email', 'profile', SHEETS_SCOPE, GMAIL_COMPOSE, 'https://www.googleapis.com/auth/calendar.events.owned', GMAIL_READONLY, FORMS_BODY]);
     for (const f of FORBIDDEN_SCOPES) expect(all).not.toContain(f);
-    expect(scopesFor({ GMAIL_INBOX_ENABLED: 'true' })).toEqual(['openid', 'email', 'profile', SHEETS_SCOPE, GMAIL_READONLY]);
+    expect(scopesFor({ GMAIL_INBOX_ENABLED: 'true', FORMS_CREATE_ENABLED: 'false' })).toEqual(['openid', 'email', 'profile', SHEETS_SCOPE, GMAIL_READONLY]);
     const u = new URL(buildAuthUrl(makeGoogle(testEnv({ ...g, GMAIL_INBOX_ENABLED: 'true' }), null as never)!, 's', 'v'.repeat(64)));
     expect(u.searchParams.get('include_granted_scopes')).toBe('true');
     expect(u.searchParams.get('prompt')).toBe('consent');

@@ -96,6 +96,8 @@ const schema = z
     GOOGLE_FORMS_BASE_URL: z.string().url().default('https://docs.google.com'),
     FORMS_DIRECT_SUBMIT: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     FORMS_DIRECT_SUBMIT_ALLOWLIST: opt,
+    // Create new Google Forms through the Forms API (scope forms.body, asked for incrementally). On by default.
+    FORMS_CREATE_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
 
     // Phase 5: deadlines and reminders (the scheduler starts only when REMINDERS_ENABLED=true)
     REMINDERS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),

@@ -16,6 +16,8 @@ import { parseKey } from './oauth/tokenCrypto.js';
 import { googleTools } from './tools/googleTools.js';
 import { sheetTools } from './tools/sheetTools.js';
 import { sheetCreateTools } from './tools/sheetCreate.js';
+import { formCreateTools } from './tools/formCreate.js';
+import type { FormsApiDeps } from './forms/api.js';
 import type { SheetsDeps } from './sheets/client.js';
 import { researchTools, type ResearchDeps } from './tools/research.js';
 import { formTools, type FormsDeps } from './tools/formTools.js';
@@ -26,7 +28,7 @@ import { gmailSendTools } from './tools/gmailSend.js';
 import { gmailInboxTools } from './tools/gmailInbox.js';
 import { jobSearchTools } from './tools/jobSearch.js';
 import type { GmailDeps } from './gmail/client.js';
-import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE, GMAIL_READONLY } from './oauth/google.js';
+import { CALENDAR_EVENTS_OWNED, FORMS_BODY, GMAIL_COMPOSE, GMAIL_READONLY } from './oauth/google.js';
 import { calendarTools } from './tools/calendarEvents.js';
 import type { CalendarDeps } from './calendar/client.js';
 import { ReminderScheduler } from './reminders/scheduler.js';
@@ -73,7 +75,7 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
       // every scope is tied to its flag: compose for drafts or send, readonly for the inbox, calendar for calendar
       scopes: [
         ...env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), ...(env.GMAIL_DRAFTS_ENABLED || env.GMAIL_SEND_ENABLED ? [GMAIL_COMPOSE] : []),
-        ...(env.CALENDAR_ENABLED ? [CALENDAR_EVENTS_OWNED] : []), ...(env.GMAIL_INBOX_ENABLED ? [GMAIL_READONLY] : []),
+        ...(env.CALENDAR_ENABLED ? [CALENDAR_EVENTS_OWNED] : []), ...(env.GMAIL_INBOX_ENABLED ? [GMAIL_READONLY] : []), ...(env.FORMS_CREATE_ENABLED ? [FORMS_BODY] : []),
       ],
       key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
       connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES, connectLinksPerDay: env.CONNECT_LINKS_PER_DAY, gmailSend: env.GMAIL_SEND_ENABLED,
@@ -139,7 +141,7 @@ export const gmailDeps = (env: Env, google: GoogleDeps | null, given?: GmailDeps
   given !== undefined ? (given ? { inbox: env.GMAIL_INBOX_ENABLED, ...given } : null) : google ? { google, inbox: env.GMAIL_INBOX_ENABLED } : null;
 export const followupCfg = (env: Env) => ({ enabled: env.FOLLOWUPS_ENABLED, days: env.FOLLOWUP_DAYS, testMinutes: env.FOLLOWUP_DAYS_TEST_MINUTES });
 
-export type Extras = { lpu?: LpuKit | null; extract?: ExtractFn | null; sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean; calendar?: CalendarDeps | null };
+export type Extras = { formsApi?: FormsApiDeps | null; lpu?: LpuKit | null; extract?: ExtractFn | null; sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean; calendar?: CalendarDeps | null };
 export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
   const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
   const gmail = gmailDeps(env, google, x.gmail);
@@ -147,6 +149,7 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
     ...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google),
     ...sheetTools(sheets, sheetsCfg(env)),
     ...sheetCreateTools(sheets),
+    ...formCreateTools({ enabled: env.FORMS_CREATE_ENABLED, api: x.formsApi !== undefined ? x.formsApi : google ? { google } : null }),
     ...researchTools(x.research ?? researchDeps(env)),
     ...formTools(x.forms !== undefined ? x.forms : formsDeps(env, google, sheets)),
     ...reminderTools(remindersDeps(env, sheets, x.clock)),
