@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import { describe, expect, it } from 'vitest';
+import { issueConnectToken } from '../src/oauth/connectTokens.js';
 import { buildHttp, makeLpu, type LpuKit } from '../src/app.js';
 import { buttonId } from '../src/approvals/card.js';
 import { MemoryStore } from '../src/db/memory.js';
@@ -61,6 +62,21 @@ describe('the gate', () => {
       expect(bodies(t.h, before)).toEqual(["LPU Live connect is coming soon. I'll tell you when it's ready."]);
     }
     expect(t.fake.calls).toEqual([]);
+  });
+  it('non-owner with the flag off: disconnect, a forged connect token and the connect page all stop server-side, Pomerado never called', async () => {
+    const t = await setup({ env: { OWNER_PHONE: OTHER } });
+    const before = t.h.sender.sent.length;
+    await t.say('disconnect lpu live');
+    expect(t.fake.calls).toEqual([]);
+    expect(t.h.sender.sent.length).toBeGreaterThanOrEqual(before);
+    const tok = await issueConnectToken(t.h.store, t.h.student.id, 15);
+    const start = await t.h.http.inject({ method: 'GET', url: `/api/oauth/lpu-live/start?t=${tok}` });
+    expect(String(start.headers.location)).toContain('e=expired');
+    const tok2 = await issueConnectToken(t.h.store, t.h.student.id, 15);
+    const post2 = await t.h.http.inject({ method: 'POST', url: '/api/oauth/lpu-live/connect', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `saathi_lpl=${tok2}` }, payload: 'lpu_id=12345678&password=x' });
+    expect(String(post2.headers.location)).toContain('e=expired');
+    expect(t.fake.calls).toEqual([]);
+    expect(await t.h.store.getLpuConnection(t.h.student.id)).toBeNull();
   });
   it('not configured (no Pomerado key): "LPU Live is not available right now", no crash', async () => {
     const h = await harness({ env: { OWNER_PHONE: STUDENT } });
