@@ -44,6 +44,10 @@ const schema = z
     OVEN_ANTHROPIC_MODEL: opt,
     /** Local URL of the receptionist service's Meta webhook; unset = the menu entry shows a fixed line. */
     RECEPTIONIST_FORWARD_URL: opt,
+    /** Local URL of the Oven Xpress bot's Meta webhook; unset = the Oven entry stays the fixed shell. */
+    OVEN_FORWARD_URL: opt,
+    /** Comma-separated E.164 numbers allowed to use the Oven agent. Empty = everyone. */
+    OVEN_ALLOWED_PHONES: opt,
     LLM_TIMEOUT_MS: int(30000),
     LLM_MAX_OUTPUT_TOKENS: int(1024),
     LLM_MAX_INPUT_TOKENS: int(24000),

@@ -33,6 +33,7 @@ export class FrontDesk {
   async route(events: InboundEvent[]): Promise<FrontResult> {
     const passthrough: InboundEvent[] = [];
     const forward: InboundEvent[] = [];
+    const forwardAgents = new Set<string>();
     const jobs: Promise<void>[] = [];
     for (const ev of events) {
       try {
@@ -42,8 +43,9 @@ export class FrontDesk {
           passthrough.push(ev); // not marked: if the queue write fails, Meta's retry must get through
           continue;
         }
-        if (r === 'fwd') {
-          forward.push(ev); // not marked: the forwarded service dedupes by message id itself
+        if (typeof r === 'object' && 'fwd' in r) {
+          forward.push(ev);
+          forwardAgents.add(r.fwd); // not marked: the forwarded service dedupes by message id itself
           continue;
         }
         await this.d.store.markSeen(ev.waMessageId); // before any slow work, so a retry cannot answer twice
@@ -53,7 +55,7 @@ export class FrontDesk {
         await this.d.store.markSeen(ev.waMessageId).catch(() => {});
       }
     }
-    return { passthrough, forward, background: Promise.all(jobs).then(() => undefined) };
+    return { passthrough, forward, forwardAgents: [...forwardAgents], background: Promise.all(jobs).then(() => undefined) };
   }
 
   private async fail(ev: InboundEvent, e: unknown) {
@@ -62,7 +64,7 @@ export class FrontDesk {
   }
 
   /** 'pass' = hand the event to the Saathi pipeline unchanged; 'done' = answered here; a function = answer later. */
-  private async one(ev: InboundEvent): Promise<'pass' | 'fwd' | 'done' | (() => Promise<void>)> {
+  private async one(ev: InboundEvent): Promise<'pass' | { fwd: string } | 'done' | (() => Promise<void>)> {
     const phone = ev.from;
     if (ev.kind === 'ignored') return 'done';
 
@@ -93,7 +95,11 @@ export class FrontDesk {
     }
     // 4. Saathi: the existing pipeline, byte for byte
     if (choice.mode === 'passthrough') return 'pass';
-    if (choice.mode === 'forward') return 'fwd';
+    if (choice.allowPhones && !choice.allowPhones.includes(phone)) {
+      await this.d.tx.sendText(phone, `*${choice.title}:* Not open for orders yet. Type /switch to pick another agent.`);
+      return 'done';
+    }
+    if (choice.mode === 'forward') return { fwd: choice.id };
 
     // 5. an agent that replies through the router
     if (ev.kind !== 'text' || !text.trim()) {

@@ -7,7 +7,7 @@ import { safeEqual, verifySignature } from './signature.js';
 import type { FrontDesk } from '../router/front.js';
 import type { ForwardFn } from '../router/forward.js';
 
-type Opts = { store: Store; log: Log; appSecret: string; verifyToken: string; phoneId: string; front?: FrontDesk; forward?: ForwardFn };
+type Opts = { store: Store; log: Log; appSecret: string; verifyToken: string; phoneId: string; front?: FrontDesk; forwards?: Record<string, ForwardFn> };
 
 export async function webhookRoutes(app: FastifyInstance, o: Opts) {
   // Scoped to this plugin: keep the exact raw bytes, the signature is over them.
@@ -44,7 +44,8 @@ export async function webhookRoutes(app: FastifyInstance, o: Opts) {
       toSaathi = routed.passthrough;
       void routed.background; // slow agent replies never hold the ack
       // Messages for the receptionist: Meta's original body and signature go to its own service. Fire and forget; it dedupes by message id.
-      if (routed.forward.length && o.forward) void o.forward(raw, req.headers['x-hub-signature-256'] as string | undefined);
+      const sig = req.headers['x-hub-signature-256'] as string | undefined;
+      for (const id of routed.forwardAgents) void o.forwards?.[id]?.(raw, sig);
     }
     if (toSaathi.length) {
       try {
@@ -54,8 +55,8 @@ export async function webhookRoutes(app: FastifyInstance, o: Opts) {
         return reply.code(503).send();
       }
     }
-    // Delivery receipts for what the receptionist service sent from this number go to it as well (status-only bodies).
-    if (o.front && o.forward && !messages.length && statuses.length) void o.forward(raw, req.headers['x-hub-signature-256'] as string | undefined);
+    // Delivery receipts for what the forwarded services (receptionist, Oven) sent from this number go to it as well (status-only bodies).
+    if (o.front && o.forwards && !messages.length && statuses.length) for (const f of Object.values(o.forwards)) void f(raw, req.headers['x-hub-signature-256'] as string | undefined);
     for (const s of statuses.filter((x) => x.phoneNumberId === o.phoneId)) {
       const matched = await o.store.applyDeliveryStatus(s.waMessageId, s.status).catch(() => false);
       if (!matched) o.log.debug({ status: s.status }, 'status for unknown outbox message');

@@ -12,9 +12,10 @@ const OVEN_SYSTEM = [
 ].join(' ');
 
 /** Oven Express: separate business from Tulips Oven. Shell until the owner supplies its menu and rules. */
-export function ovenAgent(llm: Provider | null): AgentDef {
+export function ovenAgent(llm: Provider | null, forwardUrl?: string, allowPhones?: string[]): AgentDef {
   return {
-    id: 'oven', title: 'Oven Express', description: 'Oven Express menu and orders (setting up)', mode: 'reply',
+    allowPhones: allowPhones?.length ? allowPhones : undefined,
+    id: 'oven', title: 'Oven Express', description: forwardUrl ? 'Order food from Oven Xpress' : 'Oven Express menu and orders (setting up)', mode: forwardUrl ? 'forward' : 'reply',
     async handle(ctx) {
       if (!llm) return 'Oven Express is being set up. Please check back soon.';
       const turns = [...ctx.history, { role: 'user' as const, text: ctx.text }].map((t) => ({ role: t.role, parts: [{ type: 'text' as const, text: t.text }] }));

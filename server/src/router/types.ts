@@ -8,6 +8,8 @@ export interface AgentDef {
   /** 'passthrough': the existing Saathi pipeline handles the message. 'reply': handle() returns the reply text. */
   mode: 'passthrough' | 'reply' | 'forward';
   handle?(ctx: AgentCtx): Promise<string>;
+  /** If set, only these E.164 numbers reach this agent; everyone else is told it is not open yet. */
+  allowPhones?: string[];
 }
 export type AgentCtx = {
   agentId: string;
@@ -36,4 +38,4 @@ export type RouterTransport = {
 };
 
 /** forward: events for an agent that runs as its own service and gets Meta's original webhook (see forward.ts). */
-export type FrontOut = { passthrough: InboundEvent[]; forward: InboundEvent[] };
+export type FrontOut = { passthrough: InboundEvent[]; forward: InboundEvent[]; /** ids of the forward agents those events belong to (each gets Meta's body once) */ forwardAgents: string[] };
