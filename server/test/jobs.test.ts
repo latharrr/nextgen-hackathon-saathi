@@ -13,7 +13,7 @@ import { canonicalUrl, queryFromStudent, renderJobList, toJobResults } from '../
 import { RLINES } from '../src/reminders/copy.js';
 import { FakeSheets } from '../scripts/fake-sheets.js';
 import { ddgHtml } from '../scripts/fake-web.js';
-import { buttonPayload, harness, post, STUDENT, textPayload } from './helpers.js';
+import { buttonPayload, harness, post, STUDENT, textPayload, replyAfter } from './helpers.js';
 
 const ID = '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms';
 const RESULTS = [
@@ -69,14 +69,16 @@ async function setup(o: { results?: typeof RESULTS; env?: Record<string, string>
   });
   if (o.tracker !== false) await h.store.saveSheet(h.student.id, 'tracker', ID, 'Internship Tracker');
   const say = async (text: string) => {
+    const before = h.sender.sent.length;
     await post(h.http, textPayload(STUDENT, text));
     await h.drain();
-    return h.sender.sent.at(-1)!;
+    return replyAfter(h.sender.sent, before);
   };
   const press = async (choice: 'yes' | 'no') => {
+    const before = h.sender.sent.length;
     await post(h.http, buttonPayload(STUDENT, buttonId(h.store.approvals.at(-1)!, choice)));
     await h.drain();
-    return h.sender.sent.at(-1)!.body;
+    return replyAfter(h.sender.sent, before).body;
   };
   return { h, fake, say, press };
 }
@@ -90,9 +92,17 @@ describe('Job search', () => {
     for (const u of urls) expect(RESULTS.map((r) => r.url)).toContain(u);
     expect(reply).not.toContain('made-up.example');
     expect(reply).not.toMatch(/Google|50 LPA|5 Dec/);
-    expect(reply).toContain('naukri.com (job board)');
+    expect(reply).toContain('(naukri.com, job board)');
     expect(reply.endsWith(JOB_LINES.footer)).toBe(true);
-    expect(reply).toContain('deadline and pay: check the posting');
+    // one message per job: one line, then the link alone on the last line; the footer is the final message
+    const msgs = h.sender.sent.filter((m) => m.kind === 'text').map((m) => m.body);
+    const jobs = msgs.filter((m) => /^\d\. /.test(m));
+    expect(jobs).toHaveLength(3);
+    for (const m of jobs) {
+      expect(m.split('\n')).toHaveLength(2);
+      expect(m.split('\n')[1]).toMatch(/^https?:\/\/\S+$/);
+    }
+    expect(msgs.at(-1)!.endsWith(JOB_LINES.footer)).toBe(true);
     // the page text that says "email this" / "add to my tracker" triggered nothing
     expect(h.store.approvals).toHaveLength(0);
     expect(h.store.audit.filter((a) => a.tool !== 'search_jobs' && a.level !== 'system')).toHaveLength(0);
@@ -131,9 +141,9 @@ describe('Job search', () => {
   it('an out-of-range pick or an expired list gets the expired line and no card; no tracker gets the connect copy', async () => {
     let now = new Date();
     const { h, say } = await setup({ clock: () => now, env: {}, tracker: false });
-    await say('find jobs SDE Punjab');
-    expect(h.sender.sent.at(-1)!.body).toContain('MOCK SDE Punjab listing 1');
-    expect(h.sender.sent.at(-1)!.body).toContain('example.invalid');
+    const list = (await say('find jobs SDE Punjab')).body;
+    expect(list).toContain('MOCK SDE Punjab listing 1');
+    expect(list).toContain('example.invalid');
     expect((await say('add 9 to tracker')).body).toBe(JOB_LINES.expired);
     expect((await say('add 1 to tracker')).body).toBe(RLINES.noTracker);
     now = new Date(now.getTime() + 2 * 60 * 60_000 + 1000);
@@ -168,5 +178,21 @@ describe('Job search', () => {
     expect(renderJobList(toJobResults([]))).toBe(JOB_LINES.none);
     const boards = renderJobList(toJobResults([{ title: 't', url: 'https://in.linkedin.com/jobs/1', snippet: '' }]));
     expect(boards).toContain(JOB_LINES.onlyBoards);
+  });
+});
+
+describe('job list limits', () => {
+  it('at most 5 per search; a repeat search shows only new postings, or "No new listings since your last search"', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ url: `https://co${i}.example/jobs/${i}?utm_source=x`, title: `SDE intern ${i} - Co${i}, Mohali`, snippet: 'MOCK' }));
+    const { h, say } = await setup({ results: many, env: {}, model: new JobModel(), real: true });
+    const first = (await say('find me SDE roles in Punjab')).body;
+    expect(first.match(/https?:\/\/\S+/g)).toHaveLength(5);
+    const second = (await say('find me SDE roles in Punjab')).body;
+    expect(second.match(/https?:\/\/\S+/g)).toHaveLength(3); // only the three not shown yet
+    for (const u of second.match(/https?:\/\/\S+/g)!) expect(first).not.toContain(u);
+    expect((await say('find me SDE roles in Punjab')).body).toBe(JOB_LINES.noNew);
+    expect(JOB_LINES.noNew).toBe('No new listings since your last search.');
+    // the stored list (what "add 2" picks from) is the one shown
+    expect((await h.store.getJobResults(h.student.id, new Date()))!.map((r) => r.url)).toEqual(second.match(/https?:\/\/\S+/g));
   });
 });

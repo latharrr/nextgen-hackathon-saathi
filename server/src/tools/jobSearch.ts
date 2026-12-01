@@ -3,6 +3,7 @@
  * same daily research cap); saving reuses the existing append_sheet_row card (one row) or the bundle card (2-3 rows).
  * Nothing here writes to a sheet: rows are built from the stored result set by index, and the card hash covers them.
  */
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { istDay } from '../queue/worker.js';
 import { search, type SearchDeps } from '../research/search.js';
@@ -10,7 +11,7 @@ import { getMeta, getRawValues, type SheetsDeps } from '../sheets/client.js';
 import { a1 } from '../sheets/ranges.js';
 import { RLINES } from '../reminders/copy.js';
 import { JOB_LINES, jobsSkipped } from '../jobs/copy.js';
-import { canonicalUrl, JOB_RESULTS_TTL_MS, MOCK_JOBS, queryFromStudent, renderJobList, toJobResults, type JobResult } from '../jobs/jobSearch.js';
+import { canonicalUrl, JOB_RESULTS_TTL_MS, JOB_SHOW_MAX, MOCK_JOBS, queryFromStudent, renderJobList, toJobResults, type JobResult } from '../jobs/jobSearch.js';
 import type { Tool } from './registry.js';
 
 export type JobDeps = { enabled: boolean; mock: boolean; search: SearchDeps; researchCap: number; dailyMax: number; sheets: SheetsDeps | null; readMaxRows: number; now: () => Date };
@@ -53,9 +54,21 @@ export function jobSearchTools(d: JobDeps): Tool[] {
         const r = await search(d.search, q, ctx.signal);
         jobs = r.ok ? toJobResults(r.results) : [];
       }
-      if (jobs.length) await ctx.db.putJobResults(ctx.studentId, jobs, new Date(d.now().getTime() + JOB_RESULTS_TTL_MS).toISOString());
-      const reply = renderJobList(jobs);
-      return { ok: true, data: { count: jobs.length, reply }, reply, endTurn: true };
+      // never the same posting (canonical URL) to the same student within 24 hours: the daily counters for today and
+      // yesterday (IST) hold one mark per shown posting, so a repeat is held back for 24 to 48 hours
+      const now = d.now();
+      const fresh: JobResult[] = [];
+      for (const j of jobs) {
+        if (fresh.length >= JOB_SHOW_MAX) break;
+        const key = `${ctx.studentId}:${createHash('sha256').update(canonicalUrl(j.url) ?? j.url).digest('hex').slice(0, 32)}`;
+        if (!(await ctx.db.bumpDailyCounter(istDay(new Date(now.getTime() - 86_400_000)), 'job_seen', key, 1))) continue; // shown yesterday
+        if (!(await ctx.db.bumpDailyCounter(istDay(now), 'job_seen', key, 1))) continue; // shown today
+        fresh.push(j);
+      }
+      if (jobs.length && !fresh.length) return { ok: true, data: { count: 0, reply: JOB_LINES.noNew }, reply: JOB_LINES.noNew, endTurn: true };
+      if (fresh.length) await ctx.db.putJobResults(ctx.studentId, fresh, new Date(now.getTime() + JOB_RESULTS_TTL_MS).toISOString());
+      const reply = renderJobList(fresh);
+      return { ok: true, data: { count: fresh.length, reply }, reply, endTurn: true };
     },
   };
 

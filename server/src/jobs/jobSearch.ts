@@ -7,7 +7,8 @@ import type { SearchResult } from '../research/search.js';
 import { JOB_LINES } from './copy.js';
 
 export type JobResult = { url: string; title: string; snippet: string; domain: string };
-export const JOB_MAX = 8;
+export const JOB_MAX = 8; // results kept from one search, before the per-student dedupe
+export const JOB_SHOW_MAX = 5; // listings shown per search
 export const JOB_RESULTS_TTL_MS = 2 * 60 * 60_000;
 
 /** Job boards and login-walled sites: never shown as a direct posting. Exact registrable domains. */
@@ -51,12 +52,16 @@ export function toJobResults(results: SearchResult[]): JobResult[] {
   return out;
 }
 
-/** The whole reply, built from stored results only. Deadline and pay are never stated: the line says check the posting. */
+/**
+ * The whole reply, built from stored results only: per job one line (the result's own title, which carries company and
+ * location when the source shows them, plus its domain) and the link on its own line. The outbox sends each job as its
+ * own message (one link per message); the footer is the final message. Deadline and pay are never stated.
+ */
 export function renderJobList(rs: JobResult[]): string {
   if (!rs.length) return JOB_LINES.none;
-  const lines = rs.map((r, i) => `${i + 1}. ${r.title || r.domain}\n   ${r.domain}${isBoard(r.domain) ? ' (job board)' : ''} · deadline and pay: check the posting\n   ${r.url}`);
-  const boards = rs.every((r) => isBoard(r.domain)) ? `\n\n${JOB_LINES.onlyBoards}` : '';
-  return `${lines.join('\n')}${boards}\n\nSay "add 2 to my tracker" to save one.\n${JOB_LINES.footer}`;
+  const lines = rs.map((r, i) => `${i + 1}. ${r.title || r.domain} (${r.domain}${isBoard(r.domain) ? ', job board' : ''})\n${r.url}`);
+  const boards = rs.every((r) => isBoard(r.domain)) ? `\n${JOB_LINES.onlyBoards}` : '';
+  return `${lines.join('\n')}${boards}\nSay "add 2 to my tracker" to save one.\n${JOB_LINES.footer}`;
 }
 
 /** Fixed, clearly fake listings for LLM_MODE=stub (the simulator never shows real-looking jobs). */

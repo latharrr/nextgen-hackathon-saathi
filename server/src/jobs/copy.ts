@@ -7,5 +7,6 @@ export const JOB_LINES = {
   onlyBoards: 'All of these are job boards, not company pages. Open the posting to check it is real.',
   allInTracker: 'Those links are already in your tracker. Nothing to add.',
   tooMany: 'I can add up to 3 at a time. Pick up to 3.',
+  noNew: 'No new listings since your last search.',
 } as const;
 export const jobsSkipped = (n: number[]) => `Skipped ${n.join(', ')}: already in your tracker.`;
