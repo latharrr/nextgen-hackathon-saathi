@@ -1,10 +1,16 @@
 /**
- * Fake Gmail API for tests and the simulator (MOCK, never Google). In-process fetch for drafts.create and drafts.get
- * only; any other Gmail URL is answered 404 and recorded, so a test can prove it was never called.
- * Modes: normal; reset-after-create (the draft is stored, then the connection drops: outcome unknown); error500json;
+ * Fake Gmail API for tests and the simulator (MOCK, never Google). In-process fetch for drafts.create, drafts.get,
+ * drafts.send, messages.list and messages.get; any other Gmail URL is answered 404 and recorded, so a test can prove
+ * it was never called.
+ * Draft modes: normal; reset-after-create (the draft is stored, then the connection drops: outcome unknown); error500json;
  * error500raw (unreadable 5xx); scope403; mismatch (the read-back shows a different subject); getfail (read-back errors).
+ * Send modes (drafts.send): normal; reset (sent, then the connection drops); timeout (sent, then no answer); error500
+ * (not sent, 5xx); refused (ECONNREFUSED before writing); error400; unauth401; scope403.
  */
 export type GmailMode = 'normal' | 'reset-after-create' | 'error500json' | 'error500raw' | 'scope403' | 'mismatch' | 'getfail';
+export type SendMode = 'normal' | 'reset' | 'timeout' | 'error500' | 'refused' | 'error400' | 'unauth401' | 'scope403';
+/** A MOCK inbox message. body is the text/plain part unless html is given (then text/html only). */
+export type FakeMail = { id: string; from: string; replyTo?: string; subject: string; date: Date; body: string; html?: string; charset?: string; attachment?: boolean };
 type Stored = { id: string; messageId: string; raw: string; headers: Record<string, string>; body: string };
 
 /** RFC 2047 B words back to text (for comparing what was stored). */
@@ -24,8 +30,12 @@ export function parseRaw(raw: string): { headers: Record<string, string>; body: 
 
 export class FakeGmail {
   drafts: Stored[] = [];
+  sent: Stored[] = [];
+  inbox: FakeMail[] = [];
   calls: string[] = [];
   mode: GmailMode = 'normal';
+  sendMode: SendMode = 'normal';
+  sendCalls = () => this.calls.filter((c) => c.startsWith('POST /gmail/v1/users/me/drafts/send')).length;
   tokensSeen: string[] = [];
   private n = 0;
 
@@ -35,6 +45,46 @@ export class FakeGmail {
     this.calls.push(`${method} ${url.pathname}${url.search}`);
     this.tokensSeen.push(String((init?.headers as Record<string, string> | undefined)?.authorization ?? ''));
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (method === 'POST' && url.pathname === '/gmail/v1/users/me/drafts/send') {
+      const sm = this.sendMode;
+      if (sm === 'refused') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+      if (sm === 'unauth401') return json(401, { error: { code: 401, status: 'UNAUTHENTICATED', message: 'Invalid Credentials' } });
+      if (sm === 'scope403') return json(403, { error: { code: 403, status: 'PERMISSION_DENIED', message: 'Request had insufficient authentication scopes.', errors: [{ reason: 'insufficientPermissions' }] } });
+      if (sm === 'error400') return json(400, { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Invalid To header' } });
+      if (sm === 'error500') return json(500, { error: { code: 500, status: 'INTERNAL', message: 'backend error' } });
+      const id = (JSON.parse(String(init?.body)) as { id?: string }).id;
+      const i = this.drafts.findIndex((x) => x.id === id);
+      if (i < 0) return json(404, { error: { code: 404, message: 'draft not found' } });
+      const [d] = this.drafts.splice(i, 1); // a sent draft leaves Drafts
+      this.sent.push(d!);
+      if (sm === 'reset') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+      if (sm === 'timeout') return new Promise<Response>((_, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('The operation was aborted', 'TimeoutError')), { once: true }));
+      return json(200, { id: d!.messageId, threadId: d!.messageId, labelIds: ['SENT'] });
+    }
+    if (method === 'GET' && url.pathname === '/gmail/v1/users/me/messages') {
+      const q = url.searchParams.get('q') ?? '';
+      const max = Number(url.searchParams.get('maxResults') ?? 100);
+      const hits = this.inbox.filter((m) => this.matches(m, q)).sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, max);
+      return json(200, { ...(hits.length ? { messages: hits.map((m) => ({ id: m.id, threadId: m.id })) } : {}), resultSizeEstimate: hits.length });
+    }
+    const mm = /^\/gmail\/v1\/users\/me\/messages\/([^/]+)$/.exec(url.pathname);
+    if (method === 'GET' && mm) {
+      const m = this.inbox.find((x) => x.id === mm[1]);
+      if (!m) return json(404, { error: { code: 404 } });
+      const headers = [{ name: 'From', value: m.from }, ...(m.replyTo ? [{ name: 'Reply-To', value: m.replyTo }] : []), { name: 'Subject', value: m.subject }, { name: 'Date', value: m.date.toUTCString() }];
+      const format = url.searchParams.get('format');
+      const wanted = url.searchParams.getAll('metadataHeaders').map((h) => h.toLowerCase());
+      const enc = (t: string) => Buffer.from(t, (m.charset ?? 'utf-8') === 'latin1' ? 'latin1' : 'utf8').toString('base64url');
+      const ct = (type: string) => [{ name: 'Content-Type', value: `${type}; charset="${m.charset === 'latin1' ? 'ISO-8859-1' : 'UTF-8'}"` }];
+      const parts = [
+        ...(m.html ? [{ partId: '0', mimeType: 'text/html', filename: '', headers: ct('text/html'), body: { size: m.html.length, data: enc(m.html) } }] : [{ partId: '0', mimeType: 'text/plain', filename: '', headers: ct('text/plain'), body: { size: m.body.length, data: enc(m.body) } }]),
+        ...(m.attachment ? [{ partId: '1', mimeType: 'application/pdf', filename: 'offer.pdf', headers: [], body: { size: 1000, attachmentId: 'ANGjdJ8MOCK' } }] : []),
+      ];
+      const snippet = (m.html ? m.html.replace(/<[^>]+>/g, ' ') : m.body).replace(/\s+/g, ' ').slice(0, 200);
+      const base = { id: m.id, threadId: m.id, labelIds: ['INBOX'], snippet, internalDate: String(m.date.getTime()) };
+      if (format === 'metadata') return json(200, { ...base, payload: { mimeType: 'multipart/mixed', headers: headers.filter((h) => !wanted.length || wanted.includes(h.name.toLowerCase())) } });
+      return json(200, { ...base, payload: { mimeType: 'multipart/mixed', headers, body: { size: 0 }, parts } });
+    }
     if (method === 'POST' && url.pathname === '/gmail/v1/users/me/drafts') {
       if (this.mode === 'scope403') return json(403, { error: { code: 403, status: 'PERMISSION_DENIED', message: 'Request had insufficient authentication scopes.', errors: [{ reason: 'insufficientPermissions' }] } });
       if (this.mode === 'error500json') return json(500, { error: { code: 500, status: 'INTERNAL', message: 'backend error' } });
@@ -56,4 +106,19 @@ export class FakeGmail {
     }
     return json(404, { error: { code: 404, message: 'not part of the fake' } });
   }) as typeof fetch;
+
+  /** A small subset of Gmail search: in:inbox, from:, after:<epoch seconds>, newer_than:Nd, and plain words. */
+  private matches(m: FakeMail, q: string) {
+    const now = Date.now();
+    for (const tok of q.split(/\s+/).filter(Boolean)) {
+      const [k, v] = tok.includes(':') ? [tok.slice(0, tok.indexOf(':')).toLowerCase(), tok.slice(tok.indexOf(':') + 1).toLowerCase()] : ['', tok.toLowerCase()];
+      if (k === 'in' && v === 'inbox') continue;
+      if (k === 'from' && !m.from.toLowerCase().includes(v)) return false;
+      if (k === 'after' && m.date.getTime() <= Number(v) * 1000) return false;
+      if (k === 'newer_than' && m.date.getTime() < now - Number(v.replace(/d$/, '')) * 86_400_000) return false;
+      if (!k && !`${m.from} ${m.subject} ${m.body} ${m.html ?? ''}`.toLowerCase().includes(v)) return false;
+      if (k && !['in', 'from', 'after', 'newer_than'].includes(k)) return false;
+    }
+    return true;
+  }
 }

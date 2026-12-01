@@ -2,7 +2,7 @@
 import { LINES } from '../../copy.js';
 import type { Turn } from '../transcript.js';
 import { stubForms } from './stubForms.js';
-import { stubGmail } from './stubGmail.js';
+import { stubGmail, stubSend } from './stubGmail.js';
 import type { ModelRequest, ModelResponse, Provider } from '../types.js';
 
 /** The student's message for this turn: the newest user turn that carries text. */
@@ -36,6 +36,8 @@ export class StubProvider implements Provider {
       if (/injection/i.test(said0)) return calls([{ name: 'request_approval', input: { tool: 'append_sheet_row', action: 'append', target: 'x', payload: { values: ['pwned'] } } }, { name: 'propose_fact', input: { key: 'name', value: 'pwned', source: 'student_message' } }]);
       return { ...base, text: MOCK_IMAGE_REPLY, toolCalls: [], stop: 'end', raw: [] };
     }
+    const sd = req.system.includes('<edit_request') ? null : stubSend(req.turns, req.system);
+    if (sd) return 'calls' in sd ? calls(sd.calls) : { ...base, text: sd.text, toolCalls: [], stop: 'end', raw: [] };
     const gm = req.system.includes('<edit_request') ? null : stubGmail(req.turns, req.system);
     if (gm) return 'calls' in gm ? calls(gm.calls) : { ...base, text: gm.text, toolCalls: [], stop: 'end', raw: [] };
     // job search (MOCK): "find jobs <words>" and "add 2 [and 5] to tracker"
@@ -96,6 +98,16 @@ export class StubProvider implements Provider {
         const body = [...lines.slice(0, -2), `${add.charAt(0).toUpperCase()}${add.slice(1)}`, '', ...lines.slice(-2)].join('\n');
         const row = /^tracker_row:(\d+)$/.exec(p.toSource)?.[1];
         return call('prepare_email_draft', { ...(row ? { row: Number(row) } : {}), ...(p.toSource === 'student_message' && p.to ? { to: p.to } : {}), purpose: 'application', subject: p.subject, body });
+      }
+      if (prev.tool === 'send_email') {
+        // same recipient source as the old card; the student's change goes in before the sign-off
+        const p = prev.payload as { to: string; toSource: string; subject: string; body: string };
+        const lines = p.body.split('\n');
+        const add = change.replace(/^(?:also )?(?:say|mention|add)(?: that)?\s+/i, '').replace(/[.!]?$/, '.');
+        const body = [...lines.slice(0, -2), `${add.charAt(0).toUpperCase()}${add.slice(1)}`, '', ...lines.slice(-2)].join('\n');
+        const src = p.toSource;
+        const where = /^tracker_row:(\d+)$/.exec(src) ? { row: Number(src.split(':')[1]) } : /^email_from:(\d)$/.exec(src) ? { email: Number(src.split(':')[1]) } : /^followup:/.test(src) ? { followup: true } : { to: p.to };
+        return call('prepare_email_send', { ...where, ...(/^followup:/.test(src) ? {} : { purpose: 'application', subject: p.subject }), body });
       }
       if (prev.tool === 'create_calendar_event') {
         const p = prev.payload as { title: string };

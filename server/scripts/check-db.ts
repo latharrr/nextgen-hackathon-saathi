@@ -37,6 +37,7 @@ const MARKERS: Record<string, string> = {
   '0009_email_drafts.sql': "select to_regclass('public.email_drafts') is not null as ok",
   '0010_media_voice_calendar.sql': "select to_regclass('public.calendar_events') is not null as ok",
   '0011_calendar_event_id_check.sql': "select exists (select 1 from pg_constraint where conname = 'calendar_events_google_event_id_check' and pg_get_constraintdef(oid) like '%char_length%') as ok",
+  '0012_email_sends.sql': "select to_regclass('public.email_followups') is not null as ok",
 };
 
 type Status = 'PASS' | 'FAIL' | 'NOT RUN';
@@ -410,6 +411,52 @@ async function checkEmailDrafts(c: pg.Client) {
   record('email_drafts: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
 }
 
+async function checkPhase8(c: pg.Client) {
+  if (!(await c.query(MARKERS['0012_email_sends.sql']!)).rows[0].ok) return record('0012 checks', 'NOT RUN', '0012_email_sends.sql not applied (pass --migrate)');
+  const ph = phone();
+  created.phones.push(ph);
+  const sid = (await c.query(`insert into students (wa_phone) values ($1) returning id`, [ph])).rows[0].id as string;
+  const rejects = async (p: Promise<unknown>, code: string) => p.then(() => false, (e) => pgCode(e) === code);
+  const appr = async () => (await c.query(`insert into approvals (student_id, tool, action, canonical_payload, payload_hash, expires_at) values ($1, 'send_email', 'send', '{}', $2, now() + interval '30 minutes') returning id`, [sid, `chk-${suffix()}`])).rows[0].id as string;
+  const hash = `chk-hash-${suffix()}`;
+  const ins = async (approval: string, state = 'drafting', draft: string | null = null, msg: string | null = null) =>
+    (await c.query(`insert into email_sends (student_id, approval_id, idempotency_key, to_email_enc, subject_enc, content_hash, state, gmail_draft_id, gmail_message_id) values ($1, $2, $3, '\\x00', '\\x00', $4, $5, $6, $7) returning id`, [sid, approval, `gmail_send:${approval}`, hash, state, draft, msg])).rows[0].id as string;
+  const a1 = await appr();
+  const row = await ins(a1);
+  const dupKey = await rejects(ins(a1), '23505');
+  const sameContentOk = await ins(await appr()).then(() => true, () => false);
+  const badState = await rejects(ins(await appr(), 'retrying'), '23514');
+  const sentNoId = await rejects(ins(await appr(), 'sent', 'r-1', null), '23514');
+  const sendingNoDraft = await rejects(ins(await appr(), 'sending', null, null), '23514');
+  record('email_sends: one row per approval key, identical content allowed, state/id checks', dupKey && sameContentOk && badState && sentNoId && sendingNoDraft ? 'PASS' : 'FAIL', `dupKey=${dupKey} sameContent=${sameContentOk} badState=${badState} sentNoId=${sentNoId} sendingNoDraft=${sendingNoDraft}`);
+  // forward-only: drafting -> sending -> unknown is allowed; nothing goes back to drafting; unknown -> sent is refused
+  const move = (id: string, state: string) => c.query(`update email_sends set state = $2 where id = $1`, [id, state]);
+  await c.query(`update email_sends set gmail_draft_id = 'r-1' where id = $1`, [row]);
+  const toSending = await move(row, 'sending').then(() => true, () => false);
+  const backFromSending = await rejects(move(row, 'drafting'), 'P0001');
+  const toUnknown = await move(row, 'unknown').then(() => true, () => false);
+  const backFromUnknown = await rejects(move(row, 'drafting'), 'P0001');
+  const unknownToSent = await rejects(c.query(`update email_sends set state = 'sent', gmail_message_id = 'm-1' where id = $1`, [row]), 'P0001');
+  record('email_sends forward-only trigger: sending/unknown never return to drafting; unknown is final', toSending && backFromSending && toUnknown && backFromUnknown && unknownToSent ? 'PASS' : 'FAIL', `toSending=${toSending} back1=${backFromSending} toUnknown=${toUnknown} back2=${backFromUnknown} unknownToSent=${unknownToSent}`);
+  // follow-ups: one per sent email, claim leases a due row to one caller only
+  const sent = await ins(await appr(), 'sent', 'r-2', 'm-2');
+  await c.query(`insert into email_followups (student_id, email_send_id, due_at) values ($1, $2, '2020-01-01T00:00:00Z')`, [sid, sent]);
+  const dupFollowup = await rejects(c.query(`insert into email_followups (student_id, email_send_id, due_at) values ($1, $2, '2020-01-01T00:00:00Z')`, [sid, sent]), '23505');
+  const badFuState = await rejects(c.query(`insert into email_followups (student_id, email_send_id, due_at, state) values ($1, $2, '2020-01-01T00:00:00Z', 'sent')`, [sid, await ins(await appr(), 'sent', 'r-3', 'm-3')]), '23514');
+  const mine = async () => ((await c.query(`select id, student_id from claim_due_followups(50, 120)`)).rows as { student_id: string }[]).filter((r) => r.student_id === sid).length;
+  const first = await mine();
+  const second = await mine();
+  record('email_followups: one per email, state check, claim_due_followups leases once', dupFollowup && badFuState && first === 1 && second === 0 ? 'PASS' : 'FAIL', `dup=${dupFollowup} badState=${badFuState} firstClaim=${first} secondClaim=${second}`);
+  const optOut = (await c.query(`select followups_opt_out from students where id = $1`, [sid])).rows[0].followups_opt_out;
+  const anonExec = (await c.query(`select has_function_privilege('anon', 'public.claim_due_followups(int,int)', 'execute') as a, has_function_privilege('authenticated', 'public.claim_due_followups(int,int)', 'execute') as b`)).rows[0];
+  record('students.followups_opt_out defaults false; claim_due_followups not executable by anon/authenticated', optOut === false && !anonExec.a && !anonExec.b ? 'PASS' : 'FAIL', `optOut=${optOut} anon=${anonExec.a} authenticated=${anonExec.b}`);
+  await c.query('delete from email_followups where student_id = $1', [sid]);
+  await c.query('delete from email_sends where student_id = $1', [sid]);
+  await c.query('delete from students where id = $1', [sid]);
+  const rls = (await c.query(`select bool_and(relrowsecurity and relforcerowsecurity) as ok from pg_class where oid in ('public.email_sends'::regclass, 'public.inbox_results'::regclass, 'public.email_followups'::regclass)`)).rows[0].ok;
+  record('0012 tables: RLS enabled and forced', rls ? 'PASS' : 'FAIL', '');
+}
+
 async function checkPhase7(c: pg.Client) {
   if (!(await c.query(MARKERS['0010_media_voice_calendar.sql']!)).rows[0].ok) return record('0010 checks', 'NOT RUN', '0010_media_voice_calendar.sql not applied (pass --migrate)');
   // without 0011 every calendar_events insert fails ("invalid repetition count"): the checks below would be meaningless
@@ -552,6 +599,7 @@ try {
     ['reminders (0008)', checkReminders],
     ['email drafts (0009)', checkEmailDrafts],
     ['phase 7 (0010, 0011)', checkPhase7],
+    ['phase 8 (0012)', checkPhase8],
     ['rls', checkRls],
   ];
   for (const [label, fn] of steps) {

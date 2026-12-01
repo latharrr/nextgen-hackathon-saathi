@@ -3,13 +3,15 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, EmailSendInsert, EmailSendRow, FollowupRow, FollowupState, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
 const toBytea = (b: Buffer) => `\\x${b.toString('hex')}`;
 const fromBytea = (s: string | null) => (s ? Buffer.from(s.replace(/^\\x/, ''), 'hex') : null);
 const DRAFT_COLS = 'id, student_id, approval_id, idempotency_key, content_hash, to_email, subject, body_enc, state, gmail_draft_id, gmail_message_id, lease_until, created_at';
+const SEND_ROW_COLS = 'id, student_id, approval_id, idempotency_key, to_email_enc, subject_enc, content_hash, gmail_draft_id, gmail_message_id, state, reason, created_at, updated_at';
+const FOLLOWUP_COLS = 'id, student_id, email_send_id, due_at, state, lease_until, proposed_at, reason, created_at';
 const EVENT_COLS = 'id, student_id, approval_id, idempotency_key, content_hash, google_event_id, html_link, title_enc, start_at, all_day_date, state, lease_until, created_at';
 const REMINDER_COLS = 'id, student_id, title, due_at, source, source_ref, status, created_at';
 const SEND_COLS = 'id, reminder_id, lead_minutes, send_at, state, reason, attempts, claimed_at, retry_at, sent_at';
@@ -494,5 +496,110 @@ export class SupabaseStore implements Store {
     const r = await this.db.from('email_drafts').select('id', { count: 'exact', head: true }).eq('student_id', studentId).neq('state', 'failed').gte('created_at', start).lt('created_at', end);
     if (r.error) throw new Error(`countDraftsToday: ${r.error.message}`);
     return r.count ?? 0;
+  }
+  private istDayRange(now: Date) {
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+    const start = new Date(`${day}T00:00:00+05:30`).toISOString();
+    return { start, end: new Date(Date.parse(start) + 86_400_000).toISOString() };
+  }
+  async listCreatedDrafts(studentId: string, limit: number) {
+    const rows = must(await this.db.from('email_drafts').select(DRAFT_COLS).eq('student_id', studentId).eq('state', 'created').order('created_at', { ascending: false }).limit(limit), 'listCreatedDrafts') as Record<string, unknown>[];
+    return rows.map((r) => this.draftOut(r));
+  }
+  private sendOut = (r: Record<string, unknown>): EmailSendRow => ({ ...(r as unknown as EmailSendRow), to_email_enc: fromBytea(r.to_email_enc as string)!, subject_enc: fromBytea(r.subject_enc as string)! });
+  async beginEmailSend(studentId: string, e: EmailSendInsert) {
+    const ins = must(await this.db.from('email_sends').upsert({ ...e, student_id: studentId, to_email_enc: toBytea(e.to_email_enc), subject_enc: toBytea(e.subject_enc) }, { onConflict: 'idempotency_key', ignoreDuplicates: true }).select('id'), 'beginEmailSend') as { id: string }[];
+    const row = must(await this.db.from('email_sends').select(SEND_ROW_COLS).eq('idempotency_key', e.idempotency_key).eq('student_id', studentId).single(), 'beginEmailSend read') as Record<string, unknown>;
+    return { row: this.sendOut(row), created: ins.length > 0 };
+  }
+  async getEmailSend(id: string, studentId: string) {
+    const r = must(await this.db.from('email_sends').select(SEND_ROW_COLS).eq('id', id).eq('student_id', studentId).maybeSingle(), 'getEmailSend') as Record<string, unknown> | null;
+    return r ? this.sendOut(r) : null;
+  }
+  async findSendByHash(studentId: string, contentHash: string) {
+    const r = must(await this.db.from('email_sends').select(SEND_ROW_COLS).eq('student_id', studentId).eq('content_hash', contentHash).neq('state', 'failed_before_send').order('created_at', { ascending: false }).limit(1).maybeSingle(), 'findSendByHash') as Record<string, unknown> | null;
+    return r ? this.sendOut(r) : null;
+  }
+  /** Conditional on the current state, like the 0012 trigger: returns whether a row moved. */
+  private async sendMove(id: string, studentId: string, from: string[], p: Record<string, unknown>, what: string, extra?: (q: any) => any) {
+    let q = this.db.from('email_sends').update({ ...p, updated_at: new Date().toISOString() }).eq('id', id).eq('student_id', studentId).in('state', from);
+    if (extra) q = extra(q);
+    return (must(await q.select('id'), what) as unknown[]).length > 0;
+  }
+  async setSendDraftId(id: string, studentId: string, draftId: string) {
+    await this.sendMove(id, studentId, ['drafting'], { gmail_draft_id: draftId }, 'setSendDraftId');
+  }
+  async markSending(id: string, studentId: string) {
+    return this.sendMove(id, studentId, ['drafting'], { state: 'sending' }, 'markSending', (q) => q.not('gmail_draft_id', 'is', null));
+  }
+  async markSent(id: string, studentId: string, messageId: string) {
+    await this.sendMove(id, studentId, ['sending'], { state: 'sent', gmail_message_id: messageId, reason: null }, 'markSent');
+  }
+  async markUnknown(id: string, studentId: string, reason: string) {
+    await this.sendMove(id, studentId, ['sending'], { state: 'unknown', reason }, 'markUnknown');
+  }
+  async markFailedBeforeSend(id: string, studentId: string, reason: string) {
+    await this.sendMove(id, studentId, ['drafting', 'sending'], { state: 'failed_before_send', reason }, 'markFailedBeforeSend');
+  }
+  async countSendsToday(studentId: string, now: Date) {
+    const { start, end } = this.istDayRange(now);
+    const r = await this.db.from('email_sends').select('id', { count: 'exact', head: true }).eq('student_id', studentId).neq('state', 'failed_before_send').gte('created_at', start).lt('created_at', end);
+    if (r.error) throw new Error(`countSendsToday: ${r.error.message}`);
+    return r.count ?? 0;
+  }
+  async putInboxResults(studentId: string, itemsEnc: Buffer, expiresAt: string) {
+    must(await this.db.from('inbox_results').upsert({ student_id: studentId, items_enc: toBytea(itemsEnc), expires_at: expiresAt, created_at: new Date().toISOString() }, { onConflict: 'student_id' }), 'putInboxResults');
+  }
+  async getInboxResults(studentId: string, now: Date) {
+    const rows = must(await this.db.from('inbox_results').select('items_enc, expires_at').eq('student_id', studentId).gt('expires_at', now.toISOString()).limit(1), 'getInboxResults') as { items_enc: string; expires_at: string }[];
+    return rows[0] ? { items_enc: fromBytea(rows[0].items_enc)!, expires_at: rows[0].expires_at } : null;
+  }
+  async scheduleFollowup(studentId: string, emailSendId: string, dueAt: string) {
+    const ins = must(await this.db.from('email_followups').upsert({ student_id: studentId, email_send_id: emailSendId, due_at: dueAt }, { onConflict: 'email_send_id', ignoreDuplicates: true }).select('id'), 'scheduleFollowup') as { id: string }[];
+    if (ins[0]) return { id: ins[0].id, created: true };
+    const r = must(await this.db.from('email_followups').select('id').eq('email_send_id', emailSendId).single(), 'scheduleFollowup read') as { id: string };
+    return { id: r.id, created: false };
+  }
+  async claimDueFollowups(limit: number, _now: Date, leaseSeconds: number) {
+    return this.rpc<FollowupRow[]>('claim_due_followups', { p_limit: limit, p_lease_seconds: leaseSeconds });
+  }
+  private async fu(id: string, p: Record<string, unknown>, what: string) {
+    must(await this.db.from('email_followups').update({ ...p, updated_at: new Date().toISOString() }).eq('id', id), what);
+  }
+  async rescheduleFollowup(id: string, dueAt: string, reason: string | null) {
+    await this.fu(id, { state: 'scheduled', due_at: dueAt, lease_until: null, reason }, 'rescheduleFollowup');
+  }
+  async markFollowupReplied(id: string) {
+    await this.fu(id, { state: 'replied', lease_until: null, reason: null }, 'markFollowupReplied');
+  }
+  async markFollowupProposed(id: string, at: Date) {
+    await this.fu(id, { state: 'proposed', lease_until: null, proposed_at: at.toISOString(), reason: null }, 'markFollowupProposed');
+  }
+  async markFollowupSkipped(id: string, reason: string) {
+    await this.fu(id, { state: 'skipped', lease_until: null, reason }, 'markFollowupSkipped');
+  }
+  async markFollowupDone(id: string) {
+    await this.fu(id, { state: 'done', lease_until: null }, 'markFollowupDone');
+  }
+  async wakeHeldFollowups(studentId: string, now: Date) {
+    const rows = must(await this.db.from('email_followups').update({ due_at: now.toISOString(), reason: null, updated_at: now.toISOString() }).eq('student_id', studentId).eq('state', 'scheduled').eq('reason', 'waiting_for_inbound').select('id'), 'wakeHeldFollowups') as unknown[];
+    return rows.length;
+  }
+  async expireFollowupProposals(now: Date) {
+    const rows = must(await this.db.from('email_followups').update({ state: 'skipped', reason: 'no_answer_48h', updated_at: now.toISOString() }).eq('state', 'proposed').lte('proposed_at', new Date(now.getTime() - 48 * 3600_000).toISOString()).select('id'), 'expireFollowupProposals') as unknown[];
+    return rows.length;
+  }
+  async latestFollowup(studentId: string, states: FollowupState[]) {
+    return must(await this.db.from('email_followups').select(FOLLOWUP_COLS).eq('student_id', studentId).in('state', states).order('created_at', { ascending: false }).limit(1).maybeSingle(), 'latestFollowup') as FollowupRow | null;
+  }
+  async skipOpenFollowups(studentId: string, reason: string) {
+    const rows = must(await this.db.from('email_followups').update({ state: 'skipped', lease_until: null, reason, updated_at: new Date().toISOString() }).eq('student_id', studentId).in('state', ['scheduled', 'checking', 'proposed']).select('id'), 'skipOpenFollowups') as unknown[];
+    return rows.length;
+  }
+  async setFollowupsOptedOut(studentId: string, optedOut: boolean) {
+    must(await this.db.from('students').update({ followups_opt_out: optedOut }).eq('id', studentId), 'setFollowupsOptedOut');
+  }
+  async followupsOptedOut(studentId: string) {
+    return !!(must(await this.db.from('students').select('followups_opt_out').eq('id', studentId).maybeSingle(), 'followupsOptedOut') as { followups_opt_out: boolean } | null)?.followups_opt_out;
   }
 }

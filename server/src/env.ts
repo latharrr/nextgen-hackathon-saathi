@@ -104,6 +104,15 @@ const schema = z
     // Phase 6: Gmail drafts (create only; never send, never read). Off unless set.
     GMAIL_DRAFTS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX: int(10),
+    // Phase 8: send (card only, never retried), inbox read, follow-up proposals. Each off by default.
+    GMAIL_SEND_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    GMAIL_SENDS_PER_STUDENT_DAILY_MAX: int(5),
+    GMAIL_INBOX_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    GMAIL_INBOX_READS_PER_STUDENT_DAILY_MAX: int(30),
+    FOLLOWUPS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    FOLLOWUP_DAYS: z.coerce.number().int().min(1).max(30).default(5),
+    FOLLOWUP_PROPOSALS_PER_STUDENT_DAILY_MAX: int(3),
+    FOLLOWUP_DAYS_TEST_MINUTES: z.string().optional().transform((v) => (v ? Number(v) : undefined)).pipe(z.number().int().positive().max(10_000).optional()),
     // Phase 7: each feature off by default
     IMAGE_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     IMAGE_MAX_BYTES: z.coerce.number().int().positive().max(5_000_000).default(4_000_000), // WhatsApp's image cap is 5 MB; Claude's is 10 MB base64
@@ -148,6 +157,8 @@ const schema = z
       need(e.VOICE_PROVIDER !== 'fake' || e.NODE_ENV !== 'production', 'VOICE_PROVIDER', "'fake' is for tests and the simulator only");
       need(!!e.TOKEN_ENC_KEY && Buffer.from(e.TOKEN_ENC_KEY, 'base64').length === 32, 'TOKEN_ENC_KEY', 'must be 32 bytes, base64, when VOICE_ENABLED=true (pending transcripts are encrypted)');
     }
+    need(!e.GMAIL_SEND_ENABLED || e.GMAIL_DRAFTS_ENABLED, 'GMAIL_SEND_ENABLED', 'GMAIL_SEND_ENABLED=true requires GMAIL_DRAFTS_ENABLED=true (every send goes through a draft)');
+    need(!e.FOLLOWUPS_ENABLED || (e.GMAIL_SEND_ENABLED && e.GMAIL_INBOX_ENABLED), 'FOLLOWUPS_ENABLED', 'FOLLOWUPS_ENABLED=true requires GMAIL_SEND_ENABLED=true and GMAIL_INBOX_ENABLED=true (the reply check reads the inbox)');
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
     need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
     for (const s of ['gmail.readonly', 'gmail.modify', 'gmail.send', 'https://mail.google.com/']) need(!e.GOOGLE_SCOPES.includes(s), 'GOOGLE_SCOPES', 'must not include inbox or send scopes (gmail.readonly, gmail.modify, gmail.send, mail.google.com)');
@@ -185,7 +196,10 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     SEARCH_PROVIDER: e.SEARCH_PROVIDER,
     FORMS_DIRECT_SUBMIT: e.FORMS_DIRECT_SUBMIT ? `on for ${e.formsAllowlist.length} form(s)` : 'off (prefilled links only)',
     WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
-    GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? 'on (drafts only, never send)' : 'off',
+    GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? (e.GMAIL_SEND_ENABLED ? 'on' : 'on (drafts only, never send)') : 'off',
+    GMAIL_SEND: e.GMAIL_SEND_ENABLED ? `on (card only, ${e.GMAIL_SENDS_PER_STUDENT_DAILY_MAX}/day, never retried)` : 'off',
+    GMAIL_INBOX: e.GMAIL_INBOX_ENABLED ? `on (read only, max 5 listed, ${e.GMAIL_INBOX_READS_PER_STUDENT_DAILY_MAX}/day)` : 'off',
+    FOLLOWUPS: e.FOLLOWUPS_ENABLED ? `on (proposed after ${e.FOLLOWUP_DAYS_TEST_MINUTES ? `${e.FOLLOWUP_DAYS_TEST_MINUTES} MINUTES (test override)` : `${e.FOLLOWUP_DAYS} days`}, never sent without a Yes)` : 'off',
     IMAGES: e.IMAGE_ENABLED ? `on (max ${e.IMAGE_MAX_BYTES} bytes, ${e.IMAGE_PER_STUDENT_DAILY_MAX}/day)` : 'off',
     CALENDAR: e.CALENDAR_ENABLED ? `on (add events only${e.CALENDAR_LIST_ENABLED ? ', list next 7 days' : ''})` : 'off',
     VOICE: e.VOICE_ENABLED ? `on (${e.VOICE_PROVIDER} ${e.SARVAM_MODE}, max ${e.VOICE_MAX_SECONDS}s)` : 'off',

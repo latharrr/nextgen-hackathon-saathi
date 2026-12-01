@@ -347,17 +347,24 @@ describe('idempotency', () => {
 // ---------------------------------------------------------------- allowlist
 
 describe('allowlist', () => {
-  it('only drafts.create and drafts.get pass the guard', () => {
-    expect(() => assertAllowed('POST', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts')).not.toThrow();
-    expect(() => assertAllowed('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts/r-123?format=metadata')).not.toThrow();
+  const G = 'https://gmail.googleapis.com/gmail/v1/users/me';
+  it('only the five allowlisted operations pass the guard; the inbox reads only with the inbox flag', () => {
+    for (const [m, u] of [['POST', `${G}/drafts`], ['GET', `${G}/drafts/r-123?format=metadata`], ['POST', `${G}/drafts/send`]] as const) expect(() => assertAllowed(m, u), `${m} ${u}`).not.toThrow();
+    const inbox = [['GET', `${G}/messages?q=in%3Ainbox&maxResults=5`], ['GET', `${G}/messages/18c1abc?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`], ['GET', `${G}/messages/18c1abc?format=full`]] as const;
+    for (const [m, u] of inbox) {
+      expect(() => assertAllowed(m, u, { inbox: true }), `${m} ${u}`).not.toThrow();
+      expect(() => assertAllowed(m, u), `${m} ${u} without the inbox flag`).toThrow(GmailUrlRefused);
+    }
     for (const [m, u] of [
-      ['POST', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts/send'], ['POST', 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'], ['GET', 'https://gmail.googleapis.com/gmail/v1/users/me/messages'],
-      ['GET', 'https://gmail.googleapis.com/gmail/v1/users/me/threads'], ['GET', 'https://gmail.googleapis.com/gmail/v1/users/me/labels'], ['GET', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts'],
-      ['GET', 'https://gmail.googleapis.com/gmail/v1/users/me/profile'], ['DELETE', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts/r-1'], ['GET', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts/r-1?format=raw'],
-      ['POST', 'https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts'], ['POST', 'https://evil.example/gmail/v1/users/me/drafts'], ['POST', 'https://gmail.googleapis.com/gmail/v1/users/me/drafts?uploadType=media'],
-    ] as const) expect(() => assertAllowed(m, u), `${m} ${u}`).toThrow(GmailUrlRefused);
+      ['POST', `${G}/messages/send`], ['POST', `${G}/messages/18c1abc/modify`], ['POST', `${G}/messages/18c1abc/trash`], ['DELETE', `${G}/messages/18c1abc`], ['GET', `${G}/threads`], ['GET', `${G}/threads/18c1abc`],
+      ['GET', `${G}/labels`], ['GET', `${G}/messages/18c1abc/attachments/ANGj`], ['GET', `${G}/messages/18c1abc?format=raw`], ['GET', `${G}/messages/18c1abc?format=minimal`], ['GET', `${G}/messages/18c1abc?format=metadata&metadataHeaders=Reply-To`],
+      ['GET', `${G}/messages?q=x&maxResults=6`], ['GET', `${G}/messages?q=x`], ['GET', `${G}/messages?q=x&maxResults=5&pageToken=abc`], ['GET', `${G}/messages?q=x&maxResults=5&includeSpamTrash=true`],
+      ['GET', `${G}/drafts`], ['GET', `${G}/drafts/send`], ['GET', `${G}/profile`], ['GET', `${G}/history`], ['GET', `${G}/settings/sendAs`], ['POST', `${G}/watch`], ['DELETE', `${G}/drafts/r-1`], ['GET', `${G}/drafts/r-1?format=raw`],
+      ['POST', 'https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts'], ['POST', 'https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts/send'], ['POST', 'https://evil.example/gmail/v1/users/me/drafts/send'],
+      ['POST', `${G}/drafts?uploadType=media`], ['POST', `${G}/drafts/send?uploadType=media`], ['PUT', `${G}/drafts/r-1`],
+    ] as const) expect(() => assertAllowed(m, u, { inbox: true }), `${m} ${u}`).toThrow(GmailUrlRefused);
   });
-  it('source grep: gmail.googleapis.com only in gmail/client.ts, and client.ts names no other Gmail path', () => {
+  it('source grep: gmail.googleapis.com only in gmail/client.ts, and client.ts names only the allowlisted paths', () => {
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const f of readdirSync(dir)) {
@@ -370,11 +377,11 @@ describe('allowlist', () => {
     const hits = files.filter((f) => readFileSync(f, 'utf8').includes('gmail.googleapis.com'));
     expect(hits).toEqual([join('src', 'gmail', 'client.ts')]);
     const client = readFileSync('src/gmail/client.ts', 'utf8').replace(/^\s*(\*|\/\/).*$/gm, ''); // code only, not comments
-    expect(client).not.toMatch(/\/send|\/messages|\/threads|\/labels|\/profile|\/upload/);
+    expect(client).not.toMatch(/messages\/send|\/modify|\/trash|\/threads|\/labels|\/attachments|\/history|\/settings|\/watch|\/profile|\/upload|'raw'|format=raw/);
+    // the only path constants: drafts, drafts/send and messages
+    expect([...client.matchAll(/const (\w+_PATH) = ([^;]+);/g)].map((m) => `${m[1]}=${m[2]}`)).toEqual(["DRAFTS_PATH='/gmail/v1/users/me/drafts'", 'SEND_PATH=`${DRAFTS_PATH}/send`', "MESSAGES_PATH='/gmail/v1/users/me/messages'"]);
   });
 });
-
-// ---------------------------------------------------------------- scopes and consent
 
 describe('scopes and consent', () => {
   it('the connect URL asks for compose with include_granted_scopes and prompt=consent; no inbox or send scope is ever asked for', () => {
@@ -387,6 +394,7 @@ describe('scopes and consent', () => {
     expect(u.searchParams.get('include_granted_scopes')).toBe('true');
     expect(u.searchParams.get('prompt')).toBe('consent');
     for (const f of FORBIDDEN_SCOPES) expect(scopes).not.toContain(f);
+    expect(scopes).not.toContain('https://www.googleapis.com/auth/gmail.readonly'); // only with GMAIL_INBOX_ENABLED
     expect(makeGoogle(testEnv({ GOOGLE_CLIENT_ID: 'c', GOOGLE_CLIENT_SECRET: 's', GOOGLE_REDIRECT_URI: 'https://x/cb', TOKEN_ENC_KEY: randomBytes(32).toString('base64'), PUBLIC_BASE_URL: 'https://saathi.example' }), null as never)!.cfg.scopes).not.toContain(GMAIL_COMPOSE);
     expect(() => testEnv({ GOOGLE_SCOPES: 'openid https://www.googleapis.com/auth/gmail.readonly' })).toThrow(/GOOGLE_SCOPES/);
     expect(() => testEnv({ GOOGLE_SCOPES: 'openid https://www.googleapis.com/auth/gmail.send' })).toThrow(/GOOGLE_SCOPES/);

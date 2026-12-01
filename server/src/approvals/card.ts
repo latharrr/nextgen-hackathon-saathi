@@ -6,7 +6,7 @@ import { LINES } from '../copy.js';
 import type { ApprovalRow, CardButtons } from '../db/store.js';
 import { factLabel } from '../profile/facts.js';
 import { cellRef, parseCellRange } from '../sheets/ranges.js';
-import { GLINES } from '../gmail/copy.js';
+import { GLINES, SLINES } from '../gmail/copy.js';
 import { CLINES } from '../calendar/copy.js';
 import { whenLabel } from '../calendar/when.js';
 
@@ -65,6 +65,15 @@ const RENDERERS: Record<string, Renderer> = {
     // the whole body, line breaks kept, control characters and code fences neutralised
     const body = p.body.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/`{3,}/g, "'''").trim();
     return ['Create this Gmail draft:', `To: ${to}`, `Subject: ${clean(p.subject, 200)}`, '```', body, '```', GLINES.cardFooter].join('\n');
+  },
+  send_email: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (typeof p.subject !== 'string' || typeof p.body !== 'string' || typeof p.to !== 'string') return genericRender(a);
+    const src = String(p.toSource ?? '');
+    const n = clean(src.split(':')[1], 6);
+    const label = src.startsWith('tracker_row:') ? ` (from tracker row ${n}, check it)` : src.startsWith('email_from:') ? ` (from email ${n}'s From header, check it)` : src.startsWith('followup:') ? ' (same address as your first email)' : '';
+    const body = p.body.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/`{3,}/g, "'''").trim();
+    return ['Send this email from your Gmail:', `To: ${clean(p.to, 254)}${label}`, `Subject: ${clean(p.subject, 200)}`, '```', body, '```', SLINES.sendFooter].join('\n');
   },
   create_calendar_event: (a) => {
     const p = obj(a.canonical_payload.payload);

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
-  CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
+  CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, EmailSendInsert, EmailSendRow, FollowupRow, FollowupState, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -665,6 +665,126 @@ export class MemoryStore implements Store {
   async countDraftsToday(studentId: string, now: Date) {
     const day = istDayOf(now);
     return this.emailDrafts.filter((x) => x.student_id === studentId && x.state !== 'failed' && istDayOf(new Date(x.created_at)) === day).length;
+  }
+  async listCreatedDrafts(studentId: string, limit: number) {
+    return this.emailDrafts.filter((x) => x.student_id === studentId && x.state === 'created').reverse().slice(0, limit).map((x) => ({ ...x }));
+  }
+
+  emailSends: EmailSendRow[] = [];
+  async beginEmailSend(studentId: string, e: EmailSendInsert) {
+    const existing = this.emailSends.find((x) => x.idempotency_key === e.idempotency_key);
+    if (existing) return { row: { ...existing }, created: false }; // on conflict (idempotency_key) do nothing
+    const at = new Date().toISOString();
+    const row: EmailSendRow = { id: randomUUID(), student_id: studentId, state: 'drafting', gmail_draft_id: null, gmail_message_id: null, reason: null, created_at: at, updated_at: at, ...e };
+    this.emailSends.push(row);
+    return { row: { ...row }, created: true };
+  }
+  async getEmailSend(id: string, studentId: string) {
+    const r = this.emailSends.find((x) => x.id === id && x.student_id === studentId);
+    return r ? { ...r } : null;
+  }
+  async findSendByHash(studentId: string, contentHash: string) {
+    const r = [...this.emailSends].reverse().find((x) => x.student_id === studentId && x.content_hash === contentHash && x.state !== 'failed_before_send');
+    return r ? { ...r } : null;
+  }
+  /** The same forward-only rule as the 0012 trigger: an update from a state not listed is ignored. */
+  private sendMove(id: string, studentId: string, from: EmailSendRow['state'][], p: Partial<EmailSendRow>) {
+    const r = this.emailSends.find((x) => x.id === id && x.student_id === studentId && from.includes(x.state));
+    if (r) Object.assign(r, p, { updated_at: new Date().toISOString() });
+    return !!r;
+  }
+  async setSendDraftId(id: string, studentId: string, draftId: string) {
+    this.sendMove(id, studentId, ['drafting'], { gmail_draft_id: draftId });
+  }
+  async markSending(id: string, studentId: string) {
+    const r = this.emailSends.find((x) => x.id === id && x.student_id === studentId);
+    return !!r?.gmail_draft_id && this.sendMove(id, studentId, ['drafting'], { state: 'sending' });
+  }
+  async markSent(id: string, studentId: string, messageId: string) {
+    this.sendMove(id, studentId, ['sending'], { state: 'sent', gmail_message_id: messageId, reason: null });
+  }
+  async markUnknown(id: string, studentId: string, reason: string) {
+    this.sendMove(id, studentId, ['sending'], { state: 'unknown', reason });
+  }
+  async markFailedBeforeSend(id: string, studentId: string, reason: string) {
+    this.sendMove(id, studentId, ['drafting', 'sending'], { state: 'failed_before_send', reason });
+  }
+  async countSendsToday(studentId: string, now: Date) {
+    const day = istDayOf(now);
+    return this.emailSends.filter((x) => x.student_id === studentId && x.state !== 'failed_before_send' && istDayOf(new Date(x.created_at)) === day).length;
+  }
+
+  inboxResults = new Map<string, { items_enc: Buffer; expires_at: string }>();
+  async putInboxResults(studentId: string, itemsEnc: Buffer, expiresAt: string) {
+    this.inboxResults.set(studentId, { items_enc: Buffer.from(itemsEnc), expires_at: expiresAt });
+  }
+  async getInboxResults(studentId: string, now: Date) {
+    const r = this.inboxResults.get(studentId);
+    return r && Date.parse(r.expires_at) > now.getTime() ? { items_enc: Buffer.from(r.items_enc), expires_at: r.expires_at } : null;
+  }
+
+  followups: FollowupRow[] = [];
+  followupsOut = new Set<string>();
+  async scheduleFollowup(studentId: string, emailSendId: string, dueAt: string) {
+    const existing = this.followups.find((x) => x.email_send_id === emailSendId);
+    if (existing) return { id: existing.id, created: false };
+    const row: FollowupRow = { id: randomUUID(), student_id: studentId, email_send_id: emailSendId, due_at: dueAt, state: 'scheduled', lease_until: null, proposed_at: null, reason: null, created_at: new Date().toISOString() };
+    this.followups.push(row);
+    return { id: row.id, created: true };
+  }
+  async claimDueFollowups(limit: number, now: Date, leaseSeconds: number) {
+    const t = now.getTime();
+    const due = this.followups
+      .filter((f) => (f.state === 'scheduled' && Date.parse(f.due_at) <= t) || (f.state === 'checking' && Date.parse(f.lease_until!) < t))
+      .sort((a, b) => a.due_at.localeCompare(b.due_at))
+      .slice(0, Math.max(0, limit));
+    for (const f of due) Object.assign(f, { state: 'checking', lease_until: new Date(t + Math.max(leaseSeconds, 30) * 1000).toISOString() });
+    return due.map((f) => ({ ...f }));
+  }
+  private fu(id: string, p: Partial<FollowupRow>) {
+    const f = this.followups.find((x) => x.id === id);
+    if (f) Object.assign(f, p);
+  }
+  async rescheduleFollowup(id: string, dueAt: string, reason: string | null) {
+    this.fu(id, { state: 'scheduled', due_at: dueAt, lease_until: null, reason });
+  }
+  async markFollowupReplied(id: string) {
+    this.fu(id, { state: 'replied', lease_until: null, reason: null });
+  }
+  async markFollowupProposed(id: string, at: Date) {
+    this.fu(id, { state: 'proposed', lease_until: null, proposed_at: at.toISOString(), reason: null });
+  }
+  async markFollowupSkipped(id: string, reason: string) {
+    this.fu(id, { state: 'skipped', lease_until: null, reason });
+  }
+  async markFollowupDone(id: string) {
+    this.fu(id, { state: 'done', lease_until: null });
+  }
+  async wakeHeldFollowups(studentId: string, now: Date) {
+    const held = this.followups.filter((f) => f.student_id === studentId && f.state === 'scheduled' && f.reason === 'waiting_for_inbound');
+    for (const f of held) Object.assign(f, { due_at: now.toISOString(), reason: null });
+    return held.length;
+  }
+  async expireFollowupProposals(now: Date) {
+    const old = this.followups.filter((f) => f.state === 'proposed' && Date.parse(f.proposed_at!) <= now.getTime() - 48 * 3600_000);
+    for (const f of old) Object.assign(f, { state: 'skipped', reason: 'no_answer_48h' });
+    return old.length;
+  }
+  async latestFollowup(studentId: string, states: FollowupState[]) {
+    const r = [...this.followups].reverse().find((f) => f.student_id === studentId && states.includes(f.state));
+    return r ? { ...r } : null;
+  }
+  async skipOpenFollowups(studentId: string, reason: string) {
+    const open = this.followups.filter((f) => f.student_id === studentId && ['scheduled', 'checking', 'proposed'].includes(f.state));
+    for (const f of open) Object.assign(f, { state: 'skipped', lease_until: null, reason });
+    return open.length;
+  }
+  async setFollowupsOptedOut(studentId: string, optedOut: boolean) {
+    if (optedOut) this.followupsOut.add(studentId);
+    else this.followupsOut.delete(studentId);
+  }
+  async followupsOptedOut(studentId: string) {
+    return this.followupsOut.has(studentId);
   }
 }
 const istDayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);

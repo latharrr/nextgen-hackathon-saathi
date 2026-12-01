@@ -144,6 +144,16 @@ export type CalendarEventRow = {
   title_enc: Buffer; start_at: string | null; all_day_date: string | null; state: CalendarEventState; lease_until: string | null; created_at: string;
 };
 export type CalendarEventInsert = Pick<CalendarEventRow, 'approval_id' | 'idempotency_key' | 'content_hash' | 'google_event_id' | 'title_enc' | 'start_at' | 'all_day_date' | 'lease_until'>;
+export type EmailSendState = 'drafting' | 'sending' | 'sent' | 'unknown' | 'failed_before_send';
+export type EmailSendRow = {
+  id: string; student_id: string; approval_id: string; idempotency_key: string; to_email_enc: Buffer; subject_enc: Buffer; content_hash: string;
+  gmail_draft_id: string | null; gmail_message_id: string | null; state: EmailSendState; reason: string | null; created_at: string; updated_at: string;
+};
+export type EmailSendInsert = Pick<EmailSendRow, 'approval_id' | 'idempotency_key' | 'to_email_enc' | 'subject_enc' | 'content_hash'>;
+export type FollowupState = 'scheduled' | 'checking' | 'proposed' | 'replied' | 'skipped' | 'done';
+export type FollowupRow = {
+  id: string; student_id: string; email_send_id: string; due_at: string; state: FollowupState; lease_until: string | null; proposed_at: string | null; reason: string | null; created_at: string;
+};
 export type ModelUsage = { student_id: string | null; job_id: number | null; provider: string; model: string; input_tokens: number; output_tokens: number; ok: boolean };
 
 export interface Store {
@@ -308,6 +318,50 @@ export interface Store {
   findCreatedEventByHash(studentId: string, contentHash: string): Promise<CalendarEventRow | null>;
   /** Rows started today (IST calendar day of `now`) in any state except failed. */
   countEventsToday(studentId: string, now: Date): Promise<number>;
+  /** The student's created drafts, newest first ("send draft 2" is the second newest). */
+  listCreatedDrafts(studentId: string, limit: number): Promise<EmailDraftRow[]>;
+  // Gmail send (Phase 8). Forward-only states: nothing moves 'sending' or 'unknown' back to 'drafting'.
+  /** Insert a 'drafting' row for this key, or return the row that already exists (created=false). */
+  beginEmailSend(studentId: string, s: EmailSendInsert): Promise<{ row: EmailSendRow; created: boolean }>;
+  getEmailSend(id: string, studentId: string): Promise<EmailSendRow | null>;
+  /** Newest row with this content in any state except failed_before_send. */
+  findSendByHash(studentId: string, contentHash: string): Promise<EmailSendRow | null>;
+  /** Only while 'drafting'. */
+  setSendDraftId(id: string, studentId: string, draftId: string): Promise<void>;
+  /** drafting -> sending, atomically. False when the row was not 'drafting' or has no draft id: then nothing may be sent. */
+  markSending(id: string, studentId: string): Promise<boolean>;
+  /** sending -> sent, with Gmail's message id. */
+  markSent(id: string, studentId: string, messageId: string): Promise<void>;
+  /** sending -> unknown. */
+  markUnknown(id: string, studentId: string, reason: string): Promise<void>;
+  /** drafting or sending -> failed_before_send (only for outcomes that prove nothing was sent). */
+  markFailedBeforeSend(id: string, studentId: string, reason: string): Promise<void>;
+  /** Rows started on the IST day of `now`, in every state except failed_before_send. */
+  countSendsToday(studentId: string, now: Date): Promise<number>;
+  // inbox read (Phase 8): the last list, encrypted, one per student
+  putInboxResults(studentId: string, itemsEnc: Buffer, expiresAt: string): Promise<void>;
+  getInboxResults(studentId: string, now: Date): Promise<{ items_enc: Buffer; expires_at: string } | null>;
+  // follow-up proposals (Phase 8): one per sent email, ever
+  /** Idempotent on email_send_id. */
+  scheduleFollowup(studentId: string, emailSendId: string, dueAt: string): Promise<{ id: string; created: boolean }>;
+  /** Scheduled rows past due_at, plus 'checking' rows whose lease lapsed; leased to the caller. `now` is the memory clock; Postgres uses now(). */
+  claimDueFollowups(limit: number, now: Date, leaseSeconds: number): Promise<FollowupRow[]>;
+  /** Back to 'scheduled' at dueAt (quiet hours, waiting for the student, a failed reply check). */
+  rescheduleFollowup(id: string, dueAt: string, reason: string | null): Promise<void>;
+  markFollowupReplied(id: string): Promise<void>;
+  markFollowupProposed(id: string, at: Date): Promise<void>;
+  markFollowupSkipped(id: string, reason: string): Promise<void>;
+  markFollowupDone(id: string): Promise<void>;
+  /** Rows held for the student's next message become due now. */
+  wakeHeldFollowups(studentId: string, now: Date): Promise<number>;
+  /** Proposals with no answer for 48 hours become 'skipped'. */
+  expireFollowupProposals(now: Date): Promise<number>;
+  /** The newest row in one of these states. */
+  latestFollowup(studentId: string, states: FollowupState[]): Promise<FollowupRow | null>;
+  /** Every scheduled, checking or proposed row of the student -> skipped. */
+  skipOpenFollowups(studentId: string, reason: string): Promise<number>;
+  setFollowupsOptedOut(studentId: string, optedOut: boolean): Promise<void>;
+  followupsOptedOut(studentId: string): Promise<boolean>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
 }

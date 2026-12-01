@@ -626,6 +626,18 @@ exports[`tool schemas > every tool schema is a plain object schema > prepare_ema
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > prepare_email_send 1`] = `
+{
+  "description": "Sending email is turned off on this server.",
+  "input_schema": {
+    "additionalProperties": {},
+    "properties": {},
+    "type": "object",
+  },
+  "name": "prepare_email_send",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > prepare_form 1`] = `
 {
   "description": "Fill a form from answers you propose: [{ entryId (from scan_form), value, source }] where source is 'fact:<key>' (a confirmed profile fact, same value), 'student_message' (the student said it in this chat) or 'draft' (your draft of an open-ended question, checked against the profile). The server re-scans and checks everything. Returns missing (it asks the student itself), invalid (fix and retry) or a ready result: normally a prefilled link the student submits. Optional then_update: an update_sheet_range payload { spreadsheetId, sheet, range, values } to mark the tracker after a direct submit.",

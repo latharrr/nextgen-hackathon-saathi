@@ -16,20 +16,23 @@ const ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
 const SCOPE_ALIASES: Record<string, string> = { email: 'https://www.googleapis.com/auth/userinfo.email', profile: 'https://www.googleapis.com/auth/userinfo.profile' };
 const normScope = (s: string) => SCOPE_ALIASES[s] ?? s;
 
-/** Lets Saathi create drafts. Google's own description is "Manage drafts and send emails" (a restricted scope): the
- * allowlist in gmail/client.ts, not the scope, is what keeps Saathi draft-only. */
+/** Lets Saathi create drafts and send them (drafts.send). Google's own description is "Manage drafts and send emails" (a
+ * restricted scope): the allowlist in gmail/client.ts, not the scope, limits what Saathi does, and a send only ever
+ * follows a card Yes. */
 export const GMAIL_COMPOSE = 'https://www.googleapis.com/auth/gmail.compose';
 /** Calendar: "See, create, change, and delete events on Google calendars you own" (https://developers.google.com/workspace/calendar/api/auth).
  * Accepted by events.insert, events.get and events.list. The allowlist in calendar/client.ts keeps Saathi add-only. */
 export const CALENDAR_EVENTS_OWNED = 'https://www.googleapis.com/auth/calendar.events.owned';
 /** Broader calendar scopes Saathi must never ask for. */
 export const FORBIDDEN_CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar', 'https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/calendar.settings.readonly', 'https://www.googleapis.com/auth/calendar.acls'];
-/** Inbox and send scopes Saathi must never ask for. */
-export const FORBIDDEN_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/gmail.send', 'https://mail.google.com/'];
+/** Inbox read (Phase 8, only with GMAIL_INBOX_ENABLED): "View your email messages and settings" (restricted). */
+export const GMAIL_READONLY = 'https://www.googleapis.com/auth/gmail.readonly';
+/** Gmail scopes Saathi must never ask for: gmail.metadata cannot use q; send goes through compose's drafts.send. */
+export const FORBIDDEN_SCOPES = ['https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.metadata', 'https://mail.google.com/'];
 const IDENTITY = ['openid', 'https://www.googleapis.com/auth/userinfo.email'];
 export const hasScope = (t: { scopes: string[] } | null, scope: string) => !!t && t.scopes.includes(scope);
 
-export type GoogleCfg = { clientId: string; clientSecret: string; redirectUri: string; scopes: string[]; key: Buffer; publicBaseUrl: string; connectTtlMinutes: number; connectLinksPerDay?: number };
+export type GoogleCfg = { clientId: string; clientSecret: string; redirectUri: string; scopes: string[]; key: Buffer; publicBaseUrl: string; connectTtlMinutes: number; connectLinksPerDay?: number; gmailSend?: boolean };
 export type GoogleDeps = { cfg: GoogleCfg; db: Store; fetchImpl?: typeof fetch; endpoints?: typeof GOOGLE_ENDPOINTS };
 
 export const newVerifier = () => randomBytes(48).toString('base64url'); // 64 chars, within PKCE's 43-128

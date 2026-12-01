@@ -13,6 +13,8 @@ import { alreadyLine, consentLine, createdLine, GLINES, missingFactLine, notSure
 import { checkEmailDraft, emailsIn, isSingleAddress, resolveRecipient, rowText, toLabel, type TrackerRow } from '../gmail/draftText.js';
 import { draftLink, draftsFolderLink } from '../gmail/links.js';
 import { rawMessage } from '../gmail/mime.js';
+import { exfilProblem } from '../gmail/exfil.js';
+import { readInbox } from '../gmail/inbox.js';
 import { issueConnectToken, linksPerDay } from '../oauth/connectTokens.js';
 import { GMAIL_COMPOSE, hasScope } from '../oauth/google.js';
 import { aadFor, encrypt } from '../oauth/tokenCrypto.js';
@@ -66,37 +68,12 @@ export function gmailDraftTools(d: GmailDraftsDeps): Tool[] {
     const cap = linksPerDay(d.gmail.google.cfg);
     if (!(await ctx.db.bumpDailyCounter(istDay(), 'connect_link', ctx.studentId, cap))) return { ok: false, data: null, error: `link limit reached for today (${cap})` };
     const t = await issueConnectToken(ctx.db, ctx.studentId, d.gmail.google.cfg.connectTtlMinutes);
-    return fixed(consentLine(`${d.gmail.google.cfg.publicBaseUrl}/connect?t=${t}`), { status: 'needs_consent' });
+    return fixed(consentLine(`${d.gmail.google.cfg.publicBaseUrl}/connect?t=${t}`, !!d.gmail.google.cfg.gmailSend), { status: 'needs_consent' });
   };
   const accountEmail = async (ctx: ToolCtx) => (await ctx.db.getOAuthTokens(ctx.studentId, 'google'))?.google_email ?? null;
 
-  /** The tracker row, read this turn as typed values, with dates as IST text (see draftText.rowText). */
-  const readRow = async (ctx: ToolCtx, n: number): Promise<{ row: TrackerRow; emails: string[] } | 'no_tracker' | { error: string }> => {
-    const t = await ctx.db.getSheetByAlias(ctx.studentId, 'tracker');
-    if (!t) return 'no_tracker';
-    if (!d.sheets) return { error: 'google_not_configured' };
-    const meta = await getMeta(d.sheets, ctx.studentId, t.spreadsheet_id, ctx.signal);
-    if (!meta.ok) return { error: `${meta.code}: Saathi can't open the tracker` };
-    const sheet = meta.data.sheets[0]?.title;
-    if (!sheet) return { error: 'the tracker has no sheets' };
-    const v = await getRawValues(d.sheets, ctx.studentId, t.spreadsheet_id, a1(sheet, `A1:Z${d.readMaxRows}`), ctx.signal);
-    if (!v.ok) return { error: `${v.code}: Saathi can't read the tracker` };
-    const first = startRowOf(v.data.range) || 1;
-    const raw = v.data.values[n - first];
-    if (!raw || !raw.some((c) => String(c ?? '').trim())) return { error: `row ${n} of the tracker is empty` };
-    const header = (v.data.values[0] ?? []).map((h) => cleanCell(h, 40));
-    const cells = rowText(raw, header, { tz: meta.data.timeZone ?? 'Asia/Kolkata', now: d.now() });
-    return { row: { n, cells, header }, emails: emailsIn(raw.map((c) => String(c ?? '')).join(' ')) };
-  };
-
-  const jobPages = async (ctx: ToolCtx) => {
-    const out: string[] = [];
-    for (let s = 0; s < ctx.seq; s++) {
-      const rec = await ctx.db.getToolExecution(ctx.jobId, s);
-      if (rec?.ok && rec.tool === 'fetch_page') out.push(String((rec.result as { data?: { content?: unknown } }).data?.content ?? ''));
-    }
-    return out;
-  };
+  const readRow = (ctx: ToolCtx, n: number) => readTrackerRow({ sheets: d.sheets, readMaxRows: d.readMaxRows, now: d.now }, ctx, n);
+  const jobPages = (ctx: ToolCtx) => jobPagesThisTurn(ctx);
 
   const prepare: Tool<{ row?: number; to?: string; purpose: string; subject?: string; body?: string; ask_fact?: string }> = {
     name: 'prepare_email_draft',
@@ -145,7 +122,9 @@ export function gmailDraftTools(d: GmailDraftsDeps): Tool[] {
         };
       }
       const corpus = [...facts.map((f) => `${f.key.replace(/_/g, ' ')} ${f.value}`), ...messages, ...(row ? row.cells : []), ...(await jobPages(ctx))].join('\n');
-      const problems = checkEmailDraft({ subject: i.subject, body: i.body }, corpus, { name, studentWillAttach: messages.some((m) => /\battach/i.test(m)) });
+      // Phase 8: inbox codes and copied inbox text are refused in drafts too
+      const inbox = await readInbox(ctx.db, d.gmail.google.cfg.key, ctx.studentId, d.now());
+      const problems = [checkEmailDraft({ subject: i.subject, body: i.body }, corpus, { name, studentWillAttach: messages.some((m) => /\battach/i.test(m)) }), exfilProblem(i.body, { studentCorpus: corpus, key: d.gmail.google.cfg.key, inboxShingles: inbox?.shingles ?? [] })].filter(Boolean).join('; ') || null;
       if (problems) return { ok: true, data: { status: 'invalid', problems, note: 'Fix these and call prepare_email_draft again with the same row/to.' } };
       const payload: DraftP = { to: rec.r.to, toSource: rec.r.source, subject: i.subject.trim(), body: i.body.trim() };
       if (!fitsCard(payload)) return { ok: true, data: { status: 'invalid', problems: 'too long to show on one WhatsApp card; shorten the body', note: 'Shorten and call again.' } };
@@ -225,6 +204,35 @@ export function gmailDraftTools(d: GmailDraftsDeps): Tool[] {
   };
 
   return [prepare, create] as Tool[];
+}
+
+/** The tracker row, read this turn as typed values, with dates as IST text (see draftText.rowText). Shared with Phase 8 send. */
+export async function readTrackerRow(d: { sheets: SheetsDeps | null; readMaxRows: number; now: () => Date }, ctx: ToolCtx, n: number): Promise<{ row: TrackerRow; emails: string[] } | 'no_tracker' | { error: string }> {
+  const t = await ctx.db.getSheetByAlias(ctx.studentId, 'tracker');
+  if (!t) return 'no_tracker';
+  if (!d.sheets) return { error: 'google_not_configured' };
+  const meta = await getMeta(d.sheets, ctx.studentId, t.spreadsheet_id, ctx.signal);
+  if (!meta.ok) return { error: `${meta.code}: Saathi can't open the tracker` };
+  const sheet = meta.data.sheets[0]?.title;
+  if (!sheet) return { error: 'the tracker has no sheets' };
+  const v = await getRawValues(d.sheets, ctx.studentId, t.spreadsheet_id, a1(sheet, `A1:Z${d.readMaxRows}`), ctx.signal);
+  if (!v.ok) return { error: `${v.code}: Saathi can't read the tracker` };
+  const first = startRowOf(v.data.range) || 1;
+  const raw = v.data.values[n - first];
+  if (!raw || !raw.some((c) => String(c ?? '').trim())) return { error: `row ${n} of the tracker is empty` };
+  const header = (v.data.values[0] ?? []).map((h) => cleanCell(h, 40));
+  const cells = rowText(raw, header, { tz: meta.data.timeZone ?? 'Asia/Kolkata', now: d.now() });
+  return { row: { n, cells, header }, emails: emailsIn(raw.map((c) => String(c ?? '')).join(' ')) };
+}
+
+/** Job pages fetched earlier in this turn (grounding for an email). */
+export async function jobPagesThisTurn(ctx: ToolCtx) {
+  const out: string[] = [];
+  for (let s = 0; s < ctx.seq; s++) {
+    const rec = await ctx.db.getToolExecution(ctx.jobId, s);
+    if (rec?.ok && rec.tool === 'fetch_page') out.push(String((rec.result as { data?: { content?: unknown } }).data?.content ?? ''));
+  }
+  return out;
 }
 
 /** The card shows To, Subject and the whole body; refuse anything WhatsApp would cut. */

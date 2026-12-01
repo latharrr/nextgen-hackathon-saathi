@@ -21,9 +21,10 @@ import { formTools, type FormsDeps } from './tools/formTools.js';
 import { bundleTool } from './approvals/bundle.js';
 import { reminderTools, type RemindersDeps } from './tools/reminders.js';
 import { gmailDraftTools } from './tools/gmailDrafts.js';
+import { gmailSendTools } from './tools/gmailSend.js';
 import { jobSearchTools } from './tools/jobSearch.js';
 import type { GmailDeps } from './gmail/client.js';
-import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE } from './oauth/google.js';
+import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE, GMAIL_READONLY } from './oauth/google.js';
 import { calendarTools } from './tools/calendarEvents.js';
 import type { CalendarDeps } from './calendar/client.js';
 import { ReminderScheduler } from './reminders/scheduler.js';
@@ -46,8 +47,13 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
     db: store,
     cfg: {
       clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!, redirectUri: env.GOOGLE_REDIRECT_URI!,
-      scopes: [...env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), ...(env.GMAIL_DRAFTS_ENABLED ? [GMAIL_COMPOSE] : []), ...(env.CALENDAR_ENABLED ? [CALENDAR_EVENTS_OWNED] : [])], key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
-      connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES, connectLinksPerDay: env.CONNECT_LINKS_PER_DAY,
+      // every scope is tied to its flag: compose for drafts or send, readonly for the inbox, calendar for calendar
+      scopes: [
+        ...env.GOOGLE_SCOPES.split(/\s+/).filter(Boolean), ...(env.GMAIL_DRAFTS_ENABLED || env.GMAIL_SEND_ENABLED ? [GMAIL_COMPOSE] : []),
+        ...(env.CALENDAR_ENABLED ? [CALENDAR_EVENTS_OWNED] : []), ...(env.GMAIL_INBOX_ENABLED ? [GMAIL_READONLY] : []),
+      ],
+      key: parseKey(env.TOKEN_ENC_KEY!), publicBaseUrl: env.PUBLIC_BASE_URL!.replace(/\/$/, ''),
+      connectTtlMinutes: env.CONNECT_LINK_TTL_MINUTES, connectLinksPerDay: env.CONNECT_LINKS_PER_DAY, gmailSend: env.GMAIL_SEND_ENABLED,
     },
   };
 }
@@ -103,9 +109,15 @@ export const remindersDeps = (env: Env, sheets: SheetsDeps | null, now: () => Da
   sheets, leads: env.reminderLeads, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), maxActive: env.REMINDERS_PER_STUDENT_MAX, readMaxRows: env.SHEETS_READ_MAX_ROWS, now,
 });
 
+/** Gmail for tools and the follow-up scheduler. The inbox flag reaches the client's own guard. */
+export const gmailDeps = (env: Env, google: GoogleDeps | null, given?: GmailDeps | null): GmailDeps | null =>
+  given !== undefined ? (given ? { inbox: env.GMAIL_INBOX_ENABLED, ...given } : null) : google ? { google, inbox: env.GMAIL_INBOX_ENABLED } : null;
+export const followupCfg = (env: Env) => ({ enabled: env.FOLLOWUPS_ENABLED, days: env.FOLLOWUP_DAYS, testMinutes: env.FOLLOWUP_DAYS_TEST_MINUTES });
+
 export type Extras = { sheets?: SheetsDeps | null; research?: ResearchDeps; forms?: FormsDeps | null; clock?: () => Date; gmail?: GmailDeps | null; jobsMock?: boolean; calendar?: CalendarDeps | null };
 export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}): Tool[] => {
   const sheets = x.sheets !== undefined ? x.sheets : sheetsDeps(env, google);
+  const gmail = gmailDeps(env, google, x.gmail);
   const tools: Tool[] = [
     ...PHASE1_TOOLS, ...PROFILE_TOOLS, ...googleTools(google),
     ...sheetTools(sheets, sheetsCfg(env)),
@@ -113,8 +125,12 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
     ...formTools(x.forms !== undefined ? x.forms : formsDeps(env, google, sheets)),
     ...reminderTools(remindersDeps(env, sheets, x.clock)),
     ...gmailDraftTools({
-      gmail: x.gmail !== undefined ? x.gmail : google ? { google } : null, enabled: env.GMAIL_DRAFTS_ENABLED, dailyMax: env.GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX,
+      gmail, enabled: env.GMAIL_DRAFTS_ENABLED, dailyMax: env.GMAIL_DRAFTS_PER_STUDENT_DAILY_MAX,
       now: x.clock ?? (() => new Date()), sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS,
+    }),
+    ...gmailSendTools({
+      gmail, enabled: env.GMAIL_SEND_ENABLED, dailyMax: env.GMAIL_SENDS_PER_STUDENT_DAILY_MAX, now: x.clock ?? (() => new Date()), sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS,
+      followups: followupCfg(env),
     }),
     ...calendarTools({
       cal: x.calendar !== undefined ? x.calendar : google ? { google, listEnabled: env.CALENDAR_LIST_ENABLED } : null, enabled: env.CALENDAR_ENABLED,

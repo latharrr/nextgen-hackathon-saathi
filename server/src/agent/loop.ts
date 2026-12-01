@@ -11,7 +11,7 @@ import { IMAGE_RULES, IMAGE_TURN_TOOLS, imageContextBlock, imagePart, readImageC
 
 export type LoopDeps = { store: Store; router: ModelRouter; dispatcher: Dispatcher; maxToolCalls: number; historyMessages: number; maxInputTokens: number; mediaKey?: Buffer | null; now?: () => Date };
 export type EditContext = { approvalId: string; canonical: CanonicalPayload; text: string };
-export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null; fromVoice?: boolean };
+export type TurnCtx = { studentId: string; studentName: string | null; jobId: number; waMessageId: string; signal: AbortSignal; edit?: EditContext | null; image?: TurnImage | null; fromVoice?: boolean; followup?: boolean };
 /** held: a voice turn wanted a non-read tool; the worker asks the student to confirm the transcript first. */
 export type TurnOut = { text: string; modelUsed: string; cards: string[]; held?: boolean };
 
@@ -23,7 +23,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   ]);
   const now = d.now?.() ?? new Date();
   const lastImage = ctx.image ? null : await readImageContext(d.store, d.mediaKey ?? null, ctx.studentId, now).catch(() => null);
-  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null, jobSearch: !!d.dispatcher.get('search_jobs') }) + (ctx.image ? IMAGE_RULES : lastImage ? imageContextBlock(lastImage) : '');
+  const system = buildSystemPrompt({ name: ctx.studentName, facts, tasks, nowIST: nowIST().ist, edit: ctx.edit ?? null, jobSearch: !!d.dispatcher.get('search_jobs'), gmailSend: !!d.dispatcher.get('send_email'), inbox: !!d.dispatcher.get('read_email'), followup: !!ctx.followup }) + (ctx.image ? IMAGE_RULES : lastImage ? imageContextBlock(lastImage) : '');
   const turns: Turn[] = buildTurns(history, userText, d.maxInputTokens, estimateTokens(system) + (ctx.image ? 1600 : 0));
   if (ctx.image) turns[turns.length - 1]!.parts.unshift(imagePart(ctx.image));
   // Image turns: no tools unless the student's own caption asks for something; never request_approval or a commit tool.

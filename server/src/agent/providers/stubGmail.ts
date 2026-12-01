@@ -53,3 +53,55 @@ export function stubGmail(turns: Turn[], system: string): Out {
   }
   return { text: out.ok ? `MOCK: draft ${out.data?.status}: ${out.data?.problems ?? ''}` : 'MOCK: the draft could not be prepared.' };
 }
+
+// ---- Phase 8 (send, inbox, follow-ups). MOCK triggers for tests and the simulator.
+const SEND_ROW = /^send email row (\d+)$/i;
+const SEND_TO = /^send email to (.+?):\s*(.+)$/i;
+const SEND_DRAFT = /^send draft (\d+)$/i;
+const REPLY = /^(?:reply to email|email the sender of)\s+(\d)$/i;
+const SEND_AGAIN = /^send again$/i;
+
+type SendCmd = { row?: number; to?: string; draft?: number; email?: number; purpose?: string };
+function sendCommand(turns: Turn[]): SendCmd | null {
+  let again = false;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i]!.role !== 'user') continue;
+    const s = texts(turns[i]!).trim();
+    if (!s) continue;
+    let m = SEND_ROW.exec(s);
+    if (m) return { row: Number(m[1]), purpose: 'application' };
+    m = SEND_TO.exec(s);
+    if (m) return { to: m[1]!, purpose: m[2]!.trim() };
+    m = SEND_DRAFT.exec(s);
+    if (m) return { draft: Number(m[1]) };
+    m = REPLY.exec(s);
+    if (m) return again ? null : { email: Number(m[1]), purpose: 'reply' };
+    if (SEND_AGAIN.test(s) && !again) {
+      again = true; // the newest earlier send command, repeated as is
+      continue;
+    }
+    if (!again) return null;
+  }
+  return null;
+}
+
+/** Follow-up body: short, from the confirmed facts only. */
+export const followupBody = (name: string) => `Hi,\n\nI'm following up on my earlier email about the role. I'm still very interested and would be glad to share anything else that helps.\n\nCould you let me know if there is any update, or a good time for a short call?\n\nThanks,\n${name}`;
+
+export function stubSend(turns: Turn[], system: string): Out {
+  const last = turns[turns.length - 1]!;
+  const results = last.role === 'user' ? last.parts.filter((p) => p.type === 'tool_result') : [];
+  const followup = system.includes('<followup_request');
+  const cmd: SendCmd | null = followup ? {} : sendCommand(turns);
+  if (!cmd) return null;
+  const base = followup ? { followup: true } : cmd;
+  const prep = results.find((p) => p.name === 'prepare_email_send');
+  if (!prep) return results.length ? null : { calls: [{ name: 'prepare_email_send', input: base }] };
+  const out = (prep as { output: { ok: boolean; error?: string; data?: { status?: string; name?: string; row?: string | null; problems?: string } } }).output;
+  if (out.ok && out.data?.status === 'needs_text') {
+    if (followup) return { calls: [{ name: 'prepare_email_send', input: { followup: true, body: followupBody(out.data.name ?? '') } }] };
+    const dr = draftFromFacts(system, out.data.name ?? '', out.data.row ?? null, cmd.purpose ?? 'application');
+    return { calls: [{ name: 'prepare_email_send', input: { ...cmd, ...dr } }] };
+  }
+  return { text: out.ok ? `MOCK: send ${out.data?.status}: ${out.data?.problems ?? ''}` : `MOCK: the email could not be prepared (${String(out.error ?? '').split(':')[0]}).` };
+}

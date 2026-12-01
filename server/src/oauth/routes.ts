@@ -52,7 +52,7 @@ export async function oauthRoutes(app: FastifyInstance, o: { google: GoogleDeps;
       // drafts were asked for but the student unticked Gmail: say so again, with a fresh link (Sheets and Forms still work)
       if (r.ok && d.cfg.scopes.includes(GMAIL_COMPOSE) && !r.scopes.includes(GMAIL_COMPOSE)) {
         const t = await issueConnectToken(d.db, row.student_id, d.cfg.connectTtlMinutes);
-        await notify(row.student_id, consentLine(`${d.cfg.publicBaseUrl}/connect?t=${t}`));
+        await notify(row.student_id, consentLine(`${d.cfg.publicBaseUrl}/connect?t=${t}`, !!d.cfg.gmailSend));
       }
       if (r.ok && d.cfg.scopes.includes(CALENDAR_EVENTS_OWNED) && !r.scopes.includes(CALENDAR_EVENTS_OWNED)) {
         const t = await issueConnectToken(d.db, row.student_id, d.cfg.connectTtlMinutes);
