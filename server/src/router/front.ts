@@ -1,19 +1,20 @@
 import type { InboundEvent } from '../whatsapp/parse.js';
 import type { AgentDef, FrontOut, FrontStore, RouterTransport } from './types.js';
 
-const GREETING = /^\s*(hi+|hello+|hey+|hola|namaste|start|menu|agents?|switch|change agent)[\s.!?]*$/i;
+/** Once an agent is chosen, only this command reopens the menu; greetings go to the agent. */
+const SWITCH = /^\s*\/switch\s*$/i;
 export const ROW_PREFIX = 'agent:';
 
 export type FrontResult = FrontOut & { background: Promise<void> };
 export type FrontDeps = { agents: AgentDef[]; store: FrontStore; tx: RouterTransport; log?: { warn(o: object, m: string): void } };
 
-export const MENU_BODY = 'Which agent do you want to talk to? Tap the button and pick one. Type "menu" any time to switch.';
-const FAIL = 'Sorry, something went wrong on my side. Please type "menu" and try again.';
+export const MENU_BODY = 'Which agent do you want to talk to? Tap the button and pick one. Type /switch any time to change agent.';
+const FAIL = 'Sorry, something went wrong on my side. Please type /switch and try again.';
 
 /**
  * Front desk for one WhatsApp number. Decides, per message, whether it is a menu action, a message for an agent that
  * replies through this router, or a message for the existing Saathi pipeline (returned in `passthrough`).
- * Never throws: on any internal failure the user is told to type "menu" and nothing is half-routed.
+ * Never throws: on any internal failure the user is told to type /switch and nothing is half-routed.
  */
 export class FrontDesk {
   constructor(private d: FrontDeps) {}
@@ -31,6 +32,7 @@ export class FrontDesk {
    */
   async route(events: InboundEvent[]): Promise<FrontResult> {
     const passthrough: InboundEvent[] = [];
+    const forward: InboundEvent[] = [];
     const jobs: Promise<void>[] = [];
     for (const ev of events) {
       try {
@@ -40,6 +42,10 @@ export class FrontDesk {
           passthrough.push(ev); // not marked: if the queue write fails, Meta's retry must get through
           continue;
         }
+        if (r === 'fwd') {
+          forward.push(ev); // not marked: the forwarded service dedupes by message id itself
+          continue;
+        }
         await this.d.store.markSeen(ev.waMessageId); // before any slow work, so a retry cannot answer twice
         if (typeof r === 'function') jobs.push(r().catch((e) => this.fail(ev, e)));
       } catch (e) {
@@ -47,7 +53,7 @@ export class FrontDesk {
         await this.d.store.markSeen(ev.waMessageId).catch(() => {});
       }
     }
-    return { passthrough, background: Promise.all(jobs).then(() => undefined) };
+    return { passthrough, forward, background: Promise.all(jobs).then(() => undefined) };
   }
 
   private async fail(ev: InboundEvent, e: unknown) {
@@ -56,7 +62,7 @@ export class FrontDesk {
   }
 
   /** 'pass' = hand the event to the Saathi pipeline unchanged; 'done' = answered here; a function = answer later. */
-  private async one(ev: InboundEvent): Promise<'pass' | 'done' | (() => Promise<void>)> {
+  private async one(ev: InboundEvent): Promise<'pass' | 'fwd' | 'done' | (() => Promise<void>)> {
     const phone = ev.from;
     if (ev.kind === 'ignored') return 'done';
 
@@ -68,15 +74,15 @@ export class FrontDesk {
         return 'done';
       }
       await this.d.store.setChoice(phone, a.id);
-      await this.d.tx.sendText(phone, `You are now talking to ${a.title}. Type "menu" to switch.`);
+      await this.d.tx.sendText(phone, `You are now talking to ${a.title}. Type /switch to change agent.`);
       return 'done';
     }
 
     const choice = this.agent(await this.d.store.getChoice(phone));
     const text = ev.kind === 'text' ? (ev.text ?? '') : '';
 
-    // 2. menu words are handled here first, so switching never reaches an agent
-    if (ev.kind === 'text' && GREETING.test(text)) {
+    // 2. the /switch command is handled here first, so switching never reaches an agent
+    if (ev.kind === 'text' && SWITCH.test(text)) {
       await this.menu(phone);
       return 'done';
     }
@@ -87,6 +93,7 @@ export class FrontDesk {
     }
     // 4. Saathi: the existing pipeline, byte for byte
     if (choice.mode === 'passthrough') return 'pass';
+    if (choice.mode === 'forward') return 'fwd';
 
     // 5. an agent that replies through the router
     if (ev.kind !== 'text' || !text.trim()) {

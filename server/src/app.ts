@@ -39,7 +39,7 @@ import { PROFILE_TOOLS } from './tools/phase2.js';
 import { Dispatcher, type Tool } from './tools/registry.js';
 import { LiveSender, MockSender, type WhatsAppSender } from './whatsapp/send.js';
 import { webhookRoutes } from './whatsapp/webhook.js';
-import { makeFront } from './router/wire.js';
+import { makeFront, makeForwarder } from './router/wire.js';
 import { loadImage } from './vision/describeImage.js';
 import { loadVoice } from './voice/transcribe.js';
 import { fakeProvider, sarvamProvider, type SttProvider } from './voice/stt.js';
@@ -87,7 +87,7 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
 export function buildHttp(env: Env, store: Store, log: Log, google: GoogleDeps | null = makeGoogle(env, store), lpu: LpuKit | null = makeLpu(env, store, log)) {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 }); // no request logging: never log webhook headers/bodies or OAuth query strings
   app.get('/healthz', async () => ({ ok: true }));
-  app.register(webhookRoutes, { store, log, appSecret: env.WA_APP_SECRET, verifyToken: env.WA_VERIFY_TOKEN, phoneId: env.WA_PHONE_ID, front: env.ROUTER_ENABLED ? makeFront(env, log) : undefined });
+  app.register(webhookRoutes, { store, log, appSecret: env.WA_APP_SECRET, verifyToken: env.WA_VERIFY_TOKEN, phoneId: env.WA_PHONE_ID, front: env.ROUTER_ENABLED ? makeFront(env, log) : undefined, forward: env.ROUTER_ENABLED ? makeForwarder(env) : undefined });
   if (google) app.register(oauthRoutes, { google, log }); // absent -> /api/oauth/* is a 404
   const link = lpuLink(env);
   if (lpu && link) app.register(lpuLiveRoutes, { db: store, source: lpu.source, runner: lpu.runner, forAll: env.LPU_LIVE_ENABLED_FOR_ALL, publicBaseUrl: link.publicBaseUrl, ttlMinutes: link.ttlMinutes, log }); // not configured -> 404

@@ -42,6 +42,8 @@ const schema = z
     ROUTER_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     ROUTER_STATE_FILE: z.string().default('data/router-state.json'),
     OVEN_ANTHROPIC_MODEL: opt,
+    /** Local URL of the receptionist service's Meta webhook; unset = the menu entry shows a fixed line. */
+    RECEPTIONIST_FORWARD_URL: opt,
     LLM_TIMEOUT_MS: int(30000),
     LLM_MAX_OUTPUT_TOKENS: int(1024),
     LLM_MAX_INPUT_TOKENS: int(24000),

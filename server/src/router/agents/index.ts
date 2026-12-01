@@ -24,10 +24,16 @@ export function ovenAgent(llm: Provider | null): AgentDef {
   };
 }
 
-/** Lathar Labs receptionist: lives on its own number and its own service. Not wired to this router yet. */
-export const receptionistAgent: AgentDef = {
-  id: 'receptionist', title: 'Lathar Labs', description: 'Lathar Labs AI receptionist', mode: 'reply',
-  async handle() {
-    return 'The Lathar Labs receptionist answers on its own WhatsApp number for now. Type "menu" to pick another agent.';
-  },
-};
+/**
+ * Lathar Labs receptionist: its own service (labsdash + wa-relay) on this same number. With a forward URL, Meta's original
+ * webhook for this user's messages goes to it untouched and it answers by itself. Without one, a fixed line.
+ */
+export function receptionistAgentDef(forwardUrl?: string): AgentDef {
+  return {
+    id: 'receptionist', title: 'Lathar Labs', description: 'Lathar Labs AI receptionist', mode: forwardUrl ? 'forward' : 'reply',
+    async handle() {
+      return 'The Lathar Labs receptionist is being connected to this menu. Type /switch to pick another agent.';
+    },
+  };
+}
+export const receptionistAgent = receptionistAgentDef();

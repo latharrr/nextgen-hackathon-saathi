@@ -26,7 +26,7 @@ describe('front desk', () => {
   it('shows the menu on hi and on menu, and to a user with no choice', async () => {
     const { front, tx } = setup();
     expect((await front.route([text(P1, 'hi')])).passthrough).toEqual([]);
-    expect((await front.route([text(P1, 'Menu!')])).passthrough).toEqual([]);
+    expect((await front.route([text(P1, '/Switch')])).passthrough).toEqual([]);
     expect((await front.route([text(P1, 'what is my gpa')])).passthrough).toEqual([]);
     expect(tx.sent.filter((s) => s.kind === 'list')).toHaveLength(3);
     expect(tx.sent[0]!.rows!.map((r) => r.id)).toEqual(['agent:saathi', 'agent:receptionist', 'agent:oven']);
@@ -40,10 +40,23 @@ describe('front desk', () => {
     // another user is unaffected
     expect((await front.route([text(P2, 'remind me at 5')])).passthrough).toEqual([]);
   });
+  it('after a choice, hi/hey/hello/menu go to the chosen agent; only /switch opens the menu', async () => {
+    const { front, tx } = setup('hey from oven');
+    await front.route([tap(P1, 'agent:oven')]);
+    for (const w of ['hi', 'Hey!', 'hello', 'menu']) {
+      const n = tx.sent.length;
+      await (await front.route([text(P1, w)])).background;
+      expect(tx.sent.slice(n).map((x) => x.kind)).not.toContain('list');
+      expect(tx.sent.at(-1)!.body).toBe('*Oven Express:* hey from oven');
+    }
+    await front.route([tap(P1, 'agent:saathi')]);
+    const e = text(P1, 'hi');
+    expect((await front.route([e])).passthrough).toEqual([e]);
+  });
   it('menu always wins over the active agent, and switching works', async () => {
     const { front, tx } = setup('hello from oven');
     await front.route([tap(P1, 'agent:saathi')]);
-    expect((await front.route([text(P1, 'menu')])).passthrough).toEqual([]);
+    expect((await front.route([text(P1, '/switch')])).passthrough).toEqual([]);
     await front.route([tap(P1, 'agent:oven')]);
     await (await front.route([text(P1, 'what is on the menu today')])).background;
     expect(tx.sent.at(-1)!.body).toBe('*Oven Express:* hello from oven');
@@ -88,7 +101,7 @@ describe('front desk', () => {
     const r = await bad.route([text(P1, 'x y')]);
     await r.background;
     expect(r.passthrough).toEqual([]);
-    expect(tx.sent.at(-1)!.body).toContain('type "menu"');
+    expect(tx.sent.at(-1)!.body).toContain('type /switch');
     void front;
   });
   it('the state file holds no phone numbers', async () => {
@@ -113,7 +126,7 @@ describe('webhook with the front desk on', () => {
     expect(h.store.jobs).toHaveLength(0);
     expect((await post(h.http, textPayload(STUDENT, 'what is due today'))).statusCode).toBe(200);
     expect(h.store.jobs).toHaveLength(1);
-    expect((await post(h.http, textPayload(STUDENT, 'menu'))).statusCode).toBe(200);
+    expect((await post(h.http, textPayload(STUDENT, '/switch'))).statusCode).toBe(200);
     await post(h.http, buttonPayload(STUDENT, 'agent:oven'));
     expect((await post(h.http, textPayload(STUDENT, 'is it open'))).statusCode).toBe(200);
     expect(h.store.jobs).toHaveLength(1);

@@ -6,7 +6,7 @@ export interface AgentDef {
   title: string; // list row title, max 24 chars, also the reply prefix
   description: string; // list row description, max 72 chars
   /** 'passthrough': the existing Saathi pipeline handles the message. 'reply': handle() returns the reply text. */
-  mode: 'passthrough' | 'reply';
+  mode: 'passthrough' | 'reply' | 'forward';
   handle?(ctx: AgentCtx): Promise<string>;
 }
 export type AgentCtx = {
@@ -35,4 +35,5 @@ export type RouterTransport = {
   sendList(to: string, body: string, button: string, rows: { id: string; title: string; description: string }[]): Promise<boolean>;
 };
 
-export type FrontOut = { passthrough: InboundEvent[] };
+/** forward: events for an agent that runs as its own service and gets Meta's original webhook (see forward.ts). */
+export type FrontOut = { passthrough: InboundEvent[]; forward: InboundEvent[] };
