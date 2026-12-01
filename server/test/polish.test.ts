@@ -11,7 +11,7 @@ import { cancelledLine } from '../src/reminders/copy.js';
 import { harness, post, STUDENT, textPayload } from './helpers.js';
 import { sendSetup } from './gmail_helpers.js';
 
-const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : f.endsWith('.ts') ? [join(dir, f)] : []));
+const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));
 
 describe('no unprompted check-ins', () => {
   it('only these paths queue a message: replies (worker), OAuth results, reminders the student set, follow-up proposals', () => {
@@ -135,5 +135,34 @@ describe('connect done page', () => {
     expect(src).toContain('You can close this page and go back to WhatsApp.'); // the existing text stays
     expect(src).toContain('Go back to WhatsApp and ask Saathi to "connect google" again.');
     expect(src).not.toMatch(/wa\.me\/919999602901[?&#]/); // nothing appended to the link
+  });
+});
+
+describe('public website', () => {
+  const web = (p: string) => readFileSync(join('..', 'web', p), 'utf8');
+  it('the page title is "Saathi" with the description', () => {
+    expect(web('app/layout.tsx')).toContain("export const metadata = { title: 'Saathi', description: 'Your college errands, on WhatsApp.' };");
+  });
+  it('the homepage says what Saathi does and links to WhatsApp; no stats, no student data', () => {
+    const src = web('app/page.tsx');
+    expect(src).toContain("const WHATSAPP = 'https://wa.me/919999602901';");
+    expect(src).toMatch(/<a\s[^>]*href=\{WHATSAPP\}[\s\S]*?>\s*Open WhatsApp\s*<\/a>/);
+    expect(src).toContain('One WhatsApp chat that researches jobs, updates sheets, fills forms and drafts and sends your emails, only after your approval, with proof.');
+    expect(src).toContain('Built for college students.');
+    expect(src).not.toMatch(/\d+\s*(?:students|users|emails|forms)|searchParams|fetch\(/);
+  });
+  it('/log is gone and nothing links to it', () => {
+    expect(() => statSync(join('..', 'web', 'app', 'log'))).toThrow();
+    const appFiles = files(join('..', 'web', 'app'));
+    for (const f of appFiles) expect(readFileSync(f, 'utf8'), f).not.toMatch(/["'`]\/log\b/);
+  });
+  it('web/ contains no "MOCK" string (source and config; node_modules and the build cache excluded)', () => {
+    const all = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
+      const p = join(dir, f);
+      if (f === 'node_modules' || f === '.next') return [];
+      return statSync(p).isDirectory() ? all(p) : [p];
+    });
+    const hits = all(join('..', 'web')).filter((f) => /\.(tsx?|jsx?|json|mjs|cjs|css|md|html)$/.test(f) && readFileSync(f, 'utf8').includes('MOCK'));
+    expect(hits).toEqual([]);
   });
 });
