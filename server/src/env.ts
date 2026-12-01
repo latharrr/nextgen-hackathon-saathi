@@ -41,8 +41,7 @@ const schema = z
     /** Front desk: one WhatsApp number, a menu of agents (Saathi, receptionist, Oven Express). Off = Saathi behaves exactly as before. */
     ROUTER_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     ROUTER_STATE_FILE: z.string().default('data/router-state.json'),
-    OVEN_COARENA_API_KEY: opt,
-    OVEN_COARENA_MODEL: opt,
+    OVEN_ANTHROPIC_MODEL: opt,
     LLM_TIMEOUT_MS: int(30000),
     LLM_MAX_OUTPUT_TOKENS: int(1024),
     LLM_MAX_INPUT_TOKENS: int(24000),
@@ -264,6 +263,6 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
 
 /** Literal secret values, so redactText() can scrub them from free text. */
 export const secretValues = (e: Env) =>
-  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.OVEN_COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER, e.GOOGLE_CLIENT_SECRET, e.TOKEN_ENC_KEY, e.SARVAM_API_KEY, e.POMERADO_API_KEY, e.LPU_LIVE_ENC_KEY].filter(
+  [e.WA_TOKEN, e.WA_APP_SECRET, e.WA_VERIFY_TOKEN, e.ANTHROPIC_API_KEY, e.COARENA_API_KEY, e.SUPABASE_SERVICE_KEY, e.SIGNUP_CODE_PEPPER, e.PHONE_HASH_PEPPER, e.GOOGLE_CLIENT_SECRET, e.TOKEN_ENC_KEY, e.SARVAM_API_KEY, e.POMERADO_API_KEY, e.LPU_LIVE_ENC_KEY].filter(
     (v): v is string => !!v && v.length >= 8,
   );
