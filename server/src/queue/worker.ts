@@ -14,9 +14,13 @@ import { parseButtonId, typedDecision } from '../approvals/inbound.js';
 import type { Decision } from '../db/store.js';
 import { DEFAULT_IMAGE_QUESTION, type TurnImage } from '../vision/describeImage.js';
 import { MEDIA_LINES, voiceHeard } from '../media/copy.js';
+import { PROPOSAL_PREFIX, SLINES } from '../gmail/copy.js';
 import type { VoiceOut } from '../voice/transcribe.js';
 
 export const FAILURE_CHUNK = 9999;
+const NO_FOLLOWUP = /^\s*no follow-?up[.!]?\s*$/i;
+const STOP_FOLLOWUPS = /^\s*(?:stop|no more) follow-?ups[.!]?\s*$/i;
+const YES_NO = /^\s*(yes|no)[.!]?\s*$/i;
 const ACK = /^\s*(ok|okay|okk|k|cool|fine|alright|thanks|thank you|thanks a lot|thx|ty|ok thanks|okay thanks|ok thank you)[.!]*\s*$/i;
 const RETRY_DELAYS = [5, 30, 120];
 export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
@@ -33,7 +37,7 @@ export type VoiceDeps = {
   /** Consumes any pending transcript; returns it only for a fresh yes answering the confirm line. */
   confirm(studentId: string, typed: string, lastOut: string | null): Promise<string | null>;
 };
-export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null };
+export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null; followups?: boolean };
 type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
@@ -123,6 +127,8 @@ export class Worker {
         at: ev.waTimestamp,
       });
 
+      // a follow-up proposal held for the student's next message (outside the 24-hour window) is due now
+      if (this.deps.followups) await this.store.wakeHeldFollowups(studentId, new Date());
       const ageMin = (Date.now() - Date.parse(ev.waTimestamp)) / 60_000;
       if (ageMin > this.cfg.MAX_INBOUND_AGE_MINUTES || ev.kind === 'ignored') return void (await this.finish(job, 'done', null));
 
@@ -174,8 +180,39 @@ export class Worker {
       return b ? press(b.approvalId, b.hash12, b.choice) : fixed(LINES.alreadyHandled);
     }
 
+    // follow-ups (deterministic, no model): "no follow-up", "stop follow-ups", and yes / no right after a proposal
+    let followupYes = false;
+    if (ev.kind === 'text' && !fromTranscript && this.deps.followups) {
+      const text = ev.text ?? '';
+      if (STOP_FOLLOWUPS.test(text)) {
+        this.typing(job, ev.waMessageId);
+        await this.store.setFollowupsOptedOut(student.id, true);
+        await this.store.skipOpenFollowups(student.id, 'stopped_by_student');
+        return fixed(SLINES.followupsStopped);
+      }
+      if (NO_FOLLOWUP.test(text)) {
+        this.typing(job, ev.waMessageId);
+        const open = await this.store.latestFollowup(student.id, ['scheduled', 'checking', 'proposed']);
+        if (!open) return fixed(SLINES.noFollowupOpen);
+        await this.store.markFollowupSkipped(open.id, 'student_said_no_follow_up');
+        return fixed(SLINES.followupSkipped);
+      }
+      const yn = YES_NO.exec(text);
+      if (yn) {
+        // the same rule as the voice yes: only when Saathi's last message was that proposal
+        const lastOut = (await this.store.recentMessages(student.id, ev.waMessageId, 6)).filter((m) => m.direction === 'out').at(-1)?.body ?? null;
+        const proposed = lastOut?.startsWith(PROPOSAL_PREFIX) ? await this.store.latestFollowup(student.id, ['proposed']) : null;
+        if (proposed && yn[1]!.toLowerCase() === 'no') {
+          this.typing(job, ev.waMessageId);
+          await this.store.markFollowupSkipped(proposed.id, 'student_said_no');
+          return fixed(SLINES.followupSkipped);
+        }
+        if (proposed) followupYes = true; // a normal turn that drafts the follow-up card (below, after the daily cap)
+      }
+    }
+
     let edit: EditContext | null = null;
-    if (ev.kind === 'text' && !fromTranscript) {
+    if (ev.kind === 'text' && !fromTranscript && !followupYes) {
       const text = ev.text ?? '';
       await this.store.lapseStaleEdits();
       const captured = await this.store.captureEdit(student.id, text, ev.waMessageId);
@@ -234,7 +271,7 @@ export class Worker {
       if (!got.ok) return fixed(got.text);
       image = { ...got.image, captioned: !!ev.text };
     }
-    const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image };
+    const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image, followup: followupYes };
     return this.deps.runTurn(ctx, fromTranscript ?? (ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? ''));
   }
 

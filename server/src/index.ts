@@ -50,6 +50,11 @@ async function main() {
     rt.scheduler.start();
     log.info({ pollSeconds: env.REMINDER_POLL_SECONDS, quiet: env.REMINDER_QUIET_HOURS }, 'reminder scheduler started');
   } else log.info('reminder scheduler off (REMINDERS_ENABLED=false)');
+  if (env.FOLLOWUPS_ENABLED) {
+    rt.followups.start();
+    log.info({ days: env.FOLLOWUP_DAYS }, 'follow-up proposals on (proposed only, never sent without a Yes)');
+  }
+  if (env.FOLLOWUP_DAYS_TEST_MINUTES) log.warn({ minutes: env.FOLLOWUP_DAYS_TEST_MINUTES }, '!!! FOLLOWUP_DAYS_TEST_MINUTES is set: follow-ups are proposed after MINUTES, not days (phone tests only) !!!');
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
@@ -58,6 +63,7 @@ async function main() {
     log.info({ signal }, 'shutting down');
     await http.close().catch(() => {});
     await rt.scheduler.stop();
+    await rt.followups.stop();
     await rt.worker.stop(12_000);
     await rt.outbox.stop();
     process.exit(0);

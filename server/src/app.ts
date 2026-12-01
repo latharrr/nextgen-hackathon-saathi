@@ -29,6 +29,7 @@ import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE, GMAIL_READONLY } from './oauth/go
 import { calendarTools } from './tools/calendarEvents.js';
 import type { CalendarDeps } from './calendar/client.js';
 import { ReminderScheduler } from './reminders/scheduler.js';
+import { FollowupScheduler } from './gmail/followups.js';
 import { parseQuiet } from './reminders/schedule.js';
 import { PHASE1_TOOLS } from './tools/phase1.js';
 import { PROFILE_TOOLS } from './tools/phase2.js';
@@ -151,7 +152,7 @@ export function buildRuntime(
   env: Env,
   store: Store,
   log: Log,
-  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date; mediaFetch?: typeof fetch; stt?: SttProvider } = {},
+  o: { sender?: WhatsAppSender; providers?: { primary: Provider; fallback: Provider | null }; tools?: Tool[]; google?: GoogleDeps | null; typing?: boolean; clock?: () => Date; mediaFetch?: typeof fetch; stt?: SttProvider; gmail?: GmailDeps | null } = {},
 ) {
   const providers = o.providers ?? makeProviders(env);
   const sender = o.sender ?? makeSender(env, store);
@@ -173,9 +174,11 @@ export function buildRuntime(
     hold: (studentId, text, language) => holdTranscript(store, mediaKey, studentId, text, language, now()),
     confirm: (studentId, typed, lastOut) => takeIfConfirmed(store, mediaKey, studentId, typed, lastOut, now()),
   } : null;
-  const worker = new Worker(store, env, { image, voice, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
+  const worker = new Worker(store, env, { image, voice, followups: env.FOLLOWUPS_ENABLED, runTurn: (ctx, text) => runTurn(loopDeps, ctx, text), decide: (p) => applyDecision({ store, dispatcher, log }, p), typing: (o.typing ?? typingEnabled(env)) ? (id) => sender.markReadAndTyping(id) : undefined }, log);
   const outbox = new OutboxSender(store, sender, log);
   // built always, started only by index.ts when REMINDERS_ENABLED=true
   const scheduler = new ReminderScheduler(store, { pollSeconds: env.REMINDER_POLL_SECONDS, dailyCap: env.REMINDER_DAILY_SEND_CAP, templateName: env.REMINDER_TEMPLATE_NAME ?? null, now: o.clock ?? (() => new Date()) }, log);
-  return { worker, outbox, sender, router, dispatcher, providers, scheduler };
+  // built always, started only by index.ts when FOLLOWUPS_ENABLED=true. It never drafts or sends an email.
+  const followups = new FollowupScheduler(store, gmailDeps(env, google, o.gmail), { pollSeconds: env.REMINDER_POLL_SECONDS, proposalsDailyMax: env.FOLLOWUP_PROPOSALS_PER_STUDENT_DAILY_MAX, templateName: env.REMINDER_TEMPLATE_NAME ?? null, quiet: parseQuiet(env.REMINDER_QUIET_HOURS), now: o.clock ?? (() => new Date()) }, log);
+  return { worker, outbox, sender, router, dispatcher, providers, scheduler, followups };
 }

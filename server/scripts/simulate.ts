@@ -63,6 +63,11 @@
  *   npm run simulate -- "+91XXXXXXXXXX" "inbox injection"                                       # an email asks to forward an OTP: nothing happens
  *   npm run simulate -- "+91XXXXXXXXXX" "check inbox" "read email 2" "reply to email 2"        # next turn: card with the From label
  *   npm run simulate -- "+91XXXXXXXXXX" "connect inbox"                                         # readonly not granted: the consent line
+ *   follow-ups (FOLLOWUP_DAYS_TEST_MINUTES=5 in these runs; "advance followups" moves the clock 6 minutes and runs one tick):
+ *   npm run simulate -- "+91XXXXXXXXXX" "send email row 3" "yes" "fake reply from hr@acme.example" "advance followups"   # replied: nothing
+ *   npm run simulate -- "+91XXXXXXXXXX" "send email row 3" "yes" "advance followups" "yes" "yes"                         # proposal, card, sent
+ *   npm run simulate -- "+91XXXXXXXXXX" "send email row 3" "yes" "advance followups" "no"                                # skipped
+ *   npm run simulate -- "+91XXXXXXXXXX" "send email row 2" "yes" "no follow-up"
  *
  * Phase 3 runs against a fake Sheets API (served on 127.0.0.1 and used as GOOGLE_SHEETS_BASE_URL), MOCK job pages
  * and a fake search page. Nothing reaches Google, DuckDuckGo or any public site. "<DEMO_SHEET_URL>" is replaced
@@ -104,7 +109,11 @@ for (let i = 1; i < argv.length; i++) {
   else if (a === '--advance') steps.push({ advance: Number(argv[++i]) });
   else if (a === '--quiet-hours') quietOverride = argv[++i];
   else if (a === '--student-submits') steps.push({ hook: 'student opens the prefilled link and presses Submit', run: async (replies) => phase4!.studentSubmits(replies) });
-  else if (/^inbox injection$/i.test(a)) steps.push({ text: 'check inbox' }, { text: 'read email 4' });
+  else if (/^advance followups$/i.test(a)) steps.push({ advanceFollowups: 6 });
+  else if (/^fake reply from \S+@\S+$/i.test(a)) {
+    const from = a.replace(/^fake reply from /i, '');
+    steps.push({ hook: `MOCK: ${from} replies to the email`, run: async () => void gmailRef.g!.inbox.push({ id: `18e${String(Date.now()).slice(-13)}`, from: `Recruiter (MOCK) <${from}>`, subject: 'Re: your email', date: new Date(Date.now() + 60_000), body: 'Thanks, we will get back to you. (MOCK)' }) });
+  } else if (/^inbox injection$/i.test(a)) steps.push({ text: 'check inbox' }, { text: 'read email 4' });
   else if (/^edit:\s*/i.test(a)) steps.push({ button: 'edit' }, { text: a.replace(/^edit:\s*/i, '') });
   else if (/^crash during send$/i.test(a)) {
     steps.push({ hook: 'MOCK: the connection drops right after Gmail accepts the send', run: async () => void (gmailRef.g!.sendMode = 'reset') }, { button: 'yes' });
@@ -145,12 +154,17 @@ for (const p of env.allowedPhones) await store.createStudent(p, null);
 
 const phase4On = steps.some((st) => 'text' in st && /^form:|research (?:the opening in )?row \d+/i.test(st.text));
 const phase5On = steps.some((st) => 'text' in st && /^deadlines$/i.test(st.text));
-const phase8Inbox = steps.some((st) => 'text' in st && /^(check (my )?inbox|read email|reply to email|email the sender|connect inbox)\b/i.test(st.text));
+const phase8Followups = steps.some((st) => 'advanceFollowups' in st || ('hook' in st && /replies to the email/.test(st.hook)) || ('text' in st && /^(no follow-up|stop follow-ups)$/i.test(st.text)));
+const phase8Inbox = phase8Followups || steps.some((st) => 'text' in st && /^(check (my )?inbox|read email|reply to email|email the sender|connect inbox)\b/i.test(st.text));
 const phase8Send = phase8Inbox || steps.some((st) => 'text' in st && /^(send email|send draft|send again)\b/i.test(st.text));
 const phase6On = phase8Send || steps.some((st) => 'text' in st && /^(draft email|no recipient)\b/i.test(st.text));
 if (phase6On) env.GMAIL_DRAFTS_ENABLED = !flag('--gmail-off'); // drafts are on for these runs unless --gmail-off
 if (phase8Send) env.GMAIL_SEND_ENABLED = !flag('--send-off');
 if (phase8Inbox) env.GMAIL_INBOX_ENABLED = true;
+if (phase8Followups) {
+  env.FOLLOWUPS_ENABLED = true;
+  env.FOLLOWUP_DAYS_TEST_MINUTES = 5; // like the phone test: minutes instead of days
+}
 const phase7On = steps.some((st) => 'media' in st || ('text' in st && /^(calendar |find jobs|add [\d ,and]+ to (my )?tracker|yes add it)/i.test(st.text)));
 if (phase7On) {
   env.IMAGE_ENABLED = true;
@@ -203,7 +217,7 @@ if (fakes && phase6On) {
   gmail = new FakeGmail();
   gmailRef.g = gmail;
   if (phase8Inbox) {
-    seedMockInbox(gmail);
+    if (!phase8Followups) seedMockInbox(gmail); // follow-up runs start with an empty MOCK inbox, so a reply is only the one the run adds
     // "connect inbox" plays a student whose grant has no gmail.readonly yet
     if (!steps.some((st) => 'text' in st && /^connect inbox$/i.test(st.text))) await store.upsertOAuthTokens({ ...(await store.getOAuthTokens(student.id, 'google'))!, scopes: [...(await store.getOAuthTokens(student.id, 'google'))!.scopes, GMAIL_READONLY] });
   }
@@ -257,6 +271,7 @@ if (store instanceof MemoryStore) {
     for (const e of store.emailDrafts) console.log(`email_drafts row ${e.id.slice(0, 8)} state=${e.state}`);
     console.log(`fake Gmail drafts.send calls: ${gmail.sendCalls()} | messages in the fake Sent folder: ${gmail.sent.length}`);
     for (const d of gmail.sent) console.log(`fake Gmail SENT ${d.messageId} To: ${d.headers.to} | Subject: ${d.headers.subject}`);
+    for (const f of store.followups) console.log(`email_followups row ${f.id.slice(0, 8)} for send ${f.email_send_id.slice(0, 8)} state=${f.state}${f.reason ? ` (${f.reason})` : ''}`);
     for (const e of store.emailSends) console.log(`email_sends row ${e.id.slice(0, 8)} state=${e.state}${e.reason ? ` (${e.reason})` : ''} draft=${e.gmail_draft_id ?? '-'} message=${e.gmail_message_id ?? '-'}`);
   }
   if (calendar) {

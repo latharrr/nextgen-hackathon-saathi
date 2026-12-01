@@ -34,7 +34,8 @@ export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Re
   const sender = o.sender ?? new MockSender(false);
   const stub = (o.provider ?? new StubProvider()) as StubProvider;
   const google = o.google ? o.google(store) : null;
-  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...o.extras?.(store, google), ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, clock: o.clock, mediaFetch: o.mediaFetch });
+  const extras = o.extras?.(store, google);
+  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...extras, ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, clock: o.clock, mediaFetch: o.mediaFetch, gmail: extras?.gmail });
   const http = buildHttp(env, store, silent, google);
   await http.ready();
   const student = await store.createStudent(STUDENT, 'Asha');

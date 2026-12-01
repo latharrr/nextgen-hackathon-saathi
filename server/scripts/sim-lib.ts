@@ -13,7 +13,7 @@ import { signBody } from '../src/whatsapp/signature.js';
 import { fakeCommitWithCard } from './fake-tools.js';
 import { FakeMedia, fakeVoice, PNG_1PX } from './fake-media.js';
 
-export type Step = { text: string } | { media: 'image' | 'audio'; caption?: string; voiceText?: string } | { button: Decision; ref?: string } | { hook: string; run: (replies: { body: string }[]) => Promise<void> } | { advance: number };
+export type Step = { text: string } | { media: 'image' | 'audio'; caption?: string; voiceText?: string } | { button: Decision; ref?: string } | { hook: string; run: (replies: { body: string }[]) => Promise<void> } | { advance: number } | { advanceFollowups: number };
 export type SimOptions = {
   env: Env;
   store: Store;
@@ -58,7 +58,7 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
   let offsetMs = 0;
   const clock = () => new Date(Date.now() + offsetMs);
   const media = new FakeMedia(); // MOCK WhatsApp media: graph.facebook.com and lookaside.fbsbx.com are never reached
-  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, { ...o.extras, clock }), fakeCommitWithCard], typing: o.typing, clock, mediaFetch: media.fetch });
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, { ...o.extras, clock }), fakeCommitWithCard], typing: o.typing, clock, mediaFetch: media.fetch, gmail: o.extras?.gmail });
   await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
   const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
@@ -123,6 +123,11 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
       offsetMs += minutes * 60_000;
       return rt.scheduler.tick();
     },
+    /** Move the clock forward and run one follow-up scheduler tick. */
+    async advanceFollowups(minutes: number) {
+      offsetMs += minutes * 60_000;
+      return rt.followups.tick();
+    },
     async stop() {
       await rt.worker.stop(2000);
       await rt.outbox.stop();
@@ -140,6 +145,12 @@ export async function runSimulation(o: SimOptions): Promise<SimResult> {
   const steps: Step[] = o.steps ?? (o.texts ?? []).map((text) => ({ text }));
   try {
     for (const step of steps) {
+      if ('advanceFollowups' in step) {
+        const proposed = await sim.advanceFollowups(step.advanceFollowups);
+        await sim.idle();
+        posts.push({ text: `[clock +${step.advanceFollowups} min, follow-up scheduler tick: ${proposed} proposal(s) queued]`, status: 0, replayed: false });
+        continue;
+      }
       if ('advance' in step) {
         const queued = await sim.advance(step.advance);
         await sim.idle();
