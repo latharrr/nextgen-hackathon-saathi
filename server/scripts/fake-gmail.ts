@@ -64,6 +64,8 @@ export class FakeGmail {
     if (method === 'GET' && url.pathname === '/gmail/v1/users/me/messages') {
       const q = url.searchParams.get('q') ?? '';
       const max = Number(url.searchParams.get('maxResults') ?? 100);
+      const labels = url.searchParams.getAll('labelIds');
+      if (labels.some((l) => l !== 'INBOX')) return json(200, { resultSizeEstimate: 0 }); // every MOCK message is in INBOX only
       const hits = this.inbox.filter((m) => this.matches(m, q)).sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, max);
       return json(200, { ...(hits.length ? { messages: hits.map((m) => ({ id: m.id, threadId: m.id })) } : {}), resultSizeEstimate: hits.length });
     }

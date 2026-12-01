@@ -350,7 +350,7 @@ describe('allowlist', () => {
   const G = 'https://gmail.googleapis.com/gmail/v1/users/me';
   it('only the five allowlisted operations pass the guard; the inbox reads only with the inbox flag', () => {
     for (const [m, u] of [['POST', `${G}/drafts`], ['GET', `${G}/drafts/r-123?format=metadata`], ['POST', `${G}/drafts/send`]] as const) expect(() => assertAllowed(m, u), `${m} ${u}`).not.toThrow();
-    const inbox = [['GET', `${G}/messages?q=in%3Ainbox&maxResults=5`], ['GET', `${G}/messages/18c1abc?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`], ['GET', `${G}/messages/18c1abc?format=full`]] as const;
+    const inbox = [['GET', `${G}/messages?labelIds=INBOX&q=from%3Aacme&maxResults=5`], ['GET', `${G}/messages?labelIds=INBOX&maxResults=5`], ['GET', `${G}/messages/18c1abc?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`], ['GET', `${G}/messages/18c1abc?format=full`]] as const;
     for (const [m, u] of inbox) {
       expect(() => assertAllowed(m, u, { inbox: true }), `${m} ${u}`).not.toThrow();
       expect(() => assertAllowed(m, u), `${m} ${u} without the inbox flag`).toThrow(GmailUrlRefused);
@@ -358,7 +358,7 @@ describe('allowlist', () => {
     for (const [m, u] of [
       ['POST', `${G}/messages/send`], ['POST', `${G}/messages/18c1abc/modify`], ['POST', `${G}/messages/18c1abc/trash`], ['DELETE', `${G}/messages/18c1abc`], ['GET', `${G}/threads`], ['GET', `${G}/threads/18c1abc`],
       ['GET', `${G}/labels`], ['GET', `${G}/messages/18c1abc/attachments/ANGj`], ['GET', `${G}/messages/18c1abc?format=raw`], ['GET', `${G}/messages/18c1abc?format=minimal`], ['GET', `${G}/messages/18c1abc?format=metadata&metadataHeaders=Reply-To`],
-      ['GET', `${G}/messages?q=x&maxResults=6`], ['GET', `${G}/messages?q=x`], ['GET', `${G}/messages?q=x&maxResults=5&pageToken=abc`], ['GET', `${G}/messages?q=x&maxResults=5&includeSpamTrash=true`],
+      ['GET', `${G}/messages?labelIds=SENT&maxResults=5`], ['GET', `${G}/messages?labelIds=INBOX&labelIds=SPAM&maxResults=5`], ['GET', `${G}/messages?q=x&maxResults=6`], ['GET', `${G}/messages?q=x`], ['GET', `${G}/messages?q=x&maxResults=5&pageToken=abc`], ['GET', `${G}/messages?q=x&maxResults=5&includeSpamTrash=true`],
       ['GET', `${G}/drafts`], ['GET', `${G}/drafts/send`], ['GET', `${G}/profile`], ['GET', `${G}/history`], ['GET', `${G}/settings/sendAs`], ['POST', `${G}/watch`], ['DELETE', `${G}/drafts/r-1`], ['GET', `${G}/drafts/r-1?format=raw`],
       ['POST', 'https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts'], ['POST', 'https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts/send'], ['POST', 'https://evil.example/gmail/v1/users/me/drafts/send'],
       ['POST', `${G}/drafts?uploadType=media`], ['POST', `${G}/drafts/send?uploadType=media`], ['PUT', `${G}/drafts/r-1`],

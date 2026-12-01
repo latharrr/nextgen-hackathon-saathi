@@ -31,14 +31,14 @@ const plainToken = (t: string) => (/[:"'(){}]|^-|^\+/.test(t) || OPERATORS.has(t
 const studentTokens = (said: string) => new Set(said.toLowerCase().split(/[\s,;!?()"']+/).map((t) => t.replace(/[.]+$/, '')).filter(Boolean));
 
 /**
- * The Gmail q, from the student's own words only: in:inbox, from:<a word or address the student typed>,
- * newer_than:Nd (N <= 30) and up to 5 free words the student typed. Anything else the model adds is dropped.
+ * The Gmail q, from the student's own words only: from:<a word or address the student typed>, newer_than:Nd (N <= 30)
+ * and up to 5 free words the student typed. Anything else the model adds is dropped. The inbox itself is labelIds=INBOX.
  */
 export function buildQuery(said: string, i: { from?: string; newer_than_days?: number; words?: string }): string {
   const typed = studentTokens(said);
   const from = i.from ? plainToken(i.from.trim()) : '';
   const words = (i.words ?? '').split(/\s+/).map(plainToken).filter((w) => w && typed.has(w) && w !== from).slice(0, 5);
-  const parts = ['in:inbox'];
+  const parts: string[] = [];
   if (from && typed.has(from)) parts.push(`from:${from}`);
   if (i.newer_than_days) parts.push(`newer_than:${Math.min(30, Math.max(1, Math.floor(i.newer_than_days)))}d`);
   return [...parts, ...words].join(' ');
@@ -76,7 +76,7 @@ export function gmailInboxTools(d: GmailInboxDeps): Tool[] {
       const stop = await gate(ctx);
       if (stop) return stop;
       const said = (await ctx.db.messageText(ctx.studentId, ctx.waMessageId)) ?? '';
-      const ids = await listMessages(d.gmail!, ctx.studentId, buildQuery(said, i), LIST_MAX, ctx.signal);
+      const ids = await listMessages(d.gmail!, ctx.studentId, buildQuery(said, i), LIST_MAX, ctx.signal, { inboxOnly: true });
       if (!ids.ok) return { ok: false, data: null, error: ids.scope ? 'missing_inbox_scope' : `inbox_unavailable: ${ids.reason}` };
       if (!ids.ids.length) return fixed(SLINES.inboxEmpty, { status: 'empty', count: 0 });
       const items: InboxItem[] = [];

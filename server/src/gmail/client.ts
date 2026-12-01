@@ -3,7 +3,7 @@
  *   createDraft   POST https://gmail.googleapis.com/gmail/v1/users/me/drafts            { message: { raw } }
  *   getDraft      GET  https://gmail.googleapis.com/gmail/v1/users/me/drafts/{id}?format=metadata
  *   sendDraft     POST https://gmail.googleapis.com/gmail/v1/users/me/drafts/send       { id }            (never retried)
- *   listMessages  GET  https://gmail.googleapis.com/gmail/v1/users/me/messages?q=&maxResults<=5  (inbox flag only)
+ *   listMessages  GET  https://gmail.googleapis.com/gmail/v1/users/me/messages?labelIds=INBOX&q=&maxResults<=5  (inbox flag only)
  *   getMessage    GET  https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}?format=metadata|full  (inbox flag only; never raw)
  * https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts (create, get, send) and
  * …/users.messages/list, …/users.messages/get. The scope would allow more; this allowlist is what limits Saathi.
@@ -55,7 +55,9 @@ export function assertAllowed(method: string, url: string, o: { inbox?: boolean 
   }
   if (o.inbox && method === 'GET' && u.pathname === MESSAGES_PATH) {
     const max = Number(u.searchParams.get('maxResults'));
-    if (keys.every((k) => k === 'q' || k === 'maxResults') && u.searchParams.getAll('maxResults').length === 1 && Number.isInteger(max) && max >= 1 && max <= LIST_MAX) return;
+    const labels = u.searchParams.getAll('labelIds');
+    const labelsOk = labels.length === 0 || (labels.length === 1 && labels[0] === 'INBOX');
+    if (keys.every((k) => k === 'q' || k === 'maxResults' || k === 'labelIds') && labelsOk && u.searchParams.getAll('maxResults').length === 1 && Number.isInteger(max) && max >= 1 && max <= LIST_MAX) return;
   }
   if (o.inbox && method === 'GET' && u.pathname.startsWith(`${MESSAGES_PATH}/`)) {
     const id = u.pathname.slice(MESSAGES_PATH.length + 1);
@@ -163,11 +165,12 @@ export async function sendDraft(d: GmailDeps, studentId: string, draftId: string
 }
 
 export type ListOutcome = { ok: true; ids: string[] } | { ok: false; scope?: boolean; reason: string };
-/** Message ids only (users.messages.list), at most LIST_MAX, whatever the caller asks for. */
-export async function listMessages(d: GmailDeps, studentId: string, q: string, maxResults: number, signal?: AbortSignal): Promise<ListOutcome> {
+/** Message ids only (users.messages.list), at most LIST_MAX, whatever the caller asks for. inbox: labelIds=INBOX. */
+export async function listMessages(d: GmailDeps, studentId: string, q: string, maxResults: number, signal?: AbortSignal, o: { inboxOnly?: boolean } = {}): Promise<ListOutcome> {
   const n = Math.max(1, Math.min(LIST_MAX, Math.floor(maxResults)));
   const u = new URL(`${GMAIL_HOST}${MESSAGES_PATH}`);
-  u.searchParams.set('q', q.slice(0, 500));
+  if (o.inboxOnly) u.searchParams.set('labelIds', 'INBOX');
+  if (q.trim()) u.searchParams.set('q', q.slice(0, 500));
   u.searchParams.set('maxResults', String(n));
   const r = await call(d, studentId, 'GET', u.toString(), undefined, signal);
   if (r.kind !== 'response') return { ok: false, reason: r.kind };

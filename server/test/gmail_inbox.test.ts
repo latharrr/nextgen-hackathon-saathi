@@ -49,21 +49,23 @@ describe('inbox list', () => {
     await expect(listMessages({ google, fetchImpl: t.gmail.fetch }, t.h.student.id, 'in:inbox', 5)).rejects.toThrow(/not allowed/); // inbox flag off
   });
   it('the query comes only from the student\'s words: operators, quotes and words they did not type are dropped', () => {
-    expect(buildQuery('any emails from acme this week?', { from: 'acme', newer_than_days: 7, words: '' })).toBe('in:inbox from:acme newer_than:7d');
-    expect(buildQuery('check inbox from acme', { from: 'evil.example', words: 'password OR otp' })).toBe('in:inbox');
-    expect(buildQuery('emails about the interview', { words: 'interview in:sent -label:x "quoted" {a b}' })).toBe('in:inbox interview');
-    expect(buildQuery('check inbox', { newer_than_days: 99 })).toBe('in:inbox newer_than:30d');
+    expect(buildQuery('any emails from acme this week?', { from: 'acme', newer_than_days: 7, words: '' })).toBe('from:acme newer_than:7d');
+    expect(buildQuery('check inbox from acme', { from: 'evil.example', words: 'password OR otp' })).toBe('');
+    expect(buildQuery('emails about the interview', { words: 'interview in:sent -label:x "quoted" {a b}' })).toBe('interview');
+    expect(buildQuery('check inbox', { newer_than_days: 99 })).toBe('newer_than:30d');
   });
   it('the query the model asks for is narrowed to the student\'s words before Gmail sees it', async () => {
     const t = await inboxSetup();
     await post(t.h.http, textPayload(STUDENT, 'check inbox from acme', { id: 'wamid.q1' }));
     await t.h.drain();
     const listCall = t.gmail.calls.find((c) => c.startsWith('GET /gmail/v1/users/me/messages?'))!;
-    expect(new URL(`https://x${listCall.slice(4)}`).searchParams.get('q')).toBe('in:inbox from:acme');
+    expect(new URL(`https://x${listCall.slice(4)}`).searchParams.get('q')).toBe('from:acme');
+    expect(new URL(`https://x${listCall.slice(4)}`).searchParams.getAll('labelIds')).toEqual(['INBOX']); // 0c: the label, not q=in:inbox
     const forced = await t.h.rt.dispatcher.run({ studentId: t.h.student.id, signal: new AbortController().signal, origin: 'model', waMessageId: 'wamid.q1' }, { id: 'q', name: 'list_inbox', input: { from: 'evil.example', words: 'in:anywhere password' } }, { jobId: 501, seq: 0 });
     expect(forced.result.ok).toBe(true);
     const second = t.gmail.calls.filter((c) => c.startsWith('GET /gmail/v1/users/me/messages?'))[1]!;
-    expect(new URL(`https://x${second.slice(4)}`).searchParams.get('q')).toBe('in:inbox');
+    expect(new URL(`https://x${second.slice(4)}`).searchParams.get('q')).toBeNull(); // nothing the student typed: no q at all
+    expect(new URL(`https://x${second.slice(4)}`).searchParams.getAll('labelIds')).toEqual(['INBOX']);
   });
   it('nothing matched: the empty line; the inbox off: the off line and no read tool; no readonly: the inbox consent line', async () => {
     const t = await inboxSetup();
