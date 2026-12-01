@@ -83,3 +83,16 @@ export function buttonPayload(from: string, buttonId: string, o: { id?: string; 
   m.context = { from: '15550000000', id: o.contextId ?? 'wamid.CARD' };
   return p;
 }
+
+/**
+ * What the student saw for one action: a card if one came last, otherwise the text parts after the last card joined in
+ * order. A link now travels as its own message (splitLinks), so one reply can be several messages.
+ */
+export function replyAfter<T extends { body: string; kind: string }>(sent: T[], before: number): T {
+  const msgs = sent.slice(before);
+  const last = msgs[msgs.length - 1]!;
+  if (!last || last.kind === 'interactive') return last;
+  let i = msgs.length - 1;
+  while (i > 0 && msgs[i - 1]!.kind !== 'interactive') i--;
+  return { ...last, body: msgs.slice(i).map((m) => m.body).join('\n') };
+}

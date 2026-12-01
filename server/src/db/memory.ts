@@ -324,6 +324,13 @@ export class MemoryStore implements Store {
     Object.assign(o, rest, { lease_expires_at: null });
     if (retry_in_seconds !== undefined) o.available_at = now() + retry_in_seconds * 1000;
   }
+  async earlierPartPending(row: OutboxRow) {
+    return row.job_id !== null && this.outbox.some((o) => o.job_id === row.job_id && o.chunk_index < row.chunk_index && (o.status === 'queued' || o.status === 'sending'));
+  }
+  async deferOutbox(id: string, seconds: number) {
+    const o = this.outbox.find((x) => x.id === id);
+    if (o) Object.assign(o, { status: 'queued', attempts: Math.max(0, o.attempts - 1), lease_expires_at: null, available_at: now() + seconds * 1000 });
+  }
   async expireStuckSending() {
     const t = now();
     const stuck = this.outbox.filter((o) => o.status === 'sending' && (o.lease_expires_at ?? 0) < t);

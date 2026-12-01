@@ -4,6 +4,7 @@
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { LINES } from '../copy.js';
+import { messageParts } from '../whatsapp/limits.js';
 import type { Log } from '../log.js';
 import { randomToken, redeemConnectToken, sha256hex } from './connectTokens.js';
 import { buildAuthUrl, CALENDAR_EVENTS_OWNED, exchangeAndStore, GMAIL_COMPOSE, GMAIL_READONLY, newVerifier, type GoogleDeps } from './google.js';
@@ -21,7 +22,8 @@ export async function oauthRoutes(app: FastifyInstance, o: { google: GoogleDeps;
 
   const notify = async (studentId: string, body: string) => {
     const s = await d.db.getStudent(studentId);
-    if (s) await d.db.enqueueOutbox([{ student_id: s.id, job_id: null, chunk_index: 0, to_phone: s.wa_phone, kind: 'text', body }]);
+    // one link per message (the consent lines end with their link); parts keep their order by chunk_index
+    if (s) await d.db.enqueueOutbox(messageParts(body).map((part, i) => ({ student_id: s.id, job_id: null, chunk_index: i, to_phone: s.wa_phone, kind: 'text' as const, body: part })));
   };
 
   app.get('/api/oauth/google/start', async (req, reply) => {

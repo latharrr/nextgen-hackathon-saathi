@@ -16,7 +16,7 @@ import { makeGoogle } from '../src/app.js';
 import type { ToolResult } from '../src/tools/registry.js';
 import { FakeCalendar } from '../scripts/fake-calendar.js';
 import { FakeMedia, PNG_1PX } from '../scripts/fake-media.js';
-import { buttonPayload, harness, mediaPayload, post, STUDENT, testEnv, textPayload } from './helpers.js';
+import { buttonPayload, harness, mediaPayload, post, STUDENT, testEnv, textPayload, replyAfter } from './helpers.js';
 
 const NOW = new Date('2026-12-01T04:30:00Z'); // Tue 1 Dec 2026, 10:00 IST
 const BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -45,14 +45,16 @@ async function setup(o: { scopes?: string[]; env?: Record<string, string>; clock
     access_expires_at: new Date(Date.now() + 3_600_000).toISOString(), google_sub: 'g', google_email: 'a@example.com',
   });
   const say = async (text: string) => {
+    const before = h.sender.sent.length;
     await post(h.http, textPayload(STUDENT, text));
     await h.drain();
-    return h.sender.sent.at(-1)!;
+    return replyAfter(h.sender.sent, before);
   };
   const press = async (choice: 'yes' | 'no' | 'edit', a = h.store.approvals.at(-1)!) => {
+    const before = h.sender.sent.length;
     await post(h.http, buttonPayload(STUDENT, buttonId(a, choice)));
     await h.drain();
-    return h.sender.sent.at(-1)!.body;
+    return replyAfter(h.sender.sent, before).body;
   };
   let seq = 0;
   const tool = async (name: string, input: unknown, origin: 'model' | 'approval' = 'approval') =>
@@ -132,7 +134,7 @@ describe('Calendar content', () => {
     expect(cal.bodies[0]).toEqual(eventBody(eventIdFor(h.store.approvals.at(-1)!.id), approved));
     expect(cal.calls[0]).toContain('sendUpdates=none');
     const ev = [...cal.events.values()][0]!;
-    expect(reply).toBe(`Added to your calendar. Nobody was invited. Open it: ${ev.htmlLink}&authuser=a%40example.com. Placement talk, Fri, 4 Dec 2026, 4:00 PM IST.`); // opens in the connected account
+    expect(reply).toBe(`Added to your calendar. Nobody was invited. Placement talk, Fri, 4 Dec 2026, 4:00 PM IST. Open it:\n${ev.htmlLink}&authuser=a%40example.com`); // opens in the connected account
     expect(h.store.calendarEvents[0]).toMatchObject({ state: 'created', html_link: ev.htmlLink, google_event_id: ev.id });
     expect(JSON.stringify(h.store.calendarEvents)).not.toContain('Placement talk'); // title encrypted at rest
   });
@@ -239,7 +241,7 @@ describe('Calendar idempotency', () => {
       if (mode === 'missing') expect([r.ok, row.state, s.cal.bodies.length, s.cal.events.size]).toEqual([true, 'created', 1, 1]);
       if (mode === 'error') expect([r.ok, r.error, row.state, s.cal.bodies.length]).toEqual([false, 'event_needs_check', 'needs_check', 0]);
     }
-    expect(calendarNotSure('https://calendar.google.com/calendar/r')).toBe("I couldn't confirm the event saved. Please check your calendar before I try again: https://calendar.google.com/calendar/r.");
+    expect(calendarNotSure('https://calendar.google.com/calendar/r')).toBe("I couldn't confirm the event saved. Please check your calendar before I try again:\nhttps://calendar.google.com/calendar/r");
   });
 
   it('two workers racing on one approval create one event', async () => {
@@ -299,13 +301,13 @@ describe('Calendar scopes', () => {
   it('missing scope returns the consent line and no card; a 403 at create maps to the consent line', async () => {
     const s = await setup({ scopes: ['openid', SHEETS_SCOPE] });
     const r = (await s.say('calendar Placement talk @ friday 4pm')).body;
-    expect(r).toMatch(/^I need your OK to add events to your Google Calendar\. It only lets me add events you approve\. Tap to allow: https:\/\/saathi\.example\/connect\?t=/);
+    expect(r).toMatch(/^I need your OK to add events to your Google Calendar\. It only lets me add events you approve\. Tap to allow:\nhttps:\/\/saathi\.example\/connect\?t=/);
     expect(s.h.store.approvals).toHaveLength(0);
     const s2 = await setup();
     await s2.say('calendar Placement talk @ friday 4pm');
     s2.cal.forced = [{ status: 403, body: { error: { code: 403, status: 'PERMISSION_DENIED', message: 'Request had insufficient authentication scopes.', errors: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } } }];
     expect(await s2.press('yes')).toMatch(/^I need your OK to add events/);
-    expect(calendarConsent('L')).toBe('I need your OK to add events to your Google Calendar. It only lets me add events you approve. Tap to allow: L');
+    expect(calendarConsent('L')).toBe('I need your OK to add events to your Google Calendar. It only lets me add events you approve. Tap to allow:\nL');
   });
 });
 

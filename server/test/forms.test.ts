@@ -18,7 +18,7 @@ import type { FormsDeps } from '../src/tools/formTools.js';
 import type { ToolResult } from '../src/tools/registry.js';
 import { FakeForms, fixture, FORM_IDS } from '../scripts/fake-forms.js';
 import { FakeSheets } from '../scripts/fake-sheets.js';
-import { buttonPayload, harness, post, STUDENT, textPayload } from './helpers.js';
+import { buttonPayload, harness, post, STUDENT, textPayload, replyAfter } from './helpers.js';
 
 const NIMBUS = FORM_IDS.nimbus;
 const RESP = '1RESPnimbusResponsesSheet00000000000000Ab';
@@ -291,16 +291,19 @@ async function setup(o: { direct?: boolean; allow?: string[]; facts?: Record<str
   const say = async (text: string) => {
     const ts = (clock += 10);
     const before = h.store.messages.length;
+    const sentBefore = h.sender.sent.length;
     await post(h.http, textPayload(STUDENT, text, { ts }));
     await h.drain();
     h.store.messages.slice(before).filter((m) => m.direction === 'out').forEach((m, i) => (m.at = new Date(ts * 1000 + 100 + i).toISOString()));
-    return h.sender.sent.slice(-2);
+    // the last entry is the whole reply (a link travels as its own message, so one reply can be several)
+    return [...h.sender.sent.slice(-2, -1), replyAfter(h.sender.sent, sentBefore)];
   };
   const newest = () => h.store.approvals[h.store.approvals.length - 1]!;
   const press = async (choice: 'yes' | 'no' | 'edit' = 'yes', a = newest()) => {
+    const before = h.sender.sent.length;
     await post(h.http, buttonPayload(STUDENT, buttonId(a, choice)));
     await h.drain();
-    return h.sender.sent[h.sender.sent.length - 1]!.body;
+    return replyAfter(h.sender.sent, before).body;
   };
   const nimbusAnswers = (why = WHY): AnswerIn[] => [
     { entryId: '6001', value: FACTS.name_preferred, source: 'fact:name_preferred' }, { entryId: '6002', value: FACTS.roll_number, source: 'fact:roll_number' },

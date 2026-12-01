@@ -7,7 +7,7 @@ import type { Job, Store, Student } from '../db/store.js';
 import type { Log } from '../log.js';
 import { hashCode, hashPhone, looksLikeCode, maskPhone, normalizeCode, redactText } from '../redact.js';
 import type { InboundEvent } from '../whatsapp/parse.js';
-import { splitForWhatsApp } from '../whatsapp/limits.js';
+import { messageParts } from '../whatsapp/limits.js';
 import { AbortedError, PermanentError } from '../agent/types.js';
 import type { EditContext, TurnCtx, TurnOut } from '../agent/loop.js';
 import { cardRefLine, renderCard } from '../approvals/card.js';
@@ -143,13 +143,13 @@ export class Worker {
         if (out.historyText !== undefined) {
           // inbox content: queue the real text now (rows marked with the placeholder for history), then keep only the
           // placeholder as the saved reply. A retry before the save re-reads the inbox; its rows collide and are dropped.
-          await this.store.enqueueOutbox(splitForWhatsApp(out.text).map((body, i) => ({ student_id: studentId, job_id: job.id, chunk_index: i, to_phone: job.wa_phone, kind: 'text' as const, body, template_params: { historyBody: i === 0 ? out.historyText! : '' } })));
+          await this.store.enqueueOutbox(messageParts(out.text).map((body, i) => ({ student_id: studentId, job_id: job.id, chunk_index: i, to_phone: job.wa_phone, kind: 'text' as const, body, template_params: { historyBody: i === 0 ? out.historyText! : '' } })));
         }
         await this.store.saveTurnState(job.id, studentId, out.historyText ?? out.text, out.modelUsed, out.cards);
         state = (await this.store.getTurnState(job.id))!;
       }
       if (signal.aborted) throw new AbortedError('lease lost');
-      if (state.reply_text) await this.enqueue(job, studentId, splitForWhatsApp(state.reply_text));
+      if (state.reply_text) await this.enqueue(job, studentId, messageParts(state.reply_text));
       await this.enqueueCards(job, studentId, state.card_approval_ids ?? []);
       await this.finish(job, 'done', null);
     } catch (e) {

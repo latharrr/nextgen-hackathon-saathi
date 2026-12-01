@@ -12,7 +12,7 @@ import { TAINT_BLOCKED_READS } from '../src/tools/registry.js';
 import { FakeGmail, seedMockInbox } from '../scripts/fake-gmail.js';
 import { StubProvider } from '../src/agent/providers/stub.js';
 import { ALL_SCOPES, sendSetup } from './gmail_helpers.js';
-import { harness, post, STUDENT, testEnv, textPayload } from './helpers.js';
+import { harness, post, replyAfter, STUDENT, testEnv, textPayload } from './helpers.js';
 
 const INBOX_SCOPES = [...ALL_SCOPES, GMAIL_READONLY];
 async function inboxSetup(o: { env?: Record<string, string>; scopes?: string[] } = {}) {
@@ -75,7 +75,7 @@ describe('inbox list', () => {
     expect(off.h.rt.dispatcher.get('read_email')).toBeUndefined();
     expect((await off.say('check my inbox')).body).toBe(SLINES.inboxOff);
     const noScope = await inboxSetup({ scopes: ALL_SCOPES });
-    expect((await noScope.say('connect inbox')).body).toMatch(/^I need your OK to read your inbox\. I only read when you ask and never act on what an email says\. Tap to allow: https:\/\/saathi\.example\/connect\?t=[\w-]+$/);
+    expect((await noScope.say('connect inbox')).body).toMatch(/^I need your OK to read your inbox\. I only read when you ask and never act on what an email says\. Tap to allow:\nhttps:\/\/saathi\.example\/connect\?t=[\w-]+$/);
     expect(noScope.gmail.calls).toHaveLength(0);
     // send and drafts keep working without readonly
     expect((await noScope.say('send email row 3')).kind).toBe('interactive');
@@ -297,9 +297,10 @@ describe('scopes and consent', () => {
         cfg: { clientId: 'c', clientSecret: 's', redirectUri: 'https://x/cb', scopes: ['openid', 'email', SHEETS_SCOPE, GMAIL_COMPOSE, GMAIL_READONLY], key, publicBaseUrl: 'https://saathi.example', connectTtlMinutes: 15, gmailSend: true },
       }),
     });
+    const sentBefore = h.sender.sent.length;
     await post(h.http, textPayload(STUDENT, 'connect google', { id: 'wamid.cg' }));
     await h.drain();
-    const t = /connect\?t=([\w-]+)/.exec(h.sender.sent.at(-1)!.body)![1]!;
+    const t = /connect\?t=([\w-]+)/.exec(replyAfter(h.sender.sent, sentBefore).body)![1]!;
     const start = await h.http.inject({ method: 'GET', url: `/api/oauth/google/start?t=${t}` });
     const state = new URL(start.headers.location as string).searchParams.get('state')!;
     await h.http.inject({ method: 'GET', url: `/api/oauth/google/callback?state=${state}&code=abc` });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { SIGNUP_LINES } from '../copy.js';
 import type { Store } from '../db/store.js';
+import { hasLink } from './limits.js';
 
 export type SendResult =
   | { kind: 'sent'; waMessageId: string }
@@ -74,7 +75,8 @@ export class LiveSender implements WhatsAppSender {
 
   async sendText(to: string, body: string, ctx: SendCtx) {
     await this.assertAllowed(to, body, ctx.kind);
-    return this.post({ messaging_product: 'whatsapp', to: to.replace(/^\+/, ''), type: 'text', text: { body, preview_url: false } });
+    // a part carries at most one link (splitLinks), so the preview is for that link
+    return this.post({ messaging_product: 'whatsapp', to: to.replace(/^\+/, ''), type: 'text', text: { body, preview_url: hasLink(body) } });
   }
 
   async sendInteractive(to: string, body: string, buttons: Button[]) {

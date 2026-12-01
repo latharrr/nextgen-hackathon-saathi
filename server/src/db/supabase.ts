@@ -213,6 +213,17 @@ export class SupabaseStore implements Store {
     if (retry_in_seconds !== undefined) row.available_at = new Date(Date.now() + retry_in_seconds * 1000).toISOString();
     must(await this.db.from('outbox').update(row).eq('id', id), 'updateOutbox');
   }
+  async earlierPartPending(row: OutboxRow) {
+    if (row.job_id === null) return false;
+    const r = await this.db.from('outbox').select('id', { count: 'exact', head: true }).eq('job_id', row.job_id).lt('chunk_index', row.chunk_index).in('status', ['queued', 'sending']);
+    if (r.error) throw new Error(`earlierPartPending: ${r.error.message}`);
+    return (r.count ?? 0) > 0;
+  }
+  async deferOutbox(id: string, seconds: number) {
+    // the row is leased by this sender: read its attempts, then give the one this claim used back
+    const r = must(await this.db.from('outbox').select('attempts').eq('id', id).single(), 'deferOutbox read') as { attempts: number };
+    must(await this.db.from('outbox').update({ status: 'queued', attempts: Math.max(0, r.attempts - 1), lease_expires_at: null, available_at: new Date(Date.now() + seconds * 1000).toISOString(), updated_at: new Date().toISOString() }).eq('id', id), 'deferOutbox');
+  }
   async expireStuckSending() {
     return (await this.rpc<OutboxRow[]>('expire_stuck_sending', {})) ?? [];
   }

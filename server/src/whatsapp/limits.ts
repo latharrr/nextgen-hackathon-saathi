@@ -22,3 +22,27 @@ export function splitForWhatsApp(text: string, size = 3800, maxChunks = 4): stri
   }
   return chunks;
 }
+
+const URL_RE = /https?:\/\/[^\s<>"'`]+/;
+export const MAX_PARTS = 20;
+
+/**
+ * WhatsApp previews only the first link in a message. Each part carries at most one link, alone on its last line;
+ * text before a link stays with it, text after it starts the next part. Order is kept.
+ */
+export function splitLinks(text: string): string[] {
+  const parts: string[] = [];
+  let rest = text;
+  for (let m = URL_RE.exec(rest); m; m = URL_RE.exec(rest)) {
+    const url = m[0]; // never trimmed: a prefilled form link can end in an answer's own full stop
+    const before = rest.slice(0, m.index).replace(/[ \t]+$/, '').replace(/\n+$/, '');
+    parts.push(before.trim() ? `${before}\n${url}` : url);
+    rest = rest.slice(m.index + url.length).replace(/^[ \t]*\n?/, '').trim();
+  }
+  if (rest.trim()) parts.push(rest.trim());
+  return parts.length ? parts : [text];
+}
+
+/** A text reply as the messages to send: size chunks, then one link per message. Never used for cards. */
+export const messageParts = (text: string) => splitForWhatsApp(text).flatMap(splitLinks).slice(0, MAX_PARTS);
+export const hasLink = (text: string) => URL_RE.test(text);

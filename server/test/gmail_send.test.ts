@@ -170,7 +170,7 @@ describe('send state machine', () => {
     const t = await sendSetup();
     await t.say('send email row 3');
     t.gmail.sendMode = 'scope403';
-    expect(await t.press('yes')).toMatch(/^I need your OK to send email from your Gmail\. I only send emails you approve on a card\. Tap to allow: https:\/\/saathi\.example\/connect\?t=[\w-]+$/);
+    expect(await t.press('yes')).toMatch(/^I need your OK to send email from your Gmail\. I only send emails you approve on a card\. Tap to allow:\nhttps:\/\/saathi\.example\/connect\?t=[\w-]+$/);
     expect(t.h.store.emailSends[0]!.state).toBe('failed_before_send');
   });
   it('property: for a row already in any state, the Yes path never calls drafts.send', async () => {
@@ -331,16 +331,16 @@ describe('modes, scopes and plain copy', () => {
     expect(() => testEnv({ GMAIL_SEND_ENABLED: 'true', GMAIL_DRAFTS_ENABLED: 'true', FOLLOWUPS_ENABLED: 'true' })).toThrow(/FOLLOWUPS_ENABLED/);
   });
   it('the Phase 6 consent line while send is off, the send line when it is on', () => {
-    expect(consentLine('L')).toBe('I need your OK to create drafts in Gmail. It only lets me write drafts, never send. Tap to allow: L');
-    expect(consentLine('L', true)).toBe('I need your OK to send email from your Gmail. I only send emails you approve on a card. Tap to allow: L');
+    expect(consentLine('L')).toBe('I need your OK to create drafts in Gmail. It only lets me write drafts, never send. Tap to allow:\nL');
+    expect(consentLine('L', true)).toBe('I need your OK to send email from your Gmail. I only send emails you approve on a card. Tap to allow:\nL');
   });
   it('every fixed line, exactly', () => {
     expect(SLINES.sendFooter).toBe("This sends the email from your Gmail now. It can't be unsent.");
-    expect(sentLine('a@b.co', 'S', 'L')).toBe('Sent from your Gmail to a@b.co. Subject: S. You can find it in Sent: L.');
-    expect(notSureSentLine('L')).toBe("I couldn't confirm the email was sent. I won't send it again. Please check your Sent folder: L.");
+    expect(sentLine('a@b.co', 'S', 'L')).toBe('Sent from your Gmail to a@b.co. Subject: S. You can find it in Sent:\nL');
+    expect(notSureSentLine('L')).toBe("I couldn't confirm the email was sent. I won't send it again. Please check your Sent folder:\nL");
     expect(SLINES.already).toBe("That email was already sent. I didn't send it again.");
-    expect(sendConsentLine('L')).toBe('I need your OK to send email from your Gmail. I only send emails you approve on a card. Tap to allow: L');
-    expect(inboxConsentLine('L')).toBe('I need your OK to read your inbox. I only read when you ask and never act on what an email says. Tap to allow: L');
+    expect(sendConsentLine('L')).toBe('I need your OK to send email from your Gmail. I only send emails you approve on a card. Tap to allow:\nL');
+    expect(inboxConsentLine('L')).toBe('I need your OK to read your inbox. I only read when you ask and never act on what an email says. Tap to allow:\nL');
     expect(SLINES.inboxHeader).toBe('From your inbox (not checked by Saathi):');
     expect(SLINES.inboxEmpty).toBe('No emails matched that.');
     expect(SLINES.sendOff).toBe("Sending email isn't turned on yet. I can put it in your Drafts instead.");

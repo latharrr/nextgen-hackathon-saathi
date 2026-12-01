@@ -7,13 +7,13 @@ export const GLINES = {
   checkIt: 'Please check it in Gmail before sending.',
 } as const;
 
-export const createdLine = (link: string, subject: string) => `Draft is in your Gmail. Nothing was sent. Open it: ${link}. Subject: ${subject}.`;
-export const alreadyLine = (link: string) => `That draft already exists: ${link}. I didn't make a second one.`;
+export const createdLine = (link: string, subject: string) => `Draft is in your Gmail. Nothing was sent. Subject: ${subject}. Open it:\n${link}`;
+export const alreadyLine = (link: string) => `That draft already exists, I didn't make a second one:\n${link}`;
 /** Phase 6's line is only true while sending is off; with GMAIL_SEND_ENABLED the send consent line replaces it. */
 export const consentLine = (connectLink: string, sendOn = false) =>
-  sendOn ? sendConsentLine(connectLink) : `I need your OK to create drafts in Gmail. It only lets me write drafts, never send. Tap to allow: ${connectLink}`;
+  sendOn ? sendConsentLine(connectLink) : `I need your OK to create drafts in Gmail. It only lets me write drafts, never send. Tap to allow:\n${connectLink}`;
 export const missingFactLine = (fact: string) => `I can't write that line without ${fact}. Send it, or say 'skip' and I'll leave it out.`;
-export const notSureLine = (draftsLink: string) => `I couldn't confirm the draft saved. It may already be in your Drafts folder, please check before I try again: ${draftsLink}.`;
+export const notSureLine = (draftsLink: string) => `I couldn't confirm the draft saved. It may already be in your Drafts folder, please check before I try again:\n${draftsLink}`;
 
 // ---- Phase 8: send, inbox, follow-ups
 export const SLINES = {
@@ -38,12 +38,12 @@ export const SLINES = {
   noFollowupOpen: "There's no follow-up waiting.",
 } as const;
 
-export const sentLine = (to: string, subject: string, sentLink: string) => `Sent from your Gmail to ${to}. Subject: ${subject}. You can find it in Sent: ${sentLink}.`;
-export const notSureSentLine = (sentLink: string) => `I couldn't confirm the email was sent. I won't send it again. Please check your Sent folder: ${sentLink}.`;
+export const sentLine = (to: string, subject: string, sentLink: string) => `Sent from your Gmail to ${to}. Subject: ${subject}. You can find it in Sent:\n${sentLink}`;
+export const notSureSentLine = (sentLink: string) => `I couldn't confirm the email was sent. I won't send it again. Please check your Sent folder:\n${sentLink}`;
 /** A new card for content whose earlier send is still unconfirmed. */
-export const checkSentFirstLine = (sentLink: string) => `An earlier send of this email wasn't confirmed. Check your Sent folder first: ${sentLink}. Only tap Yes if it isn't there.`;
-export const sendConsentLine = (connectLink: string) => `I need your OK to send email from your Gmail. I only send emails you approve on a card. Tap to allow: ${connectLink}`;
-export const inboxConsentLine = (connectLink: string) => `I need your OK to read your inbox. I only read when you ask and never act on what an email says. Tap to allow: ${connectLink}`;
+export const checkSentFirstLine = (sentLink: string) => `An earlier send of this email wasn't confirmed. Only tap Yes if it isn't in your Sent folder:\n${sentLink}`;
+export const sendConsentLine = (connectLink: string) => `I need your OK to send email from your Gmail. I only send emails you approve on a card. Tap to allow:\n${connectLink}`;
+export const inboxConsentLine = (connectLink: string) => `I need your OK to read your inbox. I only read when you ask and never act on what an email says. Tap to allow:\n${connectLink}`;
 export const followupScheduledLine = (days: string) => `I'll check for a reply in ${days} and ask you before sending a follow-up. Say 'no follow-up' to skip it.`;
 export const followupProposalLine = (to: string, subject: string, sentDate: string) => `No reply yet from ${to} to "${subject}" (sent ${sentDate}). Want me to draft a follow-up? Reply yes or no.`;
 export const PROPOSAL_PREFIX = 'No reply yet from ';

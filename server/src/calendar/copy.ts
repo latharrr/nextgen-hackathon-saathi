@@ -9,7 +9,7 @@ export const CLINES = {
   listHeader: 'From your calendar (next 7 days):',
   listEmpty: 'Nothing on your calendar in the next 7 days.',
 } as const;
-export const calendarCreated = (link: string, title: string, when: string) => `Added to your calendar. Nobody was invited. Open it: ${link}. ${title}, ${when}.`;
-export const calendarExists = (link: string) => `That event already exists: ${link}. I didn't make a second one.`;
-export const calendarConsent = (connectLink: string) => `I need your OK to add events to your Google Calendar. It only lets me add events you approve. Tap to allow: ${connectLink}`;
-export const calendarNotSure = (calendarLink: string) => `I couldn't confirm the event saved. Please check your calendar before I try again: ${calendarLink}.`;
+export const calendarCreated = (link: string, title: string, when: string) => `Added to your calendar. Nobody was invited. ${title}, ${when}. Open it:\n${link}`;
+export const calendarExists = (link: string) => `That event already exists, I didn't make a second one:\n${link}`;
+export const calendarConsent = (connectLink: string) => `I need your OK to add events to your Google Calendar. It only lets me add events you approve. Tap to allow:\n${connectLink}`;
+export const calendarNotSure = (calendarLink: string) => `I couldn't confirm the event saved. Please check your calendar before I try again:\n${calendarLink}`;

@@ -9,7 +9,7 @@ import { parseQuiet } from '../src/reminders/schedule.js';
 import { istParts } from '../src/reminders/parseDates.js';
 import { FakeGmail, parseRaw } from '../scripts/fake-gmail.js';
 import { ALL_SCOPES, SENT, sendSetup } from './gmail_helpers.js';
-import { post, silent, STUDENT, textPayload } from './helpers.js';
+import { post, replyAfter, silent, STUDENT, textPayload } from './helpers.js';
 
 async function fuSetup(o: { env?: Record<string, string>; scopes?: string[] } = {}) {
   let offset = 0;
@@ -25,9 +25,10 @@ async function fuSetup(o: { env?: Record<string, string>; scopes?: string[] } = 
   let k = 0;
   /** A student message stamped with the test clock (so the 24-hour window follows the clock). */
   const sayNow = async (text: string) => {
+    const before = t.h.sender.sent.length;
     await post(t.h.http, textPayload(STUDENT, text, { id: `wamid.fu.${k++}`, ts: Math.floor(clock().getTime() / 1000) }));
     await t.h.drain();
-    return t.h.sender.sent.at(-1)!;
+    return replyAfter(t.h.sender.sent, before);
   };
   const sendOne = async () => {
     await sayNow('send email row 3');

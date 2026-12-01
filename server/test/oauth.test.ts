@@ -9,7 +9,7 @@ import { issueConnectToken, sha256hex } from '../src/oauth/connectTokens.js';
 import { exchangeAndStore, getGoogleAccessToken, type GoogleDeps } from '../src/oauth/google.js';
 import { aadFor, decrypt, encrypt } from '../src/oauth/tokenCrypto.js';
 import { redactText, setLiteralSecrets } from '../src/redact.js';
-import { baseEnv, buttonPayload, harness, post, STUDENT, textPayload } from './helpers.js';
+import { baseEnv, buttonPayload, harness, post, STUDENT, textPayload , replyAfter } from './helpers.js';
 
 const CLIENT_ID = 'test-client.apps.googleusercontent.com';
 const b64u = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -50,9 +50,10 @@ function fakeGoogle(o: { refresh?: boolean; scope?: string; revokeStatus?: numbe
 
 type H = Awaited<ReturnType<typeof harness>>;
 async function connectLink(h: H) {
+  const before = h.sender.sent.length;
   await post(h.http, textPayload(STUDENT, 'connect google'));
   await h.drain();
-  const reply = h.sender.sent[h.sender.sent.length - 1]!.body;
+  const reply = replyAfter(h.sender.sent, before).body;
   const t = /connect\?t=([A-Za-z0-9_-]+)/.exec(reply)?.[1];
   expect(t).toBeTruthy();
   return t!;

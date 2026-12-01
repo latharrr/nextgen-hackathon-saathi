@@ -40,6 +40,11 @@ export class OutboxSender {
     for (const row of await this.store.expireStuckSending()) await this.flagUnknown(row, 'stuck in sending past lease');
     const row = await this.store.claimOutbox(LEASE_SECONDS);
     if (!row) return false;
+    // parts of one reply go strictly in order: a later part waits while an earlier one is queued or sending
+    if (await this.store.earlierPartPending(row)) {
+      await this.store.deferOutbox(row.id, 2);
+      return true; // other rows may still be ready
+    }
     this.inFlight = this.deliver(row);
     await this.inFlight;
     this.inFlight = null;

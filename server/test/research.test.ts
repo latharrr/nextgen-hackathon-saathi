@@ -6,7 +6,7 @@ import { parseDuckDuckGo, search, type SearchDeps } from '../src/research/search
 import type { ResearchDeps } from '../src/tools/research.js';
 import type { ToolResult } from '../src/tools/registry.js';
 import { ddgHtml, startFakeWeb } from '../scripts/fake-web.js';
-import { harness, post, STUDENT, textPayload } from './helpers.js';
+import { harness, post, STUDENT, textPayload, replyAfter } from './helpers.js';
 
 let web: Awaited<ReturnType<typeof startFakeWeb>>;
 beforeAll(async () => {
@@ -139,9 +139,10 @@ async function researchHarness(o: { searchStatus?: number; empty?: boolean } = {
   };
   const h = await harness({ extras: () => ({ research }) });
   const say = async (text: string) => {
+    const before = h.sender.sent.length;
     await post(h.http, textPayload(STUDENT, text));
     await h.drain();
-    return h.sender.sent[h.sender.sent.length - 1]!.body;
+    return replyAfter(h.sender.sent, before).body;
   };
   return { h, say };
 }

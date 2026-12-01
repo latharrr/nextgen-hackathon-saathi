@@ -225,6 +225,10 @@ export interface Store {
   claimOutbox(leaseSeconds: number): Promise<OutboxRow | null>;
   updateOutbox(id: string, patch: OutboxPatch): Promise<void>;
   expireStuckSending(): Promise<OutboxRow[]>; // sending past lease -> unknown
+  /** An earlier part of the same reply (same job, lower chunk_index) is still queued or sending. */
+  earlierPartPending(row: OutboxRow): Promise<boolean>;
+  /** Back to queued for a few seconds without using up an attempt (waiting for an earlier part). */
+  deferOutbox(id: string, seconds: number): Promise<void>;
   applyDeliveryStatus(waMessageId: string, status: 'sent' | 'delivered' | 'read' | 'failed'): Promise<boolean>;
   isActiveStudentPhone(phone: string): Promise<boolean>;
 

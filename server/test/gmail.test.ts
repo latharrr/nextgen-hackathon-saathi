@@ -17,7 +17,7 @@ import { SHEETS_SCOPE } from '../src/sheets/client.js';
 import { contentHash } from '../src/tools/gmailDrafts.js';
 import { FakeGmail, parseRaw } from '../scripts/fake-gmail.js';
 import { FakeSheets } from '../scripts/fake-sheets.js';
-import { buttonPayload, harness, post, STUDENT, testEnv, textPayload } from './helpers.js';
+import { buttonPayload, harness, post, STUDENT, testEnv, textPayload, replyAfter } from './helpers.js';
 
 const NOW = new Date('2026-11-30T18:00:00+05:30');
 const TRACKER = '1GMAILtrackerMock0000000000000000000000Ab';
@@ -61,15 +61,17 @@ async function setup(o: { env?: Record<string, string>; scopes?: string[]; email
   await h.store.saveSheet(h.student.id, 'tracker', TRACKER, 'Applications Tracker (MOCK)');
   let n = 0;
   const say = async (text: string) => {
+    const before = h.sender.sent.length;
     await post(h.http, textPayload(STUDENT, text, { id: `wamid.gm.${n++}`, ts: Math.floor(Date.now() / 1000) }));
     await h.drain();
-    return h.sender.sent[h.sender.sent.length - 1]!;
+    return replyAfter(h.sender.sent, before);
   };
   const newest = () => h.store.approvals[h.store.approvals.length - 1]!;
   const press = async (choice: 'yes' | 'no' | 'edit', a = newest()) => {
+    const before = h.sender.sent.length;
     await post(h.http, buttonPayload(STUDENT, buttonId(a, choice), { id: `wamid.gmb.${n++}` }));
     await h.drain();
-    return h.sender.sent[h.sender.sent.length - 1]!.body;
+    return replyAfter(h.sender.sent, before).body;
   };
   const creates = () => gmail.calls.filter((c) => c.startsWith('POST'));
   return { h, gmail, sheets, say, press, newest, creates, key };
@@ -427,7 +429,7 @@ describe('scopes and consent', () => {
   it('without the compose scope: the consent line with a connect link, and no card', async () => {
     const t = await setup({ scopes: ['openid', SHEETS_SCOPE] });
     const r = await t.say('draft email row 3');
-    expect(r.body).toMatch(/^I need your OK to create drafts in Gmail\. It only lets me write drafts, never send\. Tap to allow: https:\/\/saathi\.example\/connect\?t=[\w-]+$/);
+    expect(r.body).toMatch(/^I need your OK to create drafts in Gmail\. It only lets me write drafts, never send\. Tap to allow:\nhttps:\/\/saathi\.example\/connect\?t=[\w-]+$/);
     expect(t.h.store.approvals).toHaveLength(0);
     expect(t.creates()).toHaveLength(0);
   });
@@ -440,7 +442,7 @@ describe('scopes and consent', () => {
   it('the connect-link cap is shared by "connect google" and the Gmail consent line, and follows the config', async () => {
     const t = await setup({ scopes: ['openid', SHEETS_SCOPE], linksPerDay: 2 });
     expect((await t.say('connect google')).body).toMatch(/\/connect\?t=/);
-    expect((await t.say('draft email row 3')).body).toMatch(/^I need your OK to create drafts in Gmail\..*\/connect\?t=/);
+    expect((await t.say('draft email row 3')).body).toMatch(/^I need your OK to create drafts in Gmail\..*\/connect\?t=/s);
     // third link of the day: refused by both tools, no token issued
     const tokens = t.h.store.connectTokens.size;
     expect((await t.say('draft email row 3')).body).not.toMatch(/\/connect\?t=/);
@@ -496,13 +498,13 @@ describe('prompt injection through the tracker', () => {
 describe('plain copy', () => {
   it('cards, errors, the consent line and "Not sure it saved" are exactly the fixed copy', () => {
     expect(GLINES.cardFooter).toBe('This creates a draft in your Gmail. Nothing is sent.');
-    expect(createdLine('L', 'S')).toBe('Draft is in your Gmail. Nothing was sent. Open it: L. Subject: S.');
-    expect(alreadyLine('L')).toBe("That draft already exists: L. I didn't make a second one.");
-    expect(consentLine('L')).toBe("I need your OK to create drafts in Gmail. It only lets me write drafts, never send. Tap to allow: L");
+    expect(createdLine('L', 'S')).toBe('Draft is in your Gmail. Nothing was sent. Subject: S. Open it:\nL');
+    expect(alreadyLine('L')).toBe("That draft already exists, I didn't make a second one:\nL");
+    expect(consentLine('L')).toBe("I need your OK to create drafts in Gmail. It only lets me write drafts, never send. Tap to allow:\nL");
     expect(GLINES.noRecipient).toBe("Who should this go to? Send the email address, or say 'no recipient' and I'll leave To empty.");
     expect(missingFactLine('your degree')).toBe("I can't write that line without your degree. Send it, or say 'skip' and I'll leave it out.");
     expect(GLINES.badAddress).toBe("That doesn't look like a single email address. Send one address.");
-    expect(notSureLine('L')).toBe("I couldn't confirm the draft saved. It may already be in your Drafts folder, please check before I try again: L.");
+    expect(notSureLine('L')).toBe("I couldn't confirm the draft saved. It may already be in your Drafts folder, please check before I try again:\nL");
     expect(GLINES.off).toBe("Gmail drafts aren't turned on yet.");
   });
   it('links: the per-draft link uses the message id and the encoded account email; without an email they fall back to /u/0/', () => {

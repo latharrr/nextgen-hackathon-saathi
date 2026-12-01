@@ -8,7 +8,7 @@ import { SHEETS_SCOPE } from '../src/sheets/client.js';
 import { FakeGmail } from '../scripts/fake-gmail.js';
 import { FakeSheets } from '../scripts/fake-sheets.js';
 import type { Provider } from '../src/agent/types.js';
-import { buttonPayload, harness, post, STUDENT, textPayload } from './helpers.js';
+import { buttonPayload, harness, post, STUDENT, textPayload, replyAfter } from './helpers.js';
 
 const TRACKER = '1SENDtrackerMock00000000000000000000000Ab';
 export const SENT = sentFolderLink('asha@example.com');
@@ -58,15 +58,17 @@ export async function sendSetup(o: { env?: Record<string, string>; scopes?: stri
   await h.store.saveSheet(h.student.id, 'tracker', TRACKER, 'Applications Tracker (MOCK)');
   let n = 0;
   const say = async (text: string) => {
+    const before = h.sender.sent.length;
     await post(h.http, textPayload(STUDENT, text, { id: `wamid.sd.${n++}`, ts: Math.floor(Date.now() / 1000) }));
     await h.drain();
-    return h.sender.sent[h.sender.sent.length - 1]!;
+    return replyAfter(h.sender.sent, before);
   };
   const newest = () => h.store.approvals[h.store.approvals.length - 1]!;
   const press = async (choice: 'yes' | 'no' | 'edit', a = newest()) => {
+    const before = h.sender.sent.length;
     await post(h.http, buttonPayload(STUDENT, buttonId(a, choice), { id: `wamid.sdb.${n++}` }));
     await h.drain();
-    return h.sender.sent[h.sender.sent.length - 1]!.body;
+    return replyAfter(h.sender.sent, before).body;
   };
   /** Runs send_email for an approval directly at a given job id (a retried job, a racing worker). */
   const runYes = (jobId: number, a = newest()) =>
