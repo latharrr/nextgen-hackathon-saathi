@@ -6,6 +6,7 @@
 <title>Saathi: your campus companion on WhatsApp</title>
 <meta name="description" content="Saathi is one WhatsApp chat that tracks deadlines, updates your Google Sheets, fills forms and handles email, only after your Yes, with proof.">
 <meta name="theme-color" content="#FFFFFF">
+<script>if(!matchMedia("(prefers-reduced-motion: reduce)").matches)document.documentElement.classList.add("loading");setTimeout(function(){document.documentElement.classList.remove("loading")},6000)</script>
 <meta property="og:title" content="Saathi: your campus companion on WhatsApp">
 <meta property="og:description" content="One chat for forms, sheets, reminders and email. It asks first, acts once, and shows proof.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='430 280 740 1040'%3E%3Cpath d='M1090 634A290 272 0 1 0 800 906' fill='none' stroke='%232A5CFF' stroke-width='146'/%3E%3Cpath d='M1090 634A290 272 0 1 0 800 906' fill='none' stroke='%230F1529' stroke-width='146' transform='rotate(180 800 800)'/%3E%3C/svg%3E">
@@ -76,16 +77,16 @@ main,footer{position:relative;z-index:1}
 .close{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:46px;height:46px;border-radius:14px;background:#fff;border:1px solid var(--line);cursor:pointer;z-index:61;display:grid;place-items:center}
 .modal{width:min(420px,100%);margin:auto;background:#fff;border-radius:30px;padding:28px;color:var(--ink);box-shadow:0 30px 80px rgba(15,21,41,.25);animation:pop .3s cubic-bezier(.2,.8,.2,1)}
 .qr{width:200px;height:200px;margin:18px auto;border-radius:18px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;padding:14px}
-/* loader (first visit only) */
-.loader{position:fixed;inset:0;z-index:100;background:#fff;display:none;pointer-events:none;will-change:transform}
-.loader.on{display:block}
-.loader.out{transform:translateY(-100%);transition:transform .6s cubic-bezier(.7,0,.2,1)}
-.loader .n{position:absolute;top:6px;left:max(24px,2vw);font-size:clamp(90px,12vw,170px);line-height:1;font-weight:300;letter-spacing:-.04em}
-.loader .t{position:absolute;left:max(24px,2vw);bottom:28px;font-size:22px;line-height:1.1}
-.loader .l{position:absolute;right:max(24px,2vw);top:22px}
-.loader .l .lg{width:30px;height:42px}
-.loader .tile{position:absolute;left:50%;top:50%;width:120px;height:160px;transform:translate(-50%,-50%) scale(var(--k,.5));border-radius:14px;background:linear-gradient(160deg,#2A5CFF,#7EA0FF);display:grid;place-items:center;--l1:#fff;--l2:var(--ink)}
-.loader .tile .lg{width:44px;height:62px}
+/* loader: centred, shown from the first paint, fades out once the page is ready */
+.loader{position:fixed;inset:0;z-index:100;background:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;gap:22px;pointer-events:none;opacity:1;transition:opacity .45s ease}
+html.loading .loader{display:flex}
+html.loading body{overflow:hidden}
+.loader.out{opacity:0}
+.loader .lg{width:44px;height:62px;animation:lpulse 1.4s ease-in-out infinite}
+.loader .bar{width:160px;height:3px;border-radius:3px;background:var(--line);overflow:hidden}
+.loader .bar i{display:block;height:100%;width:100%;background:var(--blue);transform:scaleX(var(--k,.08));transform-origin:left;transition:transform .25s ease}
+.loader .t{font-size:15px;color:var(--soft)}
+@keyframes lpulse{50%{transform:scale(.92);opacity:.75}}
 /* CSS phone and chat */
 .phone{--pw:270px;width:var(--pw);aspect-ratio:9/19.3;border-radius:calc(var(--pw)*.16);background:#0B0C10;padding:calc(var(--pw)*.035);box-shadow:0 30px 70px rgba(15,21,41,.25),inset 0 0 0 2px #2a2d35;position:relative;flex:none}
 .phone.land{aspect-ratio:19.3/9;width:auto;height:var(--pw)}
@@ -415,7 +416,7 @@ fieldset.fld{border:0;padding:0;margin:0}
 </svg>
 <div class="glow" aria-hidden="true"></div>
 
-<div class="loader" id="loader" aria-hidden="true"><div class="n" id="ln">0</div><div class="tile" id="lt"><svg class="lg"><use href="#lg"/></svg></div><div class="t">Your deadlines,<br>handled.</div><div class="l"><svg class="lg"><use href="#lg"/></svg></div></div>
+<div class="loader" id="loader" aria-hidden="true"><svg class="lg"><use href="#lg"/></svg><div class="bar"><i id="lbar"></i></div><div class="t">Your deadlines, handled.</div></div>
 
 <a class="logo" href="#home" aria-label="Saathi home"><svg class="lg" aria-hidden="true"><use href="#lg"/></svg>saathi</a>
 
@@ -974,14 +975,18 @@ const io=new IntersectionObserver(es=>es.forEach(en=>{
 const gpanel=$('.gpanel'), tabsWrap=$('#tabsWrap'); let orbitOn=false;
 $$('.loop').forEach(el=>{ el.classList.add('idle'); io.observe(el); }); io.observe(gpanel); io.observe(tabsWrap);
 
-/* ---------- loader (first visit only) ---------- */
-function loader(ms){
- if(RM) return;
- const Ld=$('#loader'), n=$('#ln'), t=$('#lt'); Ld.classList.add('on');
- const t0=performance.now();
- const step=now=>{ const k=clamp((now-t0)/ms); n.textContent=Math.round(ease(k)*99); t.style.setProperty('--k',.5+k*.6);
-  if(k<1) requestAnimationFrame(step); else { Ld.classList.add('out'); setTimeout(()=>Ld.classList.remove('on','out'),620); } };
- requestAnimationFrame(step);
+/* ---------- loader: progress follows real readiness, then fades ---------- */
+const lbar=$('#lbar'); const setK=k=>lbar&&lbar.style.setProperty('--k',k);
+setK(.55);
+function loaderDone(){
+ const Ld=$('#loader'), html=document.documentElement; if(!html.classList.contains('loading')) return;
+ setK(1); setTimeout(()=>{ Ld.classList.add('out'); setTimeout(()=>{ html.classList.remove('loading'); Ld.classList.remove('out'); },460); },220);
+}
+function loader(){
+ const t0=performance.now(), minMs=450;
+ const fontsP=document.fonts?document.fonts.ready:Promise.resolve();
+ fontsP.then(()=>setK(.85));
+ Promise.race([fontsP,new Promise(r=>setTimeout(r,2500))]).then(()=>{ const wait=Math.max(0,minMs-(performance.now()-t0)); setTimeout(()=>requestAnimationFrame(loaderDone),wait); });
 }
 
 /* ---------- layout cache: measured on route and resize, never per frame ---------- */
@@ -1009,7 +1014,7 @@ function route(first){
  $('#cta').hidden=view==='notfound'; $('#optout').hidden=view==='notfound'||view==='delete';
  document.title={home:'Saathi: your campus companion on WhatsApp','how-it-works':'How Saathi works',safety:'Saathi safety',access:'Get Saathi access',privacy:'Saathi privacy policy',terms:'Saathi terms and conditions',delete:'Delete my Saathi data',notfound:'Page not found · Saathi'}[view];
  rvEls=$$('[data-view="'+view+'"] .rv'); rvEls.forEach(e=>e._n=-1);
- scrollTo(0,true); if(first) loader(900);
+ scrollTo(0,true); if(first) loader();
  resizeGL(); measure(); lastY=-1;
 }
 addEventListener('hashchange',()=>{shut();route(false)});
