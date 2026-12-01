@@ -15,8 +15,13 @@ const lpuLive = [
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // The marketing site is one static page in public/landing.html, served at "/".
+  async rewrites() {
+    return { beforeFiles: [{ source: '/', destination: '/landing.html' }], afterFiles: [], fallback: [] };
+  },
   async headers() {
     return [
+      { source: '/landing.html', headers: [{ key: 'Cache-Control', value: 'public, max-age=300, stale-while-revalidate=86400' }] },
       { source: '/connect', headers: noStore },
       { source: '/connect/:path*', headers: noStore },
       { source: '/connect/lpu-live', headers: lpuLive },

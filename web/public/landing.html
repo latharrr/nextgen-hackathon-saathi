@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Saathi: your campus companion on WhatsApp</title>
+<meta name="description" content="Saathi is one WhatsApp chat that tracks deadlines, updates your Google Sheets, fills forms and handles email, only after your Yes, with proof.">
+<meta name="theme-color" content="#FFFFFF">
+<meta property="og:title" content="Saathi: your campus companion on WhatsApp">
+<meta property="og:description" content="One chat for forms, sheets, reminders and email. It asks first, acts once, and shows proof.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='430 280 740 1040'%3E%3Cpath d='M1090 634A290 272 0 1 0 800 906' fill='none' stroke='%232A5CFF' stroke-width='146'/%3E%3Cpath d='M1090 634A290 272 0 1 0 800 906' fill='none' stroke='%230F1529' stroke-width='146' transform='rotate(180 800 800)'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+<style>
+/* Performance notes:
+   - One rAF loop. Section positions are measured once (and on resize), never per frame.
+   - WebGL renders only when the story is on screen and something changed.
+   - CSS loops (marquees, orbit rings, pulses) pause when off screen.
+   - No backdrop blur on scroll-tracking elements; below-the-fold blocks use content-visibility. */
+:root{color-scheme:light;--bg:#FFFFFF;--bg2:#F5F7FC;--ink:#0F1529;--mute:#B4BBD0;--soft:#535C79;--line:#E3E7F0;--blue:#2A5CFF;--blue2:#1F49E0;--sky:#EAF0FF;--ok:#0E9F5B;--r:28px;--sh:0 1px 2px rgba(15,21,41,.04),0 12px 32px rgba(15,21,41,.07)}
+*{box-sizing:border-box;min-width:0}
+html.lenis,html.lenis body{height:auto}.lenis.lenis-smooth{scroll-behavior:auto!important}.lenis.lenis-stopped{overflow:hidden}.lenis.lenis-smooth [data-lenis-prevent]{overscroll-behavior:contain}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.45 Outfit,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit}button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+h1,h2,h3,p{margin:0}
+.d1{font-size:clamp(46px,7.9vw,116px);line-height:.9;letter-spacing:-.025em;font-weight:400;text-wrap:balance}
+.d3{font-size:clamp(30px,3.4vw,48px);line-height:1.05;letter-spacing:-.01em;font-weight:400}
+.lead{font-size:clamp(26px,3.3vw,46px);line-height:1.15;letter-spacing:-.01em}
+.small{font-size:13px;color:var(--soft)}
+.body{font-size:16px;line-height:1.4;color:var(--soft);max-width:320px}
+.blue{color:var(--blue)}
+.wrap{padding-inline:max(24px,2vw)}
+.glow{position:fixed;inset:0;pointer-events:none;z-index:0;background:radial-gradient(55vw 55vh at 88% 8%,rgba(42,92,255,.10),transparent 70%),radial-gradient(45vw 45vh at 6% 96%,rgba(42,92,255,.06),transparent 70%);transform:translateZ(0);contain:strict}
+main,footer{position:relative;z-index:1}
+.lg{display:inline-block;vertical-align:middle}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 22px;border-radius:999px;background:var(--blue);color:#fff;border:0;font-size:15px;font-weight:500;text-decoration:none;cursor:pointer;transition:background .2s;box-shadow:0 6px 18px rgba(42,92,255,.28)}
+.btn:hover{background:var(--blue2)}
+.btn.alt{background:#fff;color:var(--ink);border:1px solid var(--line);box-shadow:none}
+.btn.alt:hover{border-color:#c9d0e2}
+.ib{width:46px;height:46px;display:inline-grid;place-items:center;border-radius:14px;background:#fff;border:1px solid var(--line);cursor:pointer;color:var(--ink);text-decoration:none;flex:none}
+.ib.round{border-radius:999px}
+.ib:hover{border-color:#c9d0e2}
+.ib svg,.btn svg{width:18px;height:18px}
+/* fixed chrome: transform/opacity only */
+.logo{position:fixed;top:16px;right:max(24px,2vw);z-index:40;display:flex;align-items:center;gap:8px;font-size:22px;font-weight:500;letter-spacing:-.02em;text-decoration:none;color:var(--ink);background:rgba(255,255,255,.92);padding:6px 12px 6px 8px;border-radius:14px;transition:transform .35s,opacity .35s;will-change:transform}
+.logo .lg{width:22px;height:31px}
+.logo.away{transform:translateY(-140%);opacity:0;pointer-events:none}
+.pill{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:45;display:flex;align-items:center;gap:4px;padding:5px;border-radius:18px;background:rgba(255,255,255,.96);border:1px solid var(--line);box-shadow:var(--sh);transition:gap .35s,background .35s;will-change:transform}
+.pill .ham{width:60px;height:44px;border:0;background:transparent;cursor:pointer;display:grid;place-items:center;transition:width .35s,opacity .25s;overflow:hidden}
+.pill .mk{width:64px;height:44px;display:grid;place-items:center;--l1:var(--blue);--l2:var(--ink);transition:width .35s}
+.pill .mk .lg{width:20px;height:28px}
+.pill .go{height:44px;padding:0 20px;border-radius:13px;background:var(--blue);color:#fff;border:0;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;transition:max-width .35s,padding .35s,opacity .25s;max-width:220px;overflow:hidden}
+.pill.mini{background:var(--ink);border-color:var(--ink);gap:0}
+.pill.mini .ham{width:0;opacity:0;pointer-events:none}
+.pill.mini .go{max-width:0;padding:0;opacity:0;pointer-events:none}
+.pill.mini .mk{width:52px;height:34px;--l1:#7EA0FF;--l2:#fff}
+@media (hover:hover){.pill.mini:hover{background:#fff;border-color:var(--line);gap:4px}.pill.mini:hover .ham{width:60px;opacity:1;pointer-events:auto}.pill.mini:hover .go{max-width:220px;padding:0 20px;opacity:1;pointer-events:auto}.pill.mini:hover .mk{width:64px;height:44px;--l1:var(--blue);--l2:var(--ink)}}
+/* menu + modals */
+.scrim{position:fixed;inset:0;z-index:60;background:rgba(15,21,41,.38);display:none;align-items:flex-end;justify-content:center;padding:16px 16px 76px}
+.scrim.on{display:flex}
+.mcard{width:min(400px,100%);background:#fff;color:var(--ink);border-radius:30px;padding:30px 26px 24px;box-shadow:0 30px 80px rgba(15,21,41,.25);animation:pop .3s cubic-bezier(.2,.8,.2,1)}
+@keyframes pop{from{transform:translateY(16px);opacity:0}}
+.mcard nav a{display:block;font-size:30px;line-height:1.2;text-decoration:none}
+.mcard nav a:hover,.mcard nav a[aria-current=page]{color:var(--blue)}
+.mcard .sm{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:20px 0 22px;padding-top:18px;border-top:1px solid var(--line);font-size:14px;color:var(--soft)}
+.mcard .sm a,.mcard .sm button{background:none;border:0;padding:0;text-align:left;cursor:pointer;text-decoration:none;color:inherit}
+.mcard .dl{width:100%;height:50px;border-radius:14px;background:var(--blue);color:#fff;border:0;cursor:pointer;font-size:15px;font-weight:500}
+.close{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:46px;height:46px;border-radius:14px;background:#fff;border:1px solid var(--line);cursor:pointer;z-index:61;display:grid;place-items:center}
+.modal{width:min(420px,100%);margin:auto;background:#fff;border-radius:30px;padding:28px;color:var(--ink);box-shadow:0 30px 80px rgba(15,21,41,.25);animation:pop .3s cubic-bezier(.2,.8,.2,1)}
+.qr{width:200px;height:200px;margin:18px auto;border-radius:18px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;padding:14px}
+/* loader (first visit only) */
+.loader{position:fixed;inset:0;z-index:100;background:#fff;display:none;pointer-events:none;will-change:transform}
+.loader.on{display:block}
+.loader.out{transform:translateY(-100%);transition:transform .6s cubic-bezier(.7,0,.2,1)}
+.loader .n{position:absolute;top:6px;left:max(24px,2vw);font-size:clamp(90px,12vw,170px);line-height:1;font-weight:300;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.loader .t{position:absolute;left:max(24px,2vw);bottom:28px;font-size:22px;line-height:1.1}
+.loader .l{position:absolute;right:max(24px,2vw);top:22px}
+.loader .l .lg{width:30px;height:42px}
+.loader .tile{position:absolute;left:50%;top:50%;width:120px;height:160px;transform:translate(-50%,-50%) scale(var(--k,.5));border-radius:14px;background:linear-gradient(160deg,#2A5CFF,#7EA0FF);display:grid;place-items:center;--l1:#fff;--l2:var(--ink)}
+.loader .tile .lg{width:44px;height:62px}
+/* CSS phone and chat */
+.phone{--pw:270px;width:var(--pw);aspect-ratio:9/19.3;border-radius:calc(var(--pw)*.16);background:#0B0C10;padding:calc(var(--pw)*.035);box-shadow:0 30px 70px rgba(15,21,41,.25),inset 0 0 0 2px #2a2d35;position:relative;flex:none}
+.phone.land{aspect-ratio:19.3/9;width:auto;height:var(--pw)}
+.scr{position:absolute;inset:calc(var(--pw)*.035);border-radius:calc(var(--pw)*.125);background:#EFF2F7;color:#111B21;overflow:hidden;display:flex;flex-direction:column;font-size:calc(var(--pw)*.043)}
+.phone.land .scr{font-size:calc(var(--pw)*.06)}
+.sb{display:flex;justify-content:space-between;align-items:center;padding:1.1em 1.6em .4em;font-size:.85em;font-weight:600;background:#fff}
+.sb i{width:2.2em;height:.9em;border-radius:3px;border:1.5px solid currentColor;opacity:.8}
+.isl{position:absolute;top:.75em;left:50%;transform:translateX(-50%);width:28%;height:1.55em;border-radius:99px;background:#000;z-index:2}
+.hd{display:flex;align-items:center;gap:.6em;padding:.45em 1em .7em;background:#fff;border-bottom:1px solid #e6e9ef}
+.av{width:2.1em;height:2.1em;border-radius:50%;background:#fff;border:1px solid #e3e7f0;display:grid;place-items:center;flex:none;--l1:var(--blue);--l2:var(--ink)}
+.av .lg{width:46%;height:64%}
+.hd b{display:block;font-weight:500;line-height:1.1}.hd small{color:#0E9F5B;font-size:.78em}
+.cb{flex:1;display:flex;flex-direction:column;gap:.45em;padding:.9em .8em;overflow:hidden}
+.m{max-width:84%;padding:.5em .7em;border-radius:.8em;line-height:1.3;background:#fff;color:#111B21;align-self:flex-start;box-shadow:0 1px .5px rgba(11,20,26,.13)}
+.m.me{align-self:flex-end;background:#D9FDD3}
+.m time{display:block;text-align:right;font-size:.7em;opacity:.55;margin-top:.15em}
+.m b{font-weight:600}
+.ac{align-self:flex-start;width:84%;display:grid;gap:2px}
+.ac .m{max-width:100%;border-radius:.8em .8em .2em .2em;box-shadow:none}
+.ac button,.ac span.bt{background:#fff;border:0;color:#027EB5;padding:.5em;font-size:1em;text-align:center;cursor:pointer;border-radius:.2em;font-weight:500}
+.ac>:last-child{border-radius:.2em .2em .8em .8em}
+.ac button:hover{background:#f5f8fb}
+.ib2{display:flex;gap:.5em;padding:.5em .7em 1em;background:#EFF2F7}.ib2 span{flex:1;height:2.2em;border-radius:99px;background:#fff;color:#8a93a6;display:flex;align-items:center;padding-left:1em;font-size:.9em}.ib2 i{width:2.2em;height:2.2em;border-radius:50%;background:#00A884}
+.chips{display:flex;gap:.4em;flex-wrap:wrap}.chips span{border:1px solid #d5dbe8;background:#fff;border-radius:99px;padding:.25em .7em;font-size:.8em}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--blue);margin-right:8px;vertical-align:middle}
+/* STORY (home 3D) */
+.story{height:520vh;position:relative}
+.stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;contain:layout paint}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .5s}
+.stage.gl canvas{opacity:1}
+.scene{position:absolute;inset:0;pointer-events:none;opacity:0;will-change:opacity,transform}
+.scene:not(.sc0){visibility:hidden}
+.scene .row,.scene a,.scene button{pointer-events:auto}
+.sc0 h1{position:absolute;top:18px;left:max(24px,2vw);max-width:62vw}
+.glyph{display:inline-block;width:.6em;height:.6em;vertical-align:.04em;margin:0 .05em;color:var(--blue)}
+.sc0 .bl{position:absolute;left:max(24px,2vw);bottom:96px;display:grid;gap:18px}
+.sc0 .br{position:absolute;right:max(24px,2vw);bottom:96px;display:flex;gap:10px;align-items:stretch}
+.mini-c{background:#fff;border:1px solid var(--line);box-shadow:var(--sh);border-radius:20px;padding:16px;font-size:14px;line-height:1.3;width:200px;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
+.lockmini{width:118px;border-radius:18px;background:linear-gradient(170deg,#2A5CFF,#0F1529 85%);padding:10px;display:flex;flex-direction:column;justify-content:flex-end;font-size:10.5px;color:#fff}
+.lockmini div{background:rgba(255,255,255,.18);border-radius:10px;padding:7px}
+.tx{position:absolute;left:max(24px,2vw);display:grid;gap:18px;max-width:min(620px,46vw)}
+@media (max-width:1280px){.sc0 .br{display:none}}
+.sc1 .tx{top:50%;transform:translateY(-50%)}
+.sc2 .tx{bottom:104px}
+.sc3 .tx{top:54%;transform:translateY(-50%)}
+.fallback{position:absolute;inset:0;display:none;place-items:center;padding-top:18vh}
+@media (min-width:701px){.fallback{justify-items:end;padding:22vh 16vw 0 0}}
+.nogl .fallback{display:grid}
+/* lock screen tile */
+.lock{height:260vh;position:relative}
+.lock .stick{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;contain:layout paint}
+.lock h2{position:absolute;left:0;right:0;top:8vh;text-align:center;font-size:clamp(46px,8.6vw,132px);line-height:.95;letter-spacing:-.03em;font-weight:400;will-change:opacity,transform;padding:0 20px}
+.tile{position:absolute;left:50%;top:50%;width:94vw;height:86vh;margin:-43vh 0 0 -47vw;border-radius:var(--r);overflow:hidden;background:radial-gradient(120% 90% at 75% 0%,#9DB6FF 0,#2A5CFF 45%,#1F49E0 100%);display:grid;place-items:center;transform:translate3d(0,var(--ty,20vh),0) scale(var(--ts,.3));will-change:transform;color:#fff}
+.tile .ls{display:grid;justify-items:center;gap:6px;text-align:center}
+.tile .clk{font-size:clamp(70px,9vw,120px);font-weight:300;letter-spacing:-.03em;line-height:1}
+.tile .dt{font-size:18px;opacity:.9}
+.note{margin-top:26px;width:min(380px,80vw);text-align:left;background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.25);border-radius:22px;padding:14px 16px;display:grid;grid-template-columns:42px 1fr;gap:4px 12px;font-size:15px;line-height:1.3}
+.note .av{grid-row:span 2;width:42px;height:42px;border-radius:11px;font-size:16px}
+/* sections */
+.sec{padding:clamp(80px,11vw,170px) max(24px,2vw)}
+.center{text-align:center;margin-inline:auto}
+.stat h2{font-size:clamp(52px,9.5vw,140px);line-height:.92;letter-spacing:-.03em;font-weight:400;text-align:center}
+.stat p{margin:28px auto 0;max-width:640px;text-align:center;font-size:clamp(18px,1.8vw,23px);line-height:1.35;color:var(--soft)}
+.rv .w{color:var(--mute);transition:color .2s}.rv .w.on{color:var(--ink)}
+.hr{border:0;border-top:1px solid var(--line);margin:0 max(24px,2vw)}
+.hscroll{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding:40px max(24px,2vw) 12px;scrollbar-width:none;scroll-padding-inline:max(24px,2vw);overscroll-behavior-x:contain}
+.hscroll::-webkit-scrollbar{display:none}
+.hscroll>*{scroll-snap-align:start;flex:none}
+.aud{width:clamp(270px,31vw,440px);aspect-ratio:1/1.05;border-radius:var(--r);position:relative;overflow:hidden;padding:18px;display:flex;flex-direction:column;justify-content:space-between}
+.aud .avs{display:flex}.aud .avs span{width:34px;height:34px;border-radius:50%;border:2px solid #fff;margin-right:-9px;display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--ink)}
+.aud .lb{align-self:flex-start;background:#fff;border-radius:999px;padding:8px 14px;font-size:14px;box-shadow:var(--sh)}
+.aud .ui{position:absolute;left:50%;top:50%;transform:translate(-50%,-48%) rotate(-3deg);width:74%;background:#fff;border-radius:18px;padding:14px;font-size:13.5px;display:grid;gap:8px;box-shadow:0 20px 44px rgba(15,21,41,.16)}
+.aud .ui .r{display:flex;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--bg2)}
+.navbtns{display:flex;gap:8px;justify-content:flex-end;padding:8px max(24px,2vw) 0}
+/* tabs */
+.tabs{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,5vw,80px);align-items:center;margin-top:56px}
+.ti{border:0;border-top:1px solid var(--line);padding:18px 0;cursor:pointer;background:none;text-align:left;width:100%;position:relative}
+.ti h3{font-size:clamp(20px,1.8vw,26px);font-weight:400;color:var(--mute);transition:color .3s}
+.ti p{font-size:15px;color:var(--soft);max-height:0;overflow:hidden;transition:max-height .4s,margin .4s;max-width:440px}
+.ti.on h3{color:var(--ink)}.ti.on p{max-height:90px;margin-top:8px}
+.ti .bar{position:absolute;left:0;top:-1px;height:2px;width:100%;background:var(--blue);transform:scaleX(0);transform-origin:left}
+.ti.on .bar{animation:bar 6s linear forwards}
+.tabs.paused .ti.on .bar{animation-play-state:paused}
+@keyframes bar{to{transform:scaleX(1)}}
+.tp{position:relative;aspect-ratio:16/11;border-radius:var(--r);overflow:hidden;background:linear-gradient(135deg,#1F49E0,#2A5CFF 45%,#9DB6FF)}
+.tp .pn{position:absolute;inset:0;display:grid;place-items:center;opacity:0;transition:opacity .45s;padding:20px;visibility:hidden}
+.tp .pn.on{opacity:1;visibility:visible}
+/* bento */
+.bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;margin-top:56px}
+.b{border-radius:var(--r);background:var(--bg2);border:1px solid var(--line);padding:clamp(22px,3vw,40px);min-height:300px;position:relative;overflow:hidden}
+.b.bl{background:var(--blue);border-color:var(--blue);color:#fff}.b.bl p{color:#dbe4ff}
+.b h3{font-size:clamp(24px,2.2vw,32px);font-weight:400;margin-bottom:14px}
+.b p{font-size:15px;color:var(--soft);max-width:400px}
+.s5{grid-column:span 5}.s7{grid-column:span 7}
+.b.sk{background:radial-gradient(90% 90% at 85% 0%,rgba(42,92,255,.16),transparent 60%),var(--bg2)}
+.proof{display:grid;gap:12px;max-width:460px;margin-left:auto}
+.pcard{background:#fff;border:1px solid var(--line);border-radius:18px;padding:16px;font-size:15px;box-shadow:var(--sh)}
+.big{font-size:52px;font-weight:300;line-height:1;letter-spacing:-.02em}
+.ok{color:var(--ok)}
+.trio{display:flex;gap:12px;justify-content:center;align-items:flex-end;height:100%;flex-wrap:wrap}
+.trio>div{display:grid;justify-items:center;gap:10px}
+.trio .phone{--pw:150px}.trio .scr{font-size:10.5px}
+.tag{border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 12px;font-size:12.5px;white-space:nowrap}
+.arrowb{position:absolute;right:24px;bottom:24px}
+/* transcripts */
+.tc{width:clamp(280px,30vw,400px);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:grid;gap:14px;align-content:start;background:#fff;box-shadow:var(--sh)}
+.tc .top{display:flex;justify-content:space-between;font-size:12px;color:var(--soft)}
+.tc h3{font-size:19px;font-weight:400}
+.tc .ln{font-size:14.5px;line-height:1.45;color:var(--soft);display:grid;gap:6px}
+.tc .ln b{color:var(--ink);font-weight:500}
+/* marquee */
+.mq{overflow:hidden;white-space:nowrap;padding:20px 0;color:#D9E0F2;contain:content}
+.mq div{display:inline-block;font-size:clamp(80px,13vw,200px);letter-spacing:-.03em;animation:mq 30s linear infinite;will-change:transform}
+@keyframes mq{to{transform:translate3d(-50%,0,0)}}
+.gpanel{margin:0 max(24px,2vw);border-radius:var(--r) var(--r) 60px 60px;background:linear-gradient(120deg,#1F49E0,#2A5CFF 50%,#9DB6FF);min-height:min(68vh,620px);display:grid;place-items:center;padding:40px 16px;overflow:hidden}
+.timer{display:flex;align-items:baseline;justify-content:center;gap:.15em;font-weight:300;letter-spacing:-.03em;color:var(--ink);font-variant-numeric:tabular-nums}
+.timer b{font-weight:300;font-size:4.6em;line-height:1}.timer i{font-style:normal;font-size:2.6em;color:var(--blue)}
+/* paused loops when off screen */
+.mq.idle div,.idle .ptrack,.idle .orb,.idle .core::before,.idle .core::after{animation-play-state:paused!important}
+/* faq */
+.faq{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:40px}
+.faq details{border-bottom:1px solid var(--line);padding:22px 0;max-width:680px}
+.faq summary{cursor:pointer;list-style:none;font-size:clamp(20px,1.8vw,25px);display:flex;justify-content:space-between;gap:16px}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";color:var(--blue);transition:transform .3s;flex:none}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq details p{color:var(--soft);font-size:16px;margin-top:12px;max-width:580px}
+.faq h3{font-size:26px;font-weight:400;margin-bottom:10px}
+/* cta + footer */
+.cta{text-align:center;padding:clamp(100px,13vw,190px) 24px 80px}
+.cta h2{font-size:clamp(50px,8.5vw,124px);line-height:.95;letter-spacing:-.03em;font-weight:400}
+.cta p{font-size:clamp(20px,2vw,25px);margin:20px auto 28px;max-width:540px;color:var(--soft)}
+.cta .row{justify-content:center}
+.cv{content-visibility:auto;contain-intrinsic-size:auto 900px}
+footer{padding:40px max(24px,2vw) 0;overflow:hidden;background:var(--bg2);border-top:1px solid var(--line)}
+.ft{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr) auto;gap:32px;align-items:start}
+.qrt{display:flex;gap:18px;align-items:center}
+.qrt>button{width:88px;height:88px;border-radius:24px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;cursor:pointer;flex:none}
+.fcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.fcols a,.fcols button{display:block;font-size:17px;text-decoration:none;margin-bottom:8px;background:none;border:0;padding:0;cursor:pointer;text-align:left;color:var(--ink)}
+.fcols a:hover,.fcols button:hover{color:var(--blue)}
+.legal{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:56px;padding-top:24px;font-size:12.5px;color:var(--soft)}
+.word{display:flex;align-items:flex-end;gap:2vw;margin:50px 0 -3.2vw -.5vw;--l1:var(--blue);--l2:var(--ink)}
+.word .lg{width:15vw;height:21vw;flex:none;margin-bottom:3.6vw}
+.word span{font-size:clamp(120px,25vw,400px);line-height:.8;letter-spacing:-.05em;font-weight:500;white-space:nowrap;color:var(--ink)}
+/* inner pages */
+.hero2{padding:22px max(24px,2vw) 0;min-height:84vh;display:grid;grid-template-rows:auto 1fr;gap:40px}
+.hero2 h1{max-width:78vw}
+.hero2 .bl{align-self:end;display:grid;gap:18px;padding-bottom:30px}
+.hero2.acc{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto;align-items:start}
+.panel{margin:0 max(24px,2vw);border-radius:var(--r);background:linear-gradient(125deg,#1F49E0,#2A5CFF 50%,#9DB6FF);display:grid;place-items:center;padding:56px 16px;overflow:hidden}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:56px}
+.fc{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r);padding:28px;display:grid;gap:12px;align-content:start;min-height:240px;text-align:left}
+.fc .ic{width:56px;height:56px;border-radius:50%;background:#fff;border:1px solid var(--line);display:grid;place-items:center;color:var(--blue);margin-bottom:30px}
+.fc .ic svg{width:24px;height:24px}
+.fc h3{font-size:22px;font-weight:400}.fc p{font-size:15px;color:var(--soft)}
+.hsteps{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:40px;margin-top:40px}
+.hsteps .pin{position:sticky;top:0;height:100vh;height:100svh;display:grid;place-items:center}
+.hsteps .pin .phone{--pw:min(300px,24vw)}
+.sw{position:absolute;inset:0;display:flex;flex-direction:column;opacity:0;transition:opacity .4s}
+.sw.on{opacity:1}
+.step{min-height:90vh;display:grid;align-content:center;gap:18px;max-width:520px}
+.step h2{font-size:clamp(40px,4.6vw,66px);line-height:.95;letter-spacing:-.02em;font-weight:400}
+.step p{color:var(--soft);font-size:16px}
+.apps{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.apps div{border:1px solid var(--line);background:#fff;border-radius:16px;padding:12px 14px;font-size:15px;display:grid;gap:2px}
+.apps small{color:var(--soft);font-size:12.5px}
+.toggle{display:inline-flex;gap:4px;padding:5px;border-radius:16px;border:1px solid var(--line);background:#fff}
+.toggle button{height:40px;padding:0 18px;border-radius:12px;border:0;background:transparent;cursor:pointer;font-size:15px}
+.toggle button[aria-pressed=true]{background:var(--blue);color:#fff}
+.plans{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:1080px;margin:50px auto 0}
+.plan{border:1px solid var(--line);border-radius:36px;padding:clamp(24px,3vw,36px);background:#fff;box-shadow:var(--sh);display:grid;gap:14px;align-content:start;transition:opacity .3s,transform .3s}
+.plans[data-f=reads] .plan.wr,.plans[data-f=writes] .plan.rd{opacity:.4;transform:scale(.98)}
+.plan h3{font-size:28px;font-weight:400}.plan>p{font-size:15px;color:var(--soft)}
+.plan ul{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:8px}
+.plan li{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-size:15px;background:var(--bg2)}
+.plan li .ck{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#E3F6EC;color:var(--ok);flex:none;font-size:13px}
+.plan li .y{border-radius:99px;padding:3px 10px;font-size:12.5px;background:var(--sky);color:var(--blue);border:1px solid #c9d7ff;flex:none}
+.code{margin:36px auto 0;width:min(380px,100%);border:1px solid var(--line);border-radius:20px;padding:16px 18px;display:flex;justify-content:space-between;align-items:center;background:#fff;box-shadow:var(--sh);text-align:left}
+.code small{display:block;color:var(--soft);font-size:12.5px}.code b{font-size:20px;font-weight:500;letter-spacing:.04em}
+.steps4{max-width:760px;margin:60px auto 0;text-align:left}
+.st4{display:flex;gap:26px;align-items:center;padding:24px 0;border-bottom:1px solid var(--line)}
+.st4:last-child{border:0}
+.st4 .n{width:76px;height:76px;border-radius:24px;background:linear-gradient(150deg,#5C84FF,#2A5CFF);color:#fff;display:grid;place-items:center;font-size:24px;flex:none}
+.st4 p{font-size:clamp(19px,1.9vw,24px);line-height:1.25}
+.phw{position:relative;margin:40px max(0px,6vw) 0 0}
+.float{position:absolute;right:-40px;top:58%;background:#fff;border:1px solid var(--line);box-shadow:var(--sh);border-radius:20px;padding:16px;width:200px;font-size:14px;display:grid;gap:12px}
+.nf{min-height:100vh;display:grid;place-items:center;text-align:center;gap:20px;align-content:center}
+.nf h1{font-size:clamp(140px,26vw,360px);line-height:.85;letter-spacing:-.05em;font-weight:300;color:var(--blue)}
+/* platforms */
+.plat{padding-inline:0}
+.wrap0{padding-inline:max(24px,2vw)}
+.plegend{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap;margin:24px 0 44px}
+.lgd{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;color:var(--soft)}
+.lgd span{display:flex;align-items:center;gap:8px}.lgd i{width:14px;height:14px;border-radius:50%;background:#C9CED8}.lgd i.c{background:conic-gradient(#EA4335 0 25%,#FBBC04 0 50%,#0F9D58 0 75%,#2A5CFF 0)}
+.pbar{overflow:hidden;padding:10px 0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent);mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent)}
+.ptrack{display:flex;gap:16px;width:max-content;animation:mq 48s linear infinite;will-change:transform}
+.pbar.rev .ptrack{animation-direction:reverse;animation-duration:56s}
+@media (hover:hover){.pbar:hover .ptrack{animation-play-state:paused}}
+.pa{display:flex;align-items:center;gap:16px;height:96px;padding:0 34px 0 16px;border-radius:999px;background:#fff;border:1px solid var(--line);box-shadow:0 1px 2px rgba(15,21,41,.04),0 6px 16px rgba(15,21,41,.06);flex:none}
+.pa .pi{width:64px;height:64px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;flex:none}
+.pa .pi svg{width:30px;height:30px}
+.pa b{display:block;font-size:24px;font-weight:500;letter-spacing:-.01em;white-space:nowrap}
+.pa small{font-size:13px;color:var(--ok)}
+.pa small::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:1px}
+.pa.soon{background:#F4F5F7;box-shadow:none}
+.pa.soon .pi{filter:grayscale(1);opacity:.55}.pa.soon b{color:#8A90A0}.pa.soon small{color:#9AA0AE}
+/* helper orbit */
+.orbit{height:330vh;position:relative}
+.ost{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;background:radial-gradient(55% 60% at 64% 54%,#1E3384 0,#121C45 45%,#0B1129 100%);color:#fff;contain:layout paint}
+.ost::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.55) 1px,transparent 1.6px);background-size:52px 52px;opacity:.16;-webkit-mask-image:radial-gradient(60% 60% at 64% 54%,#000,transparent);mask-image:radial-gradient(60% 60% at 64% 54%,#000,transparent)}
+.ohead{position:absolute;top:92px;left:max(24px,2vw);max-width:min(560px,40vw);z-index:3}
+.ohead .d1{color:#fff}.ohead .d1 span{color:#7EA0FF}
+.ohead p{color:#B9C4E6;font-size:17px;line-height:1.45;margin-top:22px;max-width:440px}
+.ring{position:absolute;left:66%;top:54%;width:min(68vh,48vw);aspect-ratio:1;transform:translate(-50%,-50%)}
+.orb{position:absolute;inset:0;border-radius:50%;border:1px dashed rgba(126,160,255,.4);animation:spin 70s linear infinite;will-change:transform}
+.orb.o2{inset:20%;border:1px solid rgba(126,160,255,.18);animation-duration:45s;animation-direction:reverse}
+.orb.o3{inset:-14%;border:1px solid rgba(126,160,255,.08);animation:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.links{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.links line{stroke:rgba(126,160,255,.22);stroke-width:1.2;transition:stroke .3s}
+.links line.on{stroke:#7EA0FF;stroke-width:2.4}
+#pkt{fill:#fff}#pkt2{fill:#9DB6FF;opacity:.8}
+.core{position:absolute;left:50%;top:50%;width:118px;height:118px;margin:-59px 0 0 -59px;border-radius:34px;background:#fff;display:grid;place-items:center;box-shadow:0 0 0 12px rgba(42,92,255,.16),0 0 90px rgba(42,92,255,.75);z-index:2;--l1:var(--blue);--l2:var(--ink)}
+.core .lg{width:40px;height:56px}
+.core::before,.core::after{content:"";position:absolute;inset:-12px;border-radius:44px;border:2px solid rgba(126,160,255,.5);animation:pulse 2.6s ease-out infinite;will-change:transform,opacity}
+.core::after{animation-delay:1.3s}
+@keyframes pulse{from{transform:scale(1);opacity:.8}to{transform:scale(1.9);opacity:0}}
+.node{position:absolute;left:0;top:0;width:120px;margin:-36px 0 0 -60px;display:flex;flex-direction:column;align-items:center;gap:9px;z-index:2;will-change:transform}
+.ni{width:72px;height:72px;border-radius:22px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);display:grid;place-items:center;color:#C9D5FF;transition:transform .4s cubic-bezier(.2,.8,.2,1),background .3s,box-shadow .3s}
+.ni svg{width:28px;height:28px}
+.node b{font-size:14px;font-weight:500;color:#AEBBE3;transition:color .3s}
+.node.on .ni{background:#2A5CFF;border-color:#9DB6FF;color:#fff;transform:scale(1.28);box-shadow:0 0 0 10px rgba(42,92,255,.22),0 0 50px rgba(42,92,255,.9)}
+.node.on b{color:#fff}
+.ocap{position:absolute;left:max(24px,2vw);bottom:112px;max-width:min(440px,38vw);z-index:3;display:grid;gap:8px}
+.ostep{color:#7EA0FF;font-size:14px;letter-spacing:.06em}
+.ocap b{font-size:clamp(26px,2.6vw,38px);font-weight:400;letter-spacing:-.01em}
+.ocap p{color:#B9C4E6;font-size:16px}
+.oq{justify-self:start;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 14px;font-size:14.5px;color:#E3E9FF;margin-top:6px}
+.obar{display:flex;gap:6px;margin-top:10px}.obar i{height:3px;flex:1;border-radius:3px;background:rgba(255,255,255,.18);transition:background .3s}.obar i.on{background:#7EA0FF}
+/* opt-out band */
+.optout{padding:20px max(24px,2vw) 90px;position:relative;z-index:1}
+.oo{position:relative;overflow:hidden;border-radius:44px;background:linear-gradient(125deg,#EAF0FF 0,#D3DFFF 60%,#BFD0FF 100%);padding:clamp(40px,7vw,110px) clamp(28px,6vw,100px)}
+.oo-ic{position:absolute;right:-3vw;bottom:-6vw;width:min(46vw,560px);height:auto;color:rgba(42,92,255,.13);pointer-events:none}
+.oo-k{font-size:15px;color:var(--blue);margin-bottom:18px}
+.oo h2{font-size:clamp(48px,9vw,150px);line-height:.9;letter-spacing:-.035em;font-weight:400;position:relative}
+.oo h2 span{color:var(--blue)}
+.oo-p{font-size:clamp(17px,1.6vw,22px);color:#3B4466;max-width:560px;margin:26px 0 34px;position:relative}
+.oo .row{position:relative}
+.btn.big{height:62px;padding:0 32px;font-size:18px}
+/* legal pages */
+.doc{max-width:900px;margin:0 auto;padding:110px max(24px,2vw) 40px}
+.doc h1{font-size:clamp(44px,6.5vw,88px);line-height:.95;letter-spacing:-.03em;font-weight:400}
+.doc .upd{color:var(--soft);font-size:14px;margin:14px 0 34px}
+.doc h2{font-size:clamp(24px,2.4vw,30px);font-weight:400;margin:44px 0 12px}
+.doc p,.doc li{font-size:16.5px;line-height:1.6;color:#2b3350}
+.doc p+p{margin-top:12px}
+.doc ul{padding-left:20px;margin:10px 0}.doc li{margin:6px 0}
+.doc a{color:var(--blue)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.toc a{border:1px solid var(--line);border-radius:99px;padding:6px 14px;font-size:14px;text-decoration:none;color:var(--ink);background:#fff}
+.dt{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
+.dt th{text-align:left;font-weight:500;color:var(--soft);font-size:13px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--bg2)}
+.dt td{padding:14px 12px;border-bottom:1px solid var(--line);vertical-align:top;color:#2b3350;line-height:1.45}
+.dt td:first-child{font-weight:500;color:var(--ink);width:22%}
+.callout{border:1px solid #c9d7ff;background:var(--sky);border-radius:20px;padding:18px 20px;margin-top:18px;font-size:15.5px}
+.contact{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.contact a{border:1px solid var(--line);border-radius:18px;padding:16px;text-decoration:none;background:#fff;display:grid;gap:4px}
+.contact small{color:var(--soft);font-size:13px}.contact b{font-weight:500;color:var(--ink)}
+.dform{border:1px solid var(--line);border-radius:28px;padding:clamp(22px,3vw,34px);background:#fff;box-shadow:var(--sh);display:grid;gap:18px;margin-top:20px}
+.fld{display:grid;gap:6px}.fld label,.fld legend{font-size:14px;font-weight:500}
+.fld input[type=tel],.fld input[type=email],.fld textarea{font:inherit;font-size:16px;border:1px solid #d5dbe8;border-radius:14px;padding:12px 14px;min-height:48px;background:#fff;color:var(--ink)}
+.fld textarea{min-height:90px;resize:vertical}
+.fld input:focus,.fld textarea:focus{outline:2px solid var(--blue);outline-offset:1px;border-color:transparent}
+fieldset.fld{border:0;padding:0;margin:0}
+.opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer;margin-top:6px;font-size:15px}
+.opt input{margin-top:3px;width:18px;height:18px;accent-color:var(--blue)}
+.err{color:#C4302B;font-size:14px;min-height:1.2em}
+.done{border:1px solid #c9d7ff;background:var(--sky);border-radius:20px;padding:20px;display:grid;gap:12px}
+.done pre{white-space:pre-wrap;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;font:14px/1.5 Outfit,system-ui,sans-serif;margin:0}
+@media (max-width:900px){.contact{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){.dt thead{display:none}.dt tr{display:grid;padding:12px 0;border-bottom:1px solid var(--line)}.dt td{border:0;padding:3px 0;width:auto!important}.dt td::before{content:attr(data-l);display:block;font-size:12px;color:var(--soft);font-weight:400}.dt td:first-child::before{display:none}.doc{padding-top:90px}}
+@media (max-width:800px){
+ .ohead{top:72px;max-width:none;right:24px}.ohead p{display:none}
+ .ring{left:50%;top:50%;width:min(80vw,44vh)}
+ .node{width:84px;margin:-26px 0 0 -42px;gap:6px}.ni{width:50px;height:50px;border-radius:16px}.ni svg{width:22px;height:22px}.node b{font-size:11.5px}
+ .core{width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:26px;box-shadow:0 0 0 10px rgba(42,92,255,.16),0 0 50px rgba(42,92,255,.6)}.core .lg{width:30px;height:42px}
+ .ocap{bottom:92px;right:24px;max-width:none}.ocap p{display:none}
+ .pa{height:76px;padding:0 24px 0 12px;gap:12px}.pa .pi{width:50px;height:50px}.pa .pi svg{width:24px;height:24px}.pa b{font-size:19px}
+}
+[hidden]{display:none!important}
+@media (max-width:900px){
+ .tabs,.faq,.hsteps,.ft{grid-template-columns:minmax(0,1fr)}
+ .s5,.s7{grid-column:span 12}
+ .three,.plans{grid-template-columns:minmax(0,1fr)}
+ .hsteps .pin{position:sticky;top:0;height:58vh;z-index:2;background:var(--bg)}
+ .hsteps .pin .phone{--pw:min(200px,42vw)}
+ .step{min-height:60vh;align-content:start;padding-top:30px}
+ .hero2.acc{grid-template-columns:minmax(0,1fr)}
+ .hero2.acc>div:first-child{min-height:auto!important}
+ .phw{margin:0;justify-self:center}
+ .float{position:static;width:auto;margin-top:16px}
+}
+@media (max-width:700px){
+ .logo{top:10px;padding:5px 10px 5px 6px;font-size:19px}
+ .sc0 h1{top:64px;max-width:none;right:24px;font-size:clamp(34px,10vw,50px)}
+ .sc0 .br,.sc0 .bl .body{display:none}
+ .sc0 .bl{bottom:84px;right:24px;gap:10px}
+ .tx{top:auto!important;bottom:84px!important;transform:none!important;right:24px;max-width:none;background:linear-gradient(rgba(255,255,255,0),#fff 22%);padding-top:34px;gap:12px}
+ .tx .d1,.tx .d3{font-size:clamp(36px,10vw,52px)}
+ .hero2{padding-top:64px}
+ .fcols{grid-template-columns:1fr 1fr}
+ .pill .ham{width:50px}.pill .mk{width:52px}
+ .story{height:440vh}.lock{height:220vh}.orbit{height:280vh}
+}
+@media (max-width:600px){.d1,.cta h2{font-size:clamp(34px,10.4vw,48px)}.stat h2,.lock h2{font-size:clamp(36px,11vw,52px)}.lead{font-size:clamp(22px,6.2vw,28px)}.doc h1{font-size:clamp(38px,11vw,52px)}}
+@media (min-width:1700px){.d1{font-size:clamp(116px,7.4vw,170px)}.body,.fc p,.b p,.plan>p,.step p{font-size:18px}.body{max-width:400px}.lead{font-size:clamp(46px,2.9vw,64px)}.tx{max-width:min(800px,46vw)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lg" viewBox="430 280 740 1040"><path d="M1090 634A290 272 0 1 0 800 906" fill="none" stroke="var(--l1,#2A5CFF)" stroke-width="146"/><path d="M1090 634A290 272 0 1 0 800 906" fill="none" stroke="var(--l2,#0F1529)" stroke-width="146" transform="rotate(180 800 800)"/></symbol>
+<symbol id="i-qr" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></g></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+</svg>
+<div class="glow" aria-hidden="true"></div>
+
+<div class="loader" id="loader" aria-hidden="true"><div class="n" id="ln">0</div><div class="tile" id="lt"><svg class="lg"><use href="#lg"/></svg></div><div class="t">Your deadlines,<br>handled.</div><div class="l"><svg class="lg"><use href="#lg"/></svg></div></div>
+
+<a class="logo" href="#home" aria-label="Saathi home"><svg class="lg" aria-hidden="true"><use href="#lg"/></svg>saathi</a>
+
+<div class="pill" id="pill">
+ <button class="ham" id="openMenu" aria-label="Open menu"><svg width="26" height="12" viewBox="0 0 26 12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M1 2h24M1 10h24"/></svg></button>
+ <a class="mk" href="#home" aria-label="Saathi home"><svg class="lg" aria-hidden="true"><use href="#lg"/></svg></a>
+ <button class="go" data-wa>Start on WhatsApp</button>
+</div>
+
+<div class="scrim" id="menu" role="dialog" aria-modal="true" aria-label="Menu">
+ <div class="mcard">
+  <nav><a href="#home">Home</a><a href="#how-it-works">How it works</a><a href="#safety">Safety</a><a href="#access">Get access</a></nav>
+  <div class="sm"><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><button data-qr>QR code</button><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918235010569">+91 82350 10569</a></div>
+  <button class="dl" data-wa>Start on WhatsApp</button>
+ </div>
+ <button class="close" id="closeMenu" aria-label="Close menu"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
+</div>
+
+<div class="scrim" id="qrm" role="dialog" aria-modal="true" aria-label="Chat with Saathi">
+ <div class="modal">
+  <h3 class="d3" style="font-size:30px">Chat with Saathi</h3>
+  <div class="qr" id="qrbox"></div>
+  <p class="small" id="qrtx" style="text-align:center"></p>
+  <div class="row" style="justify-content:center;margin-top:18px"><a class="btn" id="walink" href="#" target="_blank" rel="noopener" hidden>Open WhatsApp</a><button class="btn alt" data-close>Close</button></div>
+ </div>
+</div>
+
+<div class="scrim" id="cardm" role="dialog" aria-modal="true" aria-label="Approval card demo">
+ <div class="modal" style="display:grid;justify-items:center;gap:16px">
+  <h3 class="d3" style="font-size:28px;text-align:center">Try an approval card</h3>
+  <p class="small" style="text-align:center">Tap a button to see how Saathi replies.</p>
+  <div class="phone" style="--pw:250px"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div>
+   <div class="cb" id="demo"></div>
+   <div class="ib2"><span>Message</span><i></i></div></div></div>
+  <button class="btn alt" data-close>Close</button>
+ </div>
+</div>
+
+<main>
+<!-- ============ HOME ============ -->
+<section data-view="home">
+ <div class="story" id="story">
+  <div class="stage" id="stage">
+   <canvas id="gl" aria-label="A phone showing Saathi's WhatsApp chat, turning as you scroll" role="img"></canvas>
+   <div class="fallback" aria-hidden="true">
+    <div class="phone" style="--pw:min(270px,52vw);transform:rotate(-8deg)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">fill the Nimbus form<time>10:02</time></p><div class="ac"><div class="m"><b>Submit the Nimbus Labs form?</b><br>6 answers, from your confirmed facts.</div><span class="bt">Yes</span><span class="bt">Edit</span><span class="bt">No</span></div></div><div class="ib2"><span>Message</span><i></i></div></div></div>
+   </div>
+   <div class="scene sc0" style="opacity:1">
+    <h1 class="d1">Not Another App.<br>Just <svg class="glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.6 1h2.8l-.3 8.2 7-4.4 1.4 2.4-7.3 3.8 7.3 3.8-1.4 2.4-7-4.4.3 8.2h-2.8l.3-8.2-7 4.4-1.4-2.4L9.8 11 2.5 7.2l1.4-2.4 7 4.4z"/></svg> One Chat.</h1>
+    <div class="bl">
+     <p class="body">There are a thousand apps already. Saathi is a companion that lives where you already are: on your phone, in WhatsApp, in one chat. It asks before it acts, then shows you proof.</p>
+     <div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button><button class="ib round" data-next aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div>
+     <p class="small" style="font-size:12px">No app to install. Free for students.</p>
+    </div>
+    <div class="br">
+     <div class="mini-c"><span>Your campus companion for forms, sheets, reminders and email.</span><span class="row"><span class="ib" style="width:34px;height:34px;border-radius:10px;font-weight:600;color:var(--blue)">G</span><span class="small">Connects to Google</span></span></div>
+     <div class="lockmini" aria-hidden="true"><div><b>Saathi</b><br>Acme form due in 2 h</div></div>
+    </div>
+   </div>
+   <div class="scene sc1"><div class="tx"><h2 class="d1">Never Miss<br>A Deadline</h2><p class="body">Saathi finds dates in your tracker and in what you tell it, then messages you a day before and two hours before. Quiet hours respected.</p></div></div>
+   <div class="scene sc2"><div class="tx"><h2 class="d1">Ask First.<br>Act Once.</h2><p class="body">Every write, submit and email waits behind a card with Yes, Edit and No. One Yes runs it exactly once. A doubtful action is never silently retried.</p></div></div>
+   <div class="scene sc3"><div class="tx"><h2 class="d3">Your tracker,<br>kept honest.</h2><p class="body">Leave it on your desk. When Saathi updates a row, it reads the sheet back and tells you the row it checked.</p><div class="row"><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button><button class="ib round" data-next aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div></div></div>
+  </div>
+ </div>
+
+ <div class="lock" id="lock">
+  <div class="stick">
+   <h2 id="lockT">Saathi On<br>Your Lock Screen</h2>
+   <div class="tile" id="tile"><div class="ls"><div class="dt">Thursday, 3 December</div><div class="clk">2:58</div>
+    <div class="note"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><b>Saathi · now</b><span>Reminder: Acme form is due today at 5:00 PM IST. That's 2 hours from now.</span></div>
+    </div></div>
+  </div>
+ </div>
+
+ <section class="sec stat">
+  <h2>Zero Sends<br><span class="blue">Without Your Yes</span></h2>
+  <p>Every email, form submit and sheet edit waits for your tap. Then Saathi shows you proof: the row it read back, the draft link, the response number.</p>
+ </section>
+
+ <section class="sec plat" id="platforms">
+  <div class="wrap0"><h2 class="d1">Works With What<br><span class="blue">You Already Use</span></h2>
+  <div class="plegend"><p class="body">Saathi connects to the apps your college life already runs on. You stay in one chat; it does the switching.</p><div class="lgd"><span><i class="c"></i>In colour: live now</span><span><i></i>In grey: coming soon</span></div></div></div>
+  <div class="pbar loop" id="pbar1"><div class="ptrack"></div></div>
+  <div class="pbar rev loop" id="pbar2"><div class="ptrack"></div></div>
+ </section>
+ <hr class="hr">
+ <section class="sec" style="padding-bottom:20px">
+  <p class="lead rv" style="max-width:1180px">Whether you're chasing internship forms, placement deadlines or hostel fees, Saathi fits the way you already work: one chat, your own words, your own Google account.</p>
+ </section>
+ <div class="hscroll" id="audRow">
+  <article class="aud" style="background:linear-gradient(160deg,#DCE6FF,#B8CBFF)"><div class="avs"><span style="background:#FFD9A0">RS</span><span style="background:#BFE3FF">AK</span><span style="background:#D9CCFF">NV</span></div><div class="ui"><b>Internship tracker</b><div class="r"><span>Acme · SDE</span><span class="ok">Applied</span></div><div class="r"><span>Zeta · Data</span><span class="blue">Interview</span></div><div class="r"><span>Nimbus · PM</span><span style="color:var(--soft)">Ready</span></div></div><span class="lb"><span class="dot" style="background:var(--ok)"></span>Internships</span></article>
+  <article class="aud" style="background:linear-gradient(160deg,#2A5CFF,#1F49E0)"><div class="avs"><span style="background:#FFE3B8">PM</span><span style="background:#C2F5DD">TS</span><span style="background:#FFD0DC">IJ</span></div><div class="ui"><b>Nimbus Labs form</b><span class="small">6 of 6 answers ready</span><div class="r"><span>Roll no</span><span>21CS114</span></div><div class="r"><span>CGPA</span><span>8.4</span></div></div><span class="lb"><span class="dot"></span>Placements</span></article>
+  <article class="aud" style="background:linear-gradient(160deg,#E7F7F1,#BFE9D8)"><div class="avs"><span style="background:#B8EEE4">DG</span><span style="background:#FFE7A0">MR</span><span style="background:#DCD0FF">AS</span></div><div class="ui"><b>Reminder</b><span>Hostel fee is due Friday, 5:00 PM.</span><span class="small">I'll remind you again 2 hours before.</span></div><span class="lb"><span class="dot" style="background:#E0A800"></span>Hostel &amp; fees</span></article>
+  <article class="aud" style="background:linear-gradient(160deg,#0F1529,#26305A)"><div class="avs"><span style="background:#FFC4DE">KL</span><span style="background:#C9F7C2">OB</span><span style="background:#BFD3FF">YT</span></div><div class="ui"><b>Added to your calendar</b><span>Robotics club meet · Sat 6:00 PM</span><span class="small">Nobody was invited.</span></div><span class="lb"><span class="dot" style="background:#E0457B"></span>Clubs</span></article>
+ </div>
+ <div class="navbtns"><button class="ib round" data-scroll="audRow" data-dir="-1" aria-label="Previous"><svg><use href="#i-prev"/></svg></button><button class="ib round" data-scroll="audRow" data-dir="1" aria-label="Next"><svg><use href="#i-next"/></svg></button></div>
+
+ <section class="sec">
+  <h2 class="d1">Stay On Track.<br><span class="blue">Ship Applications.</span></h2>
+  <div class="tabs" id="tabsWrap">
+   <div id="tabs">
+    <button class="ti on"><span class="bar"></span><h3>Research with sources</h3><p>Ask about a role or company. Saathi reads the pages and only keeps sources it actually opened.</p></button>
+    <button class="ti"><span class="bar"></span><h3>Sheets tracker</h3><p>Add or update rows in your own Google Sheet. Every write is a card, then a read-back.</p></button>
+    <button class="ti"><span class="bar"></span><h3>Forms fill</h3><p>Answers come only from facts you confirmed or your own words. You get a prefilled link and press Submit.</p></button>
+    <button class="ti"><span class="bar"></span><h3>Reminders</h3><p>A day before and two hours before every deadline, without you asking.</p></button>
+    <button class="ti"><span class="bar"></span><h3>Gmail drafts and sends</h3><p>Recruiter emails written into your Drafts, or sent from your Gmail, only after your Yes on a card.</p></button>
+   </div>
+   <div class="tp" id="tabp">
+    <div class="pn on"><div class="phone" style="--pw:clamp(170px,30vw,210px)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">research: what does Zeta Systems want for the SDE intern role?</p><div class="m">DSA basics, one project in Go or Java, and two interview rounds.<br><br><b>Sources:</b><br>zeta.example/careers/sde-intern</div></div></div></div></div>
+    <div class="pn"><div class="phone" style="--pw:clamp(170px,30vw,210px)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">add Acme, SDE intern, applied</p><div class="ac"><div class="m"><b>Add a row to Internship tracker?</b><br>Acme | SDE intern | Applied</div><span class="bt">Yes</span><span class="bt">Edit</span><span class="bt">No</span></div><p class="m">Done. Row 7 added and read back.</p></div></div></div></div>
+    <div class="pn"><div class="phone" style="--pw:clamp(170px,30vw,210px)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">fill the nimbus form</p><p class="m">One thing I need for this form: Roll number</p><p class="m me">21CS114</p><p class="m">Your answers are ready. Open this, check them, and press Submit.<br><u>forms.example/nimbus…</u></p></div></div></div></div>
+    <div class="pn"><div class="phone" style="--pw:clamp(170px,30vw,210px)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">remind me to submit the Nimbus form on Dec 3 at 5 PM</p><p class="m">Done. I'll remind you a day before, 2 hours before, and at 5:00 PM IST.</p><p class="m"><b>Reminder:</b> Nimbus form is due in 2 hours.</p></div></div></div></div>
+    <div class="pn"><div class="phone" style="--pw:clamp(170px,30vw,210px)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">draft an email to the Acme recruiter for row 3</p><div class="ac"><div class="m"><b>To:</b> hr@acme.example (from tracker row 3, check it)<br><b>Subject:</b> SDE intern application, Riya Sharma<br><br>This creates a draft in your Gmail. Nothing is sent.</div><span class="bt">Yes</span><span class="bt">Edit</span><span class="bt">No</span></div></div></div></div></div>
+   </div>
+  </div>
+ </section>
+
+ <hr class="hr">
+ <section class="orbit" id="helpers">
+  <div class="ost loop" id="ost">
+   <div class="ohead"><h2 class="d1">One Chat.<br><span>A Team Behind It.</span></h2><p>Saathi is a multi-agent system. You talk to one companion; it hands each job to the helper built for it and brings the answer back to the same chat.</p></div>
+   <div class="ring" id="ring"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div>
+    <svg class="links" id="links" aria-hidden="true"><line/><line/><line/><line/><line/><line/><circle id="pkt" r="5"/><circle id="pkt2" r="3.5"/></svg>
+    <div class="core"><svg class="lg"><use href="#lg"/></svg></div>
+   </div>
+   <div class="ocap" aria-live="polite"><span class="ostep" id="ostep">01 / 06</span><b id="oname">Research helper</b><p id="odesc">Reads job pages and keeps only the sources it actually opened.</p><span class="oq" id="oex">“what does Zeta want for the SDE role?” → reads 3 pages, cites 2</span><div class="obar" id="obar"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+  </div>
+ </section>
+ <section class="sec cv">
+  <div style="display:flex;justify-content:space-between;gap:40px;flex-wrap:wrap;align-items:end"><h2 class="d1">Get Even More<br>From Saathi</h2><p class="body">Extras that stay off until you switch them on: voice notes, photos of notices and job search.</p></div>
+  <div class="bento">
+   <div class="b bl s5"><h3>Proof, not promises</h3><p>After every action you get the thing that proves it happened: the row number it read back, the draft link, the form response row.</p><button class="ib arrowb" data-open-card aria-label="Try an approval card"><svg><use href="#i-next"/></svg></button></div>
+   <div class="b sk s7"><div class="proof"><div class="pcard"><span class="small">Saathi</span><br>Got it. Response row 12 in the Nimbus responses sheet matches your answers.</div><div class="pcard" style="display:flex;justify-content:space-between;align-items:center"><div><span class="big">3</span><span class="small"> applications this week</span></div><span class="ok">+1 today</span></div></div></div>
+   <div class="b s7"><div class="trio">
+    <div><div class="phone"><div class="scr"><div class="sb"><b>9:41</b></div><div class="cb"><p class="m me">🎙 0:07</p><p class="m">I heard: "kal 5 baje Acme form yaad dilana". Use this?</p></div></div></div><span class="tag">Hinglish voice notes</span></div>
+    <div><div class="phone" style="--pw:164px"><div class="scr"><div class="sb"><b>9:41</b></div><div class="cb"><p class="m me">[photo of a notice]</p><div class="ac"><div class="m">Add "Hackathon demo" on Sat 10 AM?</div><span class="bt">Yes</span></div></div></div></div><span class="tag">Notice photo to calendar</span></div>
+    <div><div class="phone"><div class="scr"><div class="sb"><b>9:41</b></div><div class="cb"><p class="m me">find SDE roles in Punjab</p><p class="m">1. SDE intern<br>2. Backend intern<br>Pay: check the posting.</p></div></div></div><span class="tag">Job search</span></div>
+   </div></div>
+   <div class="b s5"><h3>Built to say "I'm not sure"</h3><p>If Google times out mid-write, Saathi checks before trying again. If it still can't tell, it says so instead of doing it twice.</p></div>
+  </div>
+ </section>
+
+ <section class="sec" style="padding-bottom:0">
+  <p class="lead" style="max-width:1100px">What does a day with Saathi look like? <span style="color:var(--mute)">Here are four short chats, start to finish.</span></p>
+ </section>
+ <div class="hscroll" id="tcRow"></div>
+ <div class="navbtns"><button class="ib round" data-scroll="tcRow" data-dir="-1" aria-label="Previous"><svg><use href="#i-prev"/></svg></button><button class="ib round" data-scroll="tcRow" data-dir="1" aria-label="Next"><svg><use href="#i-next"/></svg></button></div>
+
+ <div class="mq loop" aria-hidden="true" style="margin-top:80px"><div>Questions? ✱ Questions? ✱ Questions? ✱ Questions? ✱ Questions? ✱ Questions? ✱&nbsp;</div></div>
+ <div class="gpanel">
+  <div class="phone land" style="--pw:min(300px,38vw)"><div class="scr" style="justify-content:center;align-items:center;gap:.6em;background:#fff">
+   <span class="small" style="font-size:.7em">Nimbus Labs form is due in</span>
+   <div class="timer"><b id="hh">01</b><i id="mm">59</i></div>
+   <span class="chips" style="font-size:.7em"><span>Reminder set</span><span>2 h before</span><span>At the time</span></span>
+  </div></div>
+ </div>
+
+ <section class="sec faq cv">
+  <div style="display:grid;gap:18px;align-content:start"><p class="body" style="color:var(--ink)">Got questions? Here are the common ones. Still curious? Ask Saathi itself.</p><div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button></div></div>
+  <div>
+   <details><summary>Is Saathi free?</summary><p>Yes, for students. You need an access code to start; ask your team or placement cell.</p></details>
+   <details><summary>Does it ever act without asking?</summary><p>No. Writing to a sheet, submitting a form, drafting or sending an email and adding a calendar event all wait for your Yes on a card. Reading and researching don't need one.</p></details>
+   <details><summary>What Google access does it need?</summary><p>Sheets for your tracker, and optionally Gmail and calendar events. You can untick any of them on Google's screen; Saathi only uses what you granted.</p></details>
+   <details><summary>Can it submit forms for me?</summary><p>By default it gives you a prefilled link and you press Submit yourself. Then say "done" and it checks the responses sheet.</p></details>
+   <details><summary>Does it keep my photos or voice notes?</summary><p>No. Images and audio are used for one reply and never stored, not on disk and not in the database.</p></details>
+   <details><summary>Can I delete my data?</summary><p>Yes, any time. Use the <a href="#delete" class="blue">delete my data</a> form, or see exactly what we keep on the <a href="#privacy" class="blue">privacy page</a>.</p></details>
+  </div>
+ </section>
+</section>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section data-view="how-it-works" hidden>
+ <div class="hero2">
+  <h1 class="d1">A Companion,<br><span class="blue">Not Another App</span></h1>
+  <div class="bl"><p class="body" style="color:var(--ink)">Saathi is a companion for the busy half of college: forms, trackers, deadlines and follow-ups. Here's what happens when you message it.</p><div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib round" data-next2 aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div></div>
+ </div>
+ <div class="panel"><div class="phone" style="--pw:min(280px,60vw)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m">Hey Riya! What should we sort out today?</p><div class="chips"><span>Forms</span><span>Sheets</span><span>Reminders</span><span>Email</span></div><p class="m me">what's pending?</p><p class="m">2 things: the Nimbus form (due Thu) and Acme's interview slot.</p></div><div class="ib2"><span>Message</span><i></i></div></div></div></div>
+ <section class="sec">
+  <p class="lead rv center" style="max-width:1000px;text-align:center">You talk to it like a friend who's good with spreadsheets, and behind that one chat sits a team of helpers. It does the clicking, and checks with you before anything leaves your account.</p>
+  <div class="three">
+   <div class="fc"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10l8-6 8 6v10H4z"/><path d="M10 20v-6h4v6"/></svg></span><h3>Free for students</h3><p>No app to install and nothing to pay. It works in the WhatsApp you already use.</p></div>
+   <div class="fc"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h4M13 15h4"/></svg></span><h3>Asks before acting</h3><p>Yes, Edit or No on a card for every outward action. Edit lets you change it in your own words.</p></div>
+   <div class="fc"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12l4 4 10-10"/></svg></span><h3>Proof every time</h3><p>A row number, a link or a response it checked, so you never have to wonder if it worked.</p></div>
+  </div>
+ </section>
+ <section class="sec" style="padding-bottom:0"><h2 class="d1" style="text-align:center">Stay On Track.<br><span class="blue">Ship Applications.</span></h2></section>
+ <div class="hsteps wrap" id="hsteps">
+  <div class="pin"><div class="phone"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div>
+   <div style="position:relative;flex:1">
+    <div class="sw on"><div class="cb"><p class="m me">add Acme, SDE intern, applied</p><div class="ac"><div class="m"><b>Add a row to Internship tracker?</b><br>Acme | SDE intern | Applied</div><span class="bt">Yes</span><span class="bt">Edit</span><span class="bt">No</span></div></div></div>
+    <div class="sw"><div class="cb"><p class="m me">fill the nimbus form</p><p class="m">One thing I need for this form: Roll number</p><p class="m me">21CS114</p><p class="m">One thing I need for this form: LinkedIn (optional: reply 'skip' to leave it empty)</p></div></div>
+    <div class="sw"><div class="cb"><p class="m me">reminders</p><p class="m"><b>Coming up</b><br>• Nimbus form · Thu 5:00 PM<br>• Acme interview · Fri 11:00 AM<br>• Hostel fee · Sat 5:00 PM</p></div></div>
+    <div class="sw"><div class="cb"><p class="m me">research: what does Zeta ask for?</p><p class="m">DSA basics, one Go or Java project, two rounds.<br><br><b>Sources:</b><br>zeta.example/careers</p></div></div>
+   </div>
+   <div class="ib2"><span>Message</span><i></i></div></div></div></div>
+  <div>
+   <div class="step"><h2>Approval<br>cards</h2><p>When Saathi wants to change something, it builds a card from the exact change: the sheet, the row, the values. You tap Yes, Edit or No. The card can't be swapped after you've seen it.</p></div>
+   <div class="step"><h2>Forms<br>fill</h2><p>Saathi scans the form and fills it only from facts you confirmed, like your roll number and CGPA, or from your own replies. Anything missing, it asks one question at a time.</p></div>
+   <div class="step"><h2>Reminders</h2><p>Deadlines from your tracker and your messages turn into reminders a day before and two hours before. Say "stop reminders" any time.</p></div>
+   <div class="step"><h2>Research<br>with sources</h2><p>Saathi reads the job page and answers from it. Only links it actually opened can appear under Sources. If it found none, it says so.</p></div>
+  </div>
+ </div>
+ <section class="sec">
+  <p class="lead rv" style="max-width:1100px">Connect your Google account once. Saathi uses only the permissions you tick, keeps your tokens encrypted, and you can disconnect with one message.</p>
+  <div class="bento">
+   <div class="b s7"><h3>Connected apps</h3><p>What each one is for, in plain words.</p><div class="apps"><div>Sheets<small>Read and update your tracker</small></div><div>Forms<small>Read public form questions</small></div><div>Gmail<small>Drafts and sends, each after your Yes</small></div><div>Calendar<small>Add events you approve</small></div></div></div>
+   <div class="b sk s5"><h3>Talk your way</h3><p>English, Hinglish, a voice note or a photo of a notice board. Optional extras, off until switched on.</p><div class="apps"><div>English</div><div>Hinglish</div><div>Voice note</div><div>Photo</div></div></div>
+  </div>
+ </section>
+</section>
+
+<!-- ============ SAFETY ============ -->
+<section data-view="safety" hidden>
+ <div class="hero2" style="min-height:auto">
+  <h1 class="d1">Your Account,<br><span class="blue">Your Yes</span></h1>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap">
+   <p class="body">Saathi can look things up on its own. Anything that changes your sheets, forms, email or calendar waits for you.</p>
+   <div class="toggle" role="group" aria-label="Highlight"><button aria-pressed="false" data-f="reads">Reads</button><button aria-pressed="false" data-f="writes">Writes</button></div>
+   <a class="small" href="#privacy">What data Saathi uses</a>
+  </div>
+ </div>
+ <div class="plans wrap" id="plans">
+  <div class="plan rd"><h3>Saathi just does it</h3><p>Looking, reading and reminding you. Nothing leaves your account.</p><button class="btn alt" style="justify-self:start" data-wa>Start on WhatsApp</button>
+   <ul><li>Read your tracker sheet<span class="ck">✓</span></li><li>Research with sources<span class="ck">✓</span></li><li>Scan a form's questions<span class="ck">✓</span></li><li>List your reminders<span class="ck">✓</span></li><li>Message you before a deadline<span class="ck">✓</span></li></ul></div>
+  <div class="plan wr"><h3>Waits for your Yes</h3><p>Anything that writes, submits or sends. One Yes runs it once.</p><button class="btn" style="justify-self:start" data-open-card>See an approval card</button>
+   <ul><li>Write or update a sheet row<span class="y">Yes</span></li><li>Submit a form<span class="y">Yes</span></li><li>Create a Gmail draft<span class="y">Yes</span></li><li>Send an email<span class="y">Yes</span></li><li>Add a calendar event<span class="y">Yes</span></li></ul></div>
+ </div>
+ <div class="mq loop" aria-hidden="true" style="margin-top:100px"><div>Questions? ✱ Questions? ✱ Questions? ✱ Questions? ✱ Questions? ✱ Questions? ✱&nbsp;</div></div>
+ <section class="sec faq" style="padding-top:60px">
+  <div><h3>Google access</h3><p class="body">What Saathi can reach, and why.</p></div>
+  <div>
+   <details><summary>Why does it ask for Sheets access?</summary><p>To read and update your tracker. Google's Sheets permission covers all your spreadsheets, so Saathi only works with sheets you've named to it.</p></details>
+   <details><summary>Can it read my email?</summary><p>Not by default. Saathi drafts emails and, after your Yes on a card, sends them. Reading your inbox stays off unless you turn it on.</p></details>
+   <details><summary>Can I take access back?</summary><p>Say "disconnect google" in the chat, or untick permissions on Google's screen. Saathi asks again only when you need a feature.</p></details>
+  </div>
+  <div><h3>Your data</h3><p class="body">What's kept, and for how long.</p></div>
+  <div>
+   <details><summary>Are my photos and voice notes stored?</summary><p>No. They're used for one reply and dropped. Only a short text extract is kept, encrypted, for 15 minutes.</p></details>
+   <details><summary>How are my Google tokens kept?</summary><p>Encrypted on Saathi's server and tied to your account. The website never sees them.</p></details>
+  </div>
+  <div><h3>When something goes wrong</h3><p class="body">Saathi would rather be unsure than do it twice.</p></div>
+  <div>
+   <details><summary>What if a write times out?</summary><p>Saathi reads the sheet back before trying again. If it still can't tell, it says "I'm not sure that landed. Check the sheet before I try again."</p></details>
+   <details><summary>Will it ever submit a form twice?</summary><p>No. A form is never resubmitted automatically; a duplicate application is worse than an uncertain one.</p></details>
+  </div>
+ </section>
+</section>
+
+<!-- ============ ACCESS ============ -->
+<section data-view="access" hidden>
+ <div class="hero2 acc">
+  <div style="display:grid;gap:40px;align-content:space-between;min-height:76vh"><h1 class="d1">Get Your<br><span class="blue">Access Code</span></h1><div style="display:grid;gap:18px"><p class="body" style="color:var(--ink)">Saathi is invite-only while we test it. Get a code, send it in the chat, and you're in.</p><div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button></div></div></div>
+  <div class="phw"><div class="phone" style="--pw:min(280px,70vw)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">hi</p><p class="m">Hi! Saathi is invite-only for now. Send your access code to start.</p><p class="m me">ABCD-EFGH-JK</p><p class="m">You're in. Say "connect google" when you're ready.</p></div><div class="ib2"><span>Message</span><i></i></div></div></div>
+   <div class="float"><span>Send your code on WhatsApp to start.</span><button class="ib" data-wa aria-label="Open WhatsApp" style="width:40px;height:40px;color:var(--blue)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19l1.5-4A8 8 0 1 1 9 18.5z"/></svg></button></div></div>
+ </div>
+ <section class="sec" style="text-align:center">
+  <p class="lead rv" style="max-width:1000px;margin:auto">Each code works once. It links your WhatsApp number to Saathi, so only you can talk to your agent.</p>
+  <div class="code"><div><small>Example code (not a real one)</small><b>ABCD-EFGH-JK</b></div><button class="ib round" id="copyCode" aria-label="Copy example code"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button></div>
+  <p class="small" id="copied" style="margin-top:10px;min-height:1.4em" aria-live="polite"></p>
+  <div class="three">
+   <div class="fc"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19l1.5-4A8 8 0 1 1 9 18.5z"/></svg></span><h3>One chat</h3><p>Everything happens in a single WhatsApp conversation. No new app, no new password.</p></div>
+   <div class="fc"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span><h3>Your data stays yours</h3><p>Your sheets and email stay in your Google account. Saathi only acts after your Yes.</p></div>
+   <div class="fc"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h16M4 12h10M4 18h7"/></svg></span><h3>Works in Hinglish</h3><p>Type the way you text your friends. Saathi understands English and Hinglish.</p></div>
+  </div>
+  <div class="steps4">
+   <div class="st4"><span class="n">1</span><p>Get a code from your team or placement cell.</p></div>
+   <div class="st4"><span class="n">2</span><p>Message Saathi on WhatsApp.</p></div>
+   <div class="st4"><span class="n">3</span><p>Send the code. Spaces and dashes don't matter.</p></div>
+   <div class="st4"><span class="n">4</span><p>Say "connect google" when you're ready for sheets, forms and email.</p></div>
+  </div>
+  <p class="small" style="margin-top:30px">Codes are single-use.</p>
+ </section>
+</section>
+
+<!-- ============ PRIVACY ============ -->
+<section data-view="privacy" hidden>
+ <article class="doc">
+  <h1>Privacy <span class="blue">Policy</span></h1>
+  <p class="upd">Last updated: 1 December 2026</p>
+  <div class="toc"><a href="#privacy" data-jump="p-data">What we collect</a><a href="#privacy" data-jump="p-share">Who processes it</a><a href="#privacy" data-jump="p-rights">Your rights</a><a href="#delete">Delete my data</a><a href="#privacy" data-jump="p-contact">Contact</a></div>
+  <p>Saathi is a campus companion that works inside WhatsApp. This page explains, item by item, what Saathi keeps about you, why, and for how long. We only collect what a feature needs, and anything Saathi does outside the chat (writing to your sheet, drafting or sending an email, adding an event) waits for your Yes.</p>
+  <h2 id="p-data">What we collect, one to one</h2>
+  <table class="dt">
+   <thead><tr><th>What</th><th>Why we need it</th><th>How it's kept</th><th>How long</th></tr></thead>
+   <tbody>
+    <tr><td>Your WhatsApp number</td><td data-l="Why">To know it's you and reply to you</td><td data-l="Kept">With your account; looked up through a keyed hash</td><td data-l="How long">Until you delete your account</td></tr>
+    <tr><td>Your access code</td><td data-l="Why">To let you sign up once</td><td data-l="Kept">Only a keyed hash, never the code itself</td><td data-l="How long">Used once</td></tr>
+    <tr><td>Messages you send and Saathi's replies</td><td data-l="Why">To understand your request and keep the conversation in context</td><td data-l="Kept">On our database server</td><td data-l="How long">Until you delete your account</td></tr>
+    <tr><td>Facts you confirm (name, roll number, CGPA, 12th %, resume link)</td><td data-l="Why">To fill forms and emails without asking every time</td><td data-l="Kept">Saved only after you tap Yes on the fact card</td><td data-l="How long">Until you say "forget &lt;fact&gt;" or delete your account</td></tr>
+    <tr><td>Google connection (account email and access tokens)</td><td data-l="Why">To work with the Google apps you connect</td><td data-l="Kept">Tokens encrypted (AES-256-GCM); only the permissions you ticked</td><td data-l="How long">Until you say "disconnect google"</td></tr>
+    <tr><td>Sheets and forms you name to Saathi</td><td data-l="Why">So "my tracker" points at the right sheet</td><td data-l="Kept">The link, its title and the name you gave it</td><td data-l="How long">Until you ask Saathi to forget it</td></tr>
+    <tr><td>Form answers you review</td><td data-l="Why">To build the exact link or submission you approved</td><td data-l="Kept">Encrypted</td><td data-l="How long">7 days</td></tr>
+    <tr><td>Reminders</td><td data-l="Why">To message you before a deadline</td><td data-l="Kept">Title and time</td><td data-l="How long">Until sent or cancelled</td></tr>
+    <tr><td>Email drafts and sends</td><td data-l="Why">To create or send the email you approved from your Gmail</td><td data-l="Kept">The approved text, encrypted; the email itself lives in your Gmail</td><td data-l="How long">Until you delete your account</td></tr>
+    <tr><td>Photos and voice notes</td><td data-l="Why">To understand one message</td><td data-l="Kept">Never stored. A short encrypted text summary is kept briefly</td><td data-l="How long">15 minutes</td></tr>
+    <tr><td>Action log</td><td data-l="Why">To keep Saathi safe and fix problems</td><td data-l="Kept">Short summaries of each action, with secrets removed</td><td data-l="How long">Until you delete your account</td></tr>
+   </tbody>
+  </table>
+  <div class="callout">We never sell your data, never use it for ads, and never read your Gmail inbox unless you turn that feature on.</div>
+  <h2 id="p-share">Who processes it</h2>
+  <p>To run Saathi, your data passes through these services, only for the purpose listed:</p>
+  <ul>
+   <li><b>Meta (WhatsApp Business Platform)</b>: delivers messages between you and Saathi.</li>
+   <li><b>Anthropic (Claude)</b>: the AI model that reads your message and decides what to do.</li>
+   <li><b>Google</b>: Sheets, Drive, Forms, Gmail and Calendar, only for the permissions you grant.</li>
+   <li><b>Supabase</b>: our database. <b>Oracle Cloud</b>: our server.</li>
+   <li><b>Sarvam AI</b>: turns voice notes into text, only if voice notes are on.</li>
+   <li><b>DuckDuckGo</b>: receives your research questions as web searches.</li>
+  </ul>
+  <h2 id="p-rights">Your rights</h2>
+  <p>Under India's Digital Personal Data Protection Act, 2023, you can ask to see the data we hold about you, correct it, or erase it, and you can raise a grievance with us. You can also act directly in the chat:</p>
+  <ul>
+   <li>Say <b>"profile"</b> to see your confirmed facts, or <b>"forget cgpa"</b> to remove one.</li>
+   <li>Say <b>"disconnect google"</b> to remove Saathi's Google access.</li>
+   <li>Say <b>"stop reminders"</b> to pause all reminders.</li>
+   <li>Use the <a href="#delete">delete my data</a> form to remove your account and everything above. We complete deletion within 30 days and confirm on WhatsApp.</li>
+  </ul>
+  <h2 id="p-contact">Contact</h2>
+  <p>For privacy questions or grievances, write to us. We reply within 7 days.</p>
+  <div class="contact">
+   <a href="mailto:saathi@143.lat"><small>Email</small><b>saathi@143.lat</b></a>
+   <a href="tel:+918235010569"><small>Phone</small><b>+91 82350 10569</b></a>
+   <a href="https://wa.me/919999602901" target="_blank" rel="noopener"><small>Saathi on WhatsApp</small><b>+91 99996 02901</b></a>
+  </div>
+ </article>
+</section>
+
+<!-- ============ TERMS ============ -->
+<section data-view="terms" hidden>
+ <article class="doc">
+  <h1>Terms &amp; <span class="blue">Conditions</span></h1>
+  <p class="upd">Last updated: 1 December 2026</p>
+  <h2>1. What Saathi is</h2>
+  <p>Saathi is a companion for students that works inside WhatsApp. It can research, read and update your Google Sheets, fill Google Forms, set reminders, draft and send emails and add calendar events, using the accounts you connect.</p>
+  <h2>2. Who can use it</h2>
+  <p>Saathi is for students with a valid access code. You must be 18 or older, or use Saathi with the consent of a parent or guardian. Each access code works once and is tied to one WhatsApp number.</p>
+  <h2>3. You stay in control</h2>
+  <p>Saathi asks for your Yes before anything leaves your account. Please read each card before you tap Yes: once you approve, Saathi runs that action exactly once. You are responsible for the content you approve, including form answers and emails.</p>
+  <h2>4. AI can make mistakes</h2>
+  <p>Saathi uses an AI model. Answers, research and drafts can be wrong or out of date. Saathi shows its sources and the exact change on every card so you can check. Saathi does not guarantee admission, selection, placement or that a third-party form or deadline is correct.</p>
+  <h2>5. Fair use</h2>
+  <ul>
+   <li>Don't use Saathi to spam, harass, impersonate anyone, or break your college's rules or the law.</li>
+   <li>Don't try to break, overload or get around Saathi's limits and checks.</li>
+   <li>Daily limits apply to searches, sheet writes, form submissions, emails and reminders to keep the service fair.</li>
+  </ul>
+  <h2>6. Other services</h2>
+  <p>Saathi works through WhatsApp, Google and other services. Their own terms apply to your use of them, and we aren't responsible for their outages or changes.</p>
+  <h2>7. Your data</h2>
+  <p>Our <a href="#privacy">Privacy Policy</a> explains what we collect and why. You can <a href="#delete">delete your data</a> at any time.</p>
+  <h2>8. Changes and ending</h2>
+  <p>We may update Saathi or these terms; we'll tell you in the chat when something important changes. You can stop using Saathi at any time. We may suspend access that breaks these terms.</p>
+  <h2>9. Contact</h2>
+  <p>Questions about these terms: <a href="mailto:saathi@143.lat">saathi@143.lat</a> or +91 82350 10569.</p>
+ </article>
+</section>
+
+<!-- ============ DELETE ============ -->
+<section data-view="delete" hidden>
+ <article class="doc">
+  <h1>Delete <span class="blue">My Data</span></h1>
+  <p class="upd">Opt out of Saathi and remove what we hold about you.</p>
+  <p>Fill this in and send it. We delete your data within 30 days and confirm on WhatsApp. If you only want to remove one thing, you can also do it in the chat: "forget cgpa", "disconnect google" or "stop reminders".</p>
+  <form class="dform" id="delForm" novalidate>
+   <div class="fld"><label for="dPhone">WhatsApp number you use with Saathi *</label><input type="tel" id="dPhone" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210" required></div>
+   <div class="fld"><label for="dEmail">Email for our reply (optional)</label><input type="email" id="dEmail" autocomplete="email" placeholder="you@example.com"></div>
+   <fieldset class="fld"><legend>What should we delete? *</legend>
+    <label class="opt"><input type="radio" name="scope" value="Everything: my account and all data" checked><span><b>Everything</b><br><span class="small">Your account, messages, facts, Google connection, reminders and logs.</span></span></label>
+    <label class="opt"><input type="radio" name="scope" value="Only my Google connection"><span><b>Only my Google connection</b><br><span class="small">Saathi keeps working in chat but can't reach your Google apps.</span></span></label>
+    <label class="opt"><input type="radio" name="scope" value="Only my saved facts"><span><b>Only my saved facts</b><br><span class="small">Name, roll number, CGPA and the rest you confirmed.</span></span></label>
+   </fieldset>
+   <div class="fld"><label for="dWhy">Anything you'd like to tell us? (optional)</label><textarea id="dWhy" maxlength="500"></textarea></div>
+   <label class="opt" style="margin:0"><input type="checkbox" id="dOk"><span>I understand deleting "Everything" can't be undone, and I'll need a new access code to use Saathi again.</span></label>
+   <p class="err" id="dErr" aria-live="polite"></p>
+   <div class="row"><button class="btn" type="submit">Prepare my request</button></div>
+  </form>
+  <div class="done" id="delDone" hidden>
+   <b>Your request is ready. Send it one of these ways:</b>
+   <pre id="delText"></pre>
+   <div class="row"><a class="btn" id="delMail" href="mailto:saathi@143.lat">Send by email</a><a class="btn alt" id="delWa" href="https://wa.me/918235010569" target="_blank" rel="noopener">Send on WhatsApp</a><button class="btn alt" type="button" id="delCopy">Copy text</button></div>
+   <p class="small" id="delNote">If the buttons don't open anything, email the text above to saathi@143.lat or WhatsApp it to +91 82350 10569.</p>
+  </div>
+ </article>
+</section>
+
+<!-- ============ 404 ============ -->
+<section data-view="notfound" hidden>
+ <div class="nf"><h1>404</h1><p class="d3">This page wandered off.</p><div class="row" style="justify-content:center"><a class="btn" href="#home">Back home</a></div></div>
+</section>
+
+<section class="cta cv" id="cta">
+ <h2>Try Saathi <span class="blue">Today!</span></h2>
+ <p>Say hi on WhatsApp and get your first deadline sorted <u>today</u>.</p>
+ <div class="row"><button class="btn" data-wa>WhatsApp</button><a class="btn alt" href="#access">Get an access code</a></div>
+</section>
+
+<section class="optout cv" id="optout">
+ <div class="oo">
+  <svg class="oo-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
+  <p class="oo-k">Your data, your call</p>
+  <h2>Want Out?<br><span>Delete Everything.</span></h2>
+  <p class="oo-p">One form. We erase your account, messages, saved facts and Google connection within 30 days, and confirm on WhatsApp.</p>
+  <div class="row"><a class="btn big" href="#delete">Delete my data <svg><use href="#i-next"/></svg></a><a class="btn alt big" href="#privacy">See what we keep</a></div>
+ </div>
+</section>
+</main>
+
+<footer class="cv">
+ <div class="ft">
+  <div class="qrt"><button data-qr aria-label="Show QR code"><svg width="40" height="40" style="stroke-width:1.4"><use href="#i-qr"/></svg></button><div><p>Scan this QR code<br>to chat with Saathi.</p><button class="small" data-qr style="background:none;border:0;padding:0;cursor:pointer;text-decoration:underline">Click to zoom</button></div></div>
+  <div class="fcols">
+   <div><a href="#home">Home</a><a href="#how-it-works">How it works</a><a href="#safety">Safety</a><a href="#access">Get access</a></div>
+   <div><button data-wa>WhatsApp +91 99996 02901</button><button data-qr>QR code</button><button data-open-card>Try a card</button></div>
+   <div><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918235010569">+91 82350 10569</a></div>
+  </div>
+  <button class="ib round" id="toTop" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+ </div>
+ <div class="legal"><span>© 2026 Saathi · <a href="#privacy">Privacy</a> · <a href="#terms">Terms</a> · <a href="#delete">Delete my data</a></span><span>Made for students, one chat at a time</span></div>
+ <div class="word" aria-hidden="true"><svg class="lg"><use href="#lg"/></svg><span>saathi</span></div>
+</footer>
+
+<!-- Module scripts run after the deferred libraries above, in order. -->
+<script type="module">
+const WA_LINK = "https://wa.me/919999602901?text=hi";
+
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FINE=matchMedia('(pointer:fine)').matches;
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)), lerp=(a,b,t)=>a+(b-a)*t;
+const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let VH=innerHeight, VW=innerWidth;
+
+try{ history.scrollRestoration='manual'; }catch(e){}
+
+/* ---------- smooth scroll ---------- */
+let lenis=null;
+try{ if(window.Lenis&&!RM){ lenis=new Lenis({lerp:.12,smoothWheel:true,wheelMultiplier:1,touchMultiplier:1,syncTouch:false}); } }catch(e){ lenis=null; }
+const curY=()=>lenis?lenis.scroll:window.scrollY;
+const scrollTo=(y,imm)=>{ if(lenis) lenis.scrollTo(y,{immediate:!!imm,force:true,duration:1.1}); else window.scrollTo({top:y,behavior:imm?'auto':'smooth'}); };
+
+/* ---------- platforms marquee (built once, instead of 40 copies in HTML) ---------- */
+const IC={
+ sheet:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
+ drive:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+ form:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+ mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+ cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+ bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+ chat:'<path d="M4 5h16v11H9l-5 4z"/>',
+ cap:'<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>',
+ brief:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 12h18"/>',
+ insta:'<rect x="3" y="5" width="18" height="15" rx="4"/><circle cx="12" cy="12.5" r="3.6"/>',
+ search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>'
+};
+const PL=[['Google Sheets','#0F9D58','sheet',1],['Google Forms','#7248B9','form',1],['Gmail','#EA4335','mail',1],['Google Calendar','#4285F4','cal',1],['Reminders','#2A5CFF','bell',1],['Job search','#0B7A75','search',1],['LPU Live','#F58220','chat',0],['LPU UMS','#C1272D','cap',0],['LinkedIn','#0A66C2','brief',0],['Instagram','#D6249F','insta',0]];
+const pill=([n,c,i,live])=>`<div class="pa${live?'':' soon'}"><span class="pi" style="--c:${c}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[i]}</svg></span><span><b>${n}</b><small>${live?'Live now':'Coming soon'}</small></span></div>`;
+const row1=PL.map(pill).join(''), row2=[...PL].reverse().map(pill).join('');
+$('#pbar1 .ptrack').innerHTML=row1+row1; $('#pbar2 .ptrack').innerHTML=row2+row2;
+
+/* ---------- orbit nodes ---------- */
+const OH=[["search","Research","Research helper","Reads job pages and keeps only the sources it actually opened.","“what does Zeta want for the SDE role?” → reads 3 pages, cites 2"],["sheet","Sheets","Sheets helper","Finds your tracker, writes the row, then reads it back to prove it.","“add Acme, applied” → row 7 written and checked"],["form","Forms","Forms helper","Scans the form and asks you only for what is missing.","“fill the Nimbus form” → 5 of 6 answers ready, asks your roll no"],["bell","Reminders","Reminders helper","Turns every deadline into a nudge a day and two hours before.","“Acme form due Thu 5 PM” → 2 reminders set"],["mail","Email","Email helper","Drafts and sends recruiter emails using only facts you confirmed, after your Yes.","“email the Acme recruiter” → card, then one send"],["cal","Calendar","Calendar helper","Adds events to your calendar and never invites anyone.","“club meet Sat 6 PM” → event added after your Yes"]];
+$('#ring').insertAdjacentHTML('beforeend',OH.map((o,i)=>`<div class="node" data-i="${i}"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[o[0]]}</svg></span><b>${o[1]}</b></div>`).join(''));
+
+/* ---------- modals, menu, WhatsApp ---------- */
+const open=id=>{$('#'+id).classList.add('on'); if(lenis) lenis.stop();};
+const shut=()=>{$$('.scrim.on').forEach(s=>s.classList.remove('on')); if(lenis) lenis.start();};
+$('#openMenu').addEventListener('click',()=>open('menu'));
+$('#closeMenu').addEventListener('click',shut);
+$$('.scrim').forEach(s=>s.addEventListener('click',e=>{ if(e.target===s||e.target.closest('[data-close]')||e.target.closest('nav a')||e.target.closest('.sm a')) shut(); }));
+addEventListener('keydown',e=>{ if(e.key==='Escape') shut(); });
+let qrDone=false;
+function showQR(){
+ const box=$('#qrbox');
+ if(!qrDone&&window.QRCode){ box.innerHTML=''; new QRCode(box,{text:WA_LINK,width:172,height:172,colorDark:'#0F1529',colorLight:'#ffffff'}); qrDone=true; }
+ $('#qrtx').textContent='Scan with your phone camera to open the chat.'; const a=$('#walink'); a.href=WA_LINK; a.hidden=false;
+ shut(); open('qrm');
+}
+document.addEventListener('click',e=>{
+ if(e.target.closest('[data-wa]')){ e.preventDefault(); window.open(WA_LINK,'_blank','noopener'); return; }
+ if(e.target.closest('[data-qr]')){ e.preventDefault(); showQR(); return; }
+ if(e.target.closest('[data-open-card]')){ e.preventDefault(); shut(); resetDemo(); open('cardm'); return; }
+ if(e.target.closest('[data-next]')){ const p=clamp((curY()-L.story.top)/Math.max(1,L.story.h-VH)); const stops=[.25,.52,.85,1.04]; const t=stops.find(v=>v>p+.03)??1.04; scrollTo(L.story.top+t*(L.story.h-VH)); return; }
+ if(e.target.closest('[data-next2]')){ scrollTo(VH*.85); return; }
+ const sc=e.target.closest('[data-scroll]'); if(sc){ const row=$('#'+sc.dataset.scroll); row.scrollBy({left:(+sc.dataset.dir)*row.clientWidth*.7,behavior:'smooth'}); return; }
+ const j=e.target.closest('[data-jump]'); if(j){ e.preventDefault(); const t=document.getElementById(j.dataset.jump); if(t) scrollTo(t.getBoundingClientRect().top+curY()-90); }
+});
+$('#toTop').addEventListener('click',()=>scrollTo(0));
+
+/* approval card demo */
+function resetDemo(){
+ $('#demo').innerHTML='<p class="m me">add Acme, SDE intern, applied</p><div class="ac" id="dac"><div class="m"><b>Add a row to Internship tracker?</b><br>Acme | SDE intern | Applied</div><button data-a="yes">Yes</button><button data-a="edit">Edit</button><button data-a="no">No</button></div>';
+}
+$('#demo').addEventListener('click',e=>{
+ const b=e.target.closest('button[data-a]'); if(!b||b.disabled) return;
+ const map={yes:['Yes','Done. Row 7 added and read back: Acme | SDE intern | Applied.'],edit:['Edit','What should I change?'],no:['No',"Okay, dropped it."]};
+ const [me,bot]=map[b.dataset.a];
+ $$('#dac button').forEach(x=>{x.disabled=true;x.style.opacity=.45});
+ const d=$('#demo');
+ const p1=document.createElement('p'); p1.className='m me'; p1.textContent=me; d.appendChild(p1);
+ setTimeout(()=>{ const p2=document.createElement('p'); p2.className='m'; p2.textContent=bot; d.appendChild(p2); },600);
+});
+$('#copyCode').addEventListener('click',async()=>{ try{ await navigator.clipboard.writeText('ABCD-EFGH-JK'); $('#copied').textContent='Copied. It\'s only an example, though.'; }catch(e){ $('#copied').textContent='Copy blocked here. The example is ABCD-EFGH-JK.'; } });
+$$('.toggle button').forEach(b=>b.addEventListener('click',()=>{
+ const on=b.getAttribute('aria-pressed')!=='true';
+ $$('.toggle button').forEach(x=>x.setAttribute('aria-pressed','false'));
+ b.setAttribute('aria-pressed',on?'true':'false');
+ $('#plans').dataset.f=on?b.dataset.f:'';
+}));
+
+/* transcripts */
+const TC=[
+ {d:'Mon · 8:40 AM',t:'Morning tracker check',c:'var(--ok)',l:[['You','what\'s on my internship sheet?'],['Saathi','4 rows. Nimbus is "Ready", due Thu 5 PM. Want a reminder?'],['You','yes remind me'],['Saathi','Done. A day before and 2 hours before.']]},
+ {d:'Tue · 1:15 PM',t:'Filling the Nimbus form',c:'var(--blue)',l:[['You','fill the nimbus form'],['Saathi','One thing I need for this form: Roll number'],['You','21CS114'],['Saathi','Your answers are ready. Open this, check them, and press Submit.']]},
+ {d:'Tue · 1:22 PM',t:'Done, with proof',c:'#E0A800',l:[['You','done'],['Saathi','Got it. Response row 12 matches your answers.'],['Saathi','Update the tracker to "Applied"? [Yes] [Edit] [No]'],['You','Yes'],['Saathi','Done. Row 4 now says Applied.']]},
+ {d:'Wed · 9:05 PM',t:'A recruiter email, as a draft',c:'#E0457B',l:[['You','draft an email to the Acme recruiter for row 3'],['Saathi','Card: To hr@acme.example (from tracker row 3, check it). This creates a draft. Nothing is sent.'],['You','Yes'],['Saathi','Draft is in your Gmail. Nothing was sent.']]}
+];
+$('#tcRow').innerHTML=TC.map(x=>`<article class="tc"><div class="top"><span>Saathi chat</span><span>${esc(x.d)}</span></div><h3><span class="dot" style="background:${x.c}"></span>${esc(x.t)}</h3><div class="ln">${x.l.map(([w,s])=>`<span><b>${esc(w)}:</b> ${esc(s)}</span>`).join('')}</div></article>`).join('');
+$$('.rv').forEach(el=>{ el.innerHTML=el.textContent.trim().split(/\s+/).map(w=>`<span class="w">${esc(w)}</span> `).join(''); el._n=-1; });
+
+/* feature tabs (pause the auto-advance while off screen) */
+const tis=$$('#tabs .ti'), pns=$$('#tabp .pn');
+function setTab(i){ tis.forEach((t,k)=>{t.classList.toggle('on',k===i); if(k===i){const b=t.querySelector('.bar'); b.style.animation='none'; void b.offsetWidth; b.style.animation='';}}); pns.forEach((p,k)=>p.classList.toggle('on',k===i)); }
+tis.forEach((t,i)=>{ t.addEventListener('click',()=>setTab(i)); t.querySelector('.bar').addEventListener('animationend',()=>setTab((i+1)%tis.length)); });
+
+/* countdown: update once a second, only while visible */
+const due=Date.now()+2*3600e3, hh=$('#hh'), mm=$('#mm'); let tmr=0;
+const tickTimer=()=>{ const s=Math.max(0,(due-Date.now())/1000|0); hh.textContent=String(s/3600|0).padStart(2,'0'); mm.textContent=String((s%3600)/60|0).padStart(2,'0'); };
+tickTimer();
+
+/* delete-my-data request */
+const dF=$('#delForm');
+dF.addEventListener('submit',e=>{
+ e.preventDefault();
+ const ph=$('#dPhone').value.trim(), em=$('#dEmail').value.trim(), why=$('#dWhy').value.trim(), sc=(dF.querySelector('input[name=scope]:checked')||{}).value||'';
+ if(ph.replace(/\D/g,'').length<10){ $('#dErr').textContent='Enter the WhatsApp number you use with Saathi.'; $('#dPhone').focus(); return; }
+ if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)){ $('#dErr').textContent='That email doesn\'t look right. Leave it empty if you prefer WhatsApp.'; $('#dEmail').focus(); return; }
+ if(sc.startsWith('Everything')&&!$('#dOk').checked){ $('#dErr').textContent='Tick the box to confirm you understand this can\'t be undone.'; return; }
+ $('#dErr').textContent='';
+ const txt=`Saathi data deletion request\nWhatsApp number: ${ph}\nDelete: ${sc}${em?`\nReply to: ${em}`:''}${why?`\nNote: ${why}`:''}`;
+ $('#delText').textContent=txt;
+ $('#delMail').href='mailto:saathi@143.lat?subject='+encodeURIComponent('Delete my Saathi data')+'&body='+encodeURIComponent(txt);
+ $('#delWa').href='https://wa.me/918235010569?text='+encodeURIComponent(txt);
+ $('#delDone').hidden=false; $('#delDone').scrollIntoView({block:'nearest'});
+});
+$('#delCopy').addEventListener('click',async()=>{ try{ await navigator.clipboard.writeText($('#delText').textContent); $('#delNote').textContent='Copied. Paste it into an email to saathi@143.lat or a WhatsApp message to +91 82350 10569.'; }catch(e){ $('#delNote').textContent='Copy was blocked here. Select the text above and copy it by hand.'; } });
+
+/* ---------- pause CSS loops and timers off screen ---------- */
+const io=new IntersectionObserver(es=>es.forEach(en=>{
+ en.target.classList.toggle('idle',!en.isIntersecting);
+ if(en.target===gpanel){ clearInterval(tmr); if(en.isIntersecting){ tickTimer(); tmr=setInterval(tickTimer,1000);} }
+ if(en.target===tabsWrap) tabsWrap.classList.toggle('paused',!en.isIntersecting);
+ if(en.target.id==='ost') orbitOn=en.isIntersecting;
+}),{rootMargin:'100px 0px'});
+const gpanel=$('.gpanel'), tabsWrap=$('#tabsWrap'); let orbitOn=false;
+$$('.loop').forEach(el=>{ el.classList.add('idle'); io.observe(el); }); io.observe(gpanel); io.observe(tabsWrap);
+
+/* ---------- loader (first visit only) ---------- */
+function loader(ms){
+ if(RM) return;
+ const Ld=$('#loader'), n=$('#ln'), t=$('#lt'); Ld.classList.add('on');
+ const t0=performance.now();
+ const step=now=>{ const k=clamp((now-t0)/ms); n.textContent=Math.round(ease(k)*99); t.style.setProperty('--k',.5+k*.6);
+  if(k<1) requestAnimationFrame(step); else { Ld.classList.add('out'); setTimeout(()=>Ld.classList.remove('on','out'),620); } };
+ requestAnimationFrame(step);
+}
+
+/* ---------- layout cache: measured on route and resize, never per frame ---------- */
+const story=$('#story'), lockEl=$('#lock'), tile=$('#tile'), lockT=$('#lockT'), pillEl=$('#pill'), logoEl=$('.logo'), orbitEl=$('#helpers'), ring=$('#ring');
+const sceneEls=$$('.scene'), stepEls=$$('#hsteps .step'), swEls=$$('#hsteps .sw');
+const L={story:{top:0,h:1},lock:{top:0,h:1},orbit:{top:0,h:1},steps:[],rv:[]};
+let view='home', rvEls=[], ringW=0;
+const box=el=>{ const r=el.getBoundingClientRect(), y=curY(); return {top:r.top+y,h:r.height}; };
+function measure(){
+ VH=innerHeight; VW=innerWidth;
+ if(view==='home'){ L.story=box(story); L.lock=box(lockEl); L.orbit=box(orbitEl); ringW=ring.clientWidth; }
+ L.steps=view==='how-it-works'?stepEls.map(box):[];
+ L.rv=rvEls.map(box);
+ kfs=null; dirty=true;
+}
+let mq=0; const remeasure=()=>{ cancelAnimationFrame(mq); mq=requestAnimationFrame(()=>{ measure(); if(lenis) lenis.resize(); }); };
+new ResizeObserver(remeasure).observe(document.body);
+
+/* ---------- routing ---------- */
+function route(first){
+ const h=(location.hash||'#home').slice(1)||'home';
+ view=['home','how-it-works','safety','access','privacy','terms','delete'].includes(h)?h:'notfound';
+ $$('[data-view]').forEach(s=>s.hidden=s.dataset.view!==view);
+ $$('.mcard nav a').forEach(a=>a.setAttribute('aria-current',a.getAttribute('href')==='#'+view?'page':'false'));
+ $('#cta').hidden=view==='notfound'; $('#optout').hidden=view==='notfound'||view==='delete';
+ document.title={home:'Saathi: your campus companion on WhatsApp','how-it-works':'How Saathi works',safety:'Saathi safety',access:'Get Saathi access',privacy:'Saathi privacy policy',terms:'Saathi terms and conditions',delete:'Delete my Saathi data',notfound:'Page not found · Saathi'}[view];
+ rvEls=$$('[data-view="'+view+'"] .rv'); rvEls.forEach(e=>e._n=-1);
+ scrollTo(0,true); if(first) loader(900);
+ resizeGL(); measure(); lastY=-1;
+}
+addEventListener('hashchange',()=>{shut();route(false)});
+
+/* ---------- 3D phone ---------- */
+const stage=$('#stage'), cv=$('#gl');
+let R=null,scene,cam,phone,stand,scrMat,texChat,texSheet,sheetDone=false,mouse={x:0,y:0},tmouse={x:0,y:0},kfs=null,dirty=true;
+function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function wrapT(ctx,t,mw){const out=[];t.split('\n').forEach(par=>{let line='';par.split(' ').forEach(w=>{const s=line?line+' '+w:w; if(ctx.measureText(s).width>mw&&line){out.push(line);line=w}else line=s;}); out.push(line);}); return out;}
+function logo(ctx,cx,cy,h){ const k=h/1040; ctx.save(); ctx.translate(cx-800*k,cy-800*k); ctx.scale(k,k); ctx.lineWidth=146; ctx.lineCap='butt';
+ ctx.strokeStyle='#2A5CFF'; ctx.beginPath(); ctx.ellipse(800,634,290,272,0,0,Math.PI/2,true); ctx.stroke();
+ ctx.strokeStyle='#0F1529'; ctx.beginPath(); ctx.ellipse(800,966,290,272,0,Math.PI,-Math.PI/2,true); ctx.stroke(); ctx.restore(); }
+const SW=640, SH=1396, F='Outfit, system-ui, sans-serif';
+function drawChat(ctx){
+ ctx.fillStyle='#EFF2F7'; ctx.fillRect(0,0,SW,SH);
+ ctx.fillStyle='#fff'; ctx.fillRect(0,0,SW,222);
+ ctx.fillStyle='#111B21'; ctx.font=`600 30px ${F}`; ctx.fillText('9:41',64,72);
+ ctx.strokeStyle='#111B21'; ctx.lineWidth=3; rr(ctx,520,52,52,26,7); ctx.stroke(); ctx.fillStyle='#111B21'; ctx.fillRect(524,56,36,18);
+ for(let i=0;i<4;i++){ctx.fillRect(452+i*13,72-(i+1)*6,8,(i+1)*6);}
+ ctx.fillStyle='#e6e9ef'; ctx.fillRect(0,220,SW,2);
+ ctx.fillStyle='#111B21'; ctx.font=`300 52px ${F}`; ctx.fillText('‹',26,182);
+ ctx.fillStyle='#fff'; ctx.strokeStyle='#e3e7f0'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(108,165,34,0,7); ctx.fill(); ctx.stroke();
+ logo(ctx,108,165,42);
+ ctx.fillStyle='#111B21'; ctx.font=`500 32px ${F}`; ctx.fillText('Saathi',160,158);
+ ctx.fillStyle='#0E9F5B'; ctx.font=`400 22px ${F}`; ctx.fillText('online',160,190);
+ ctx.fillStyle='#fff'; rr(ctx,250,246,140,38,19); ctx.fill(); ctx.fillStyle='#667085'; ctx.font=`400 20px ${F}`; ctx.textAlign='center'; ctx.fillText('Today',320,272); ctx.textAlign='left';
+ let y=306; const pad=28, maxW=SW*0.76;
+ const bub=(text,me,opts={})=>{ ctx.font=`400 26px ${F}`; const lines=wrapT(ctx,text,maxW-40); const lh=36; const h=lines.length*lh+28+(opts.time?22:0); const w=Math.min(maxW,Math.max(...lines.map(l=>ctx.measureText(l).width))+40); const x=me?SW-pad-w:pad;
+  ctx.fillStyle='rgba(11,20,26,.08)'; rr(ctx,x,y+2,w,h,22); ctx.fill();
+  ctx.fillStyle=me?'#D9FDD3':'#FFFFFF'; rr(ctx,x,y,w,h,22); ctx.fill(); ctx.fillStyle='#111B21';
+  lines.forEach((l,i)=>{ ctx.font=`${(opts.boldFirst&&i===0)?600:400} 26px ${F}`; ctx.fillText(l,x+20,y+40+i*lh); });
+  if(opts.time){ctx.fillStyle='rgba(17,27,33,.5)'; ctx.font=`400 18px ${F}`; ctx.textAlign='right'; ctx.fillText(opts.time,x+w-16,y+h-14); ctx.textAlign='left';}
+  y+=h+14; return {x,w}; };
+ bub('fill the Nimbus form',true,{time:'10:02 ✓✓'});
+ bub("Here's what I'll put in the form:\nName: Riya Sharma\nRoll no: 21CS114\nCGPA: 8.4\nResume: your drive link\nWhy this role: drafted, 2 lines\nReply OK to build the link.",false,{boldFirst:true});
+ bub('OK',true,{time:'10:03 ✓✓'});
+ const c=bub('Submit the Nimbus Labs form?\n6 answers, each from your confirmed facts.',false,{boldFirst:true});
+ ['Yes','Edit','No'].forEach((b,i)=>{ ctx.fillStyle='#fff'; rr(ctx,c.x,y-10+i*66,maxW,58,12); ctx.fill(); ctx.fillStyle='#027EB5'; ctx.font=`500 26px ${F}`; ctx.textAlign='center'; ctx.fillText(b,c.x+maxW/2,y+28+i*66); ctx.textAlign='left'; });
+ ctx.fillStyle='#fff'; rr(ctx,26,SH-118,SW-130,70,35); ctx.fill(); ctx.fillStyle='#8a93a6'; ctx.font=`400 26px ${F}`; ctx.fillText('Message',62,SH-74);
+ ctx.fillStyle='#00A884'; ctx.beginPath(); ctx.arc(SW-58,SH-83,35,0,7); ctx.fill();
+ ctx.fillStyle='#fff'; rr(ctx,SW-66,SH-104,16,28,8); ctx.fill();
+}
+function drawSheet(ctx,done){
+ ctx.save(); ctx.fillStyle='#FFFFFF'; ctx.fillRect(0,0,SW,SH); ctx.translate(0,SH); ctx.rotate(-Math.PI/2);
+ const W=SH,H=SW;
+ ctx.fillStyle='#111B21'; ctx.font=`600 24px ${F}`; ctx.fillText('9:41',70,46);
+ ctx.fillStyle='#0F9D58'; rr(ctx,70,72,46,46,10); ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=2.5; ctx.strokeRect(80,84,26,22); ctx.beginPath(); ctx.moveTo(80,95); ctx.lineTo(106,95); ctx.moveTo(93,84); ctx.lineTo(93,106); ctx.stroke();
+ ctx.fillStyle='#0F1529'; ctx.font=`500 30px ${F}`; ctx.fillText('Internship tracker',134,106);
+ ctx.fillStyle=done?'#E3F6EC':'#EAF0FF'; rr(ctx,W-330,78,250,40,20); ctx.fill();
+ ctx.fillStyle=done?'#0E9F5B':'#2A5CFF'; ctx.font=`500 20px ${F}`; ctx.fillText(done?'Saved and read back':'Waiting for your Yes',W-310,105);
+ const cols=[[70,'#'],[130,'Company'],[420,'Role'],[720,'Status'],[1000,'Deadline']];
+ const rows=[['2','Acme','SDE intern','Applied','3 Dec'],['3','Zeta Systems','Data intern','Interview','8 Dec'],['4','Nimbus Labs','Product intern',done?'Applied ✓':'Ready','5 Dec'],['5','Orbit','ML intern','–','12 Dec']];
+ ctx.fillStyle='#F3F6FC'; ctx.fillRect(50,150,W-100,56);
+ ctx.fillStyle='#535C79'; ctx.font=`500 22px ${F}`; cols.forEach(([x,t])=>ctx.fillText(t,x,186));
+ rows.forEach((r,i)=>{ const y=206+i*72; const hl=i===2;
+  if(hl){ ctx.fillStyle=done?'#E3F6EC':'#EAF0FF'; ctx.fillRect(50,y,W-100,72); ctx.strokeStyle=done?'#0E9F5B':'#2A5CFF'; ctx.lineWidth=2; ctx.strokeRect(51,y+1,W-102,70); }
+  ctx.fillStyle='#E3E7F0'; ctx.fillRect(50,y+71,W-100,1);
+  r.forEach((v,k)=>{ ctx.font=`${k===3&&hl?600:400} 25px ${F}`; ctx.fillStyle=k===0?'#9AA2B8':(k===3&&hl)?(done?'#0E9F5B':'#2A5CFF'):'#0F1529'; ctx.fillText(v,cols[k][0],y+46); }); });
+ ctx.fillStyle='#F3F6FC'; rr(ctx,50,H-100,W-100,62,31); ctx.fill();
+ ctx.fillStyle=done?'#0E9F5B':'#535C79'; ctx.font=`400 23px ${F}`; ctx.fillText(done?'Saathi: Done. Read back: row 4 matches.':'Saathi: Update row 4 status to "Applied"? [Yes] [Edit] [No]',80,H-61);
+ ctx.restore();
+}
+function initGL(){
+ if(!window.THREE) throw new Error('no three');
+ const T=THREE, small=VW<=700;
+ R=new T.WebGLRenderer({canvas:cv,antialias:!small,alpha:true,powerPreference:'high-performance'});
+ R.setPixelRatio(Math.min(small?1.5:1.5,devicePixelRatio)); R.outputEncoding=T.sRGBEncoding;
+ scene=new T.Scene(); cam=new T.PerspectiveCamera(30,1,.1,50); cam.position.set(0,0,7);
+ scene.add(new T.HemisphereLight(0xffffff,0xc9d6ff,.55));
+ const key=new T.DirectionalLight(0xffffff,1.1); key.position.set(-3,4,5); scene.add(key);
+ const p1=new T.PointLight(0x2a5cff,4,14); p1.position.set(3.2,1.2,-1.6); scene.add(p1);
+ const p2=new T.PointLight(0x9db6ff,3,14); p2.position.set(-3.2,-1,-1.2); scene.add(p2);
+ const shape=(w,h,r)=>{const s=new T.Shape(),x=-w/2,y=-h/2; s.moveTo(x+r,y); s.lineTo(x+w-r,y); s.quadraticCurveTo(x+w,y,x+w,y+r); s.lineTo(x+w,y+h-r); s.quadraticCurveTo(x+w,y+h,x+w-r,y+h); s.lineTo(x+r,y+h); s.quadraticCurveTo(x,y+h,x,y+h-r); s.lineTo(x,y+r); s.quadraticCurveTo(x,y,x+r,y); return s;};
+ const P={w:.78,h:1.62,r:.13,d:.08,b:.016};
+ phone=new T.Group(); scene.add(phone);
+ const metal=new T.MeshStandardMaterial({color:0x14161c,metalness:.45,roughness:.32});
+ const bodyG=new T.ExtrudeGeometry(shape(P.w-2*P.b,P.h-2*P.b,P.r),{depth:P.d,bevelEnabled:true,bevelThickness:P.b,bevelSize:P.b,bevelSegments:3,curveSegments:16});
+ bodyG.translate(0,0,-P.d/2); phone.add(new T.Mesh(bodyG,metal));
+ const front=P.d/2+P.b;
+ const bez=new T.Mesh(new T.ShapeGeometry(shape(P.w-.012,P.h-.012,P.r-.004),16),new T.MeshBasicMaterial({color:0x020203})); bez.position.z=front+.001; phone.add(bez);
+ const sw=P.w-.07, sh=P.h-.07; const sg=new T.ShapeGeometry(shape(sw,sh,P.r-.035),16);
+ const uv=sg.attributes.uv, pos=sg.attributes.position; for(let i=0;i<uv.count;i++){ uv.setXY(i,(pos.getX(i)+sw/2)/sw,(pos.getY(i)+sh/2)/sh); } uv.needsUpdate=true;
+ const mk=()=>{const c=document.createElement('canvas'); c.width=SW; c.height=SH; return c;};
+ const cc=mk(), cs=mk(); drawChat(cc.getContext('2d')); drawSheet(cs.getContext('2d'),false);
+ texChat=new T.CanvasTexture(cc); texSheet=new T.CanvasTexture(cs);
+ [texChat,texSheet].forEach(t=>{t.encoding=T.sRGBEncoding; t.anisotropy=Math.min(4,R.capabilities.getMaxAnisotropy());});
+ texChat.userData={c:cc}; texSheet.userData={c:cs};
+ scrMat=new T.MeshBasicMaterial({map:texChat,toneMapped:false});
+ const scr=new T.Mesh(sg,scrMat); scr.position.z=front+.002; phone.add(scr);
+ const isl=new T.Mesh(new T.ShapeGeometry(shape(.2,.055,.0275),8),new T.MeshBasicMaterial({color:0x000000})); isl.position.set(0,sh/2-.05,front+.003); phone.add(isl);
+ const glass=new T.MeshStandardMaterial({color:0x07070a,metalness:.9,roughness:.15});
+ const bump=new T.Mesh(new T.ExtrudeGeometry(shape(.32,.32,.08),{depth:.018,bevelEnabled:true,bevelThickness:.006,bevelSize:.006,bevelSegments:2,curveSegments:8}),metal);
+ bump.position.set(-P.w/2+.22,P.h/2-.22,-front-.022); phone.add(bump);
+ [[-.07,.07],[.07,0],[-.07,-.07]].forEach(([dx,dy])=>{ const l=new T.Mesh(new T.CylinderGeometry(.055,.055,.03,20),glass); l.rotation.x=Math.PI/2; l.position.set(bump.position.x+dx,bump.position.y+dy,-front-.036); phone.add(l);
+  const rg=new T.Mesh(new T.TorusGeometry(.058,.008,6,20),metal); rg.position.copy(l.position); rg.position.z-=.012; phone.add(rg); });
+ [[1,.3,.16],[-1,.38,.1],[-1,.2,.1]].forEach(([s,y,h])=>{ const bt=new T.Mesh(new T.BoxGeometry(.014,h,.035),metal); bt.position.set(s*(P.w/2+.004),y,0); phone.add(bt); });
+ stand=new T.Group(); scene.add(stand);
+ const dark=new T.MeshStandardMaterial({color:0x1a1d26,metalness:.35,roughness:.45});
+ const rod=new T.Mesh(new T.CylinderGeometry(.03,.03,1.6,12),dark); rod.position.y=-.8; stand.add(rod);
+ [-1,1].forEach(s=>{ const cl=new T.Mesh(new T.BoxGeometry(.16,.09,.16),dark); cl.position.set(s*.42,0,0); stand.add(cl); });
+ const arm=new T.Mesh(new T.BoxGeometry(.9,.04,.05),dark); arm.position.y=-.03; stand.add(arm);
+ if(FINE){
+  stage.addEventListener('pointermove',e=>{ tmouse.x=e.clientX/VW-.5; tmouse.y=e.clientY/VH-.5; },{passive:true});
+  stage.addEventListener('pointerleave',()=>{tmouse.x=0;tmouse.y=0;},{passive:true});
+ }
+ stage.classList.add('gl');
+}
+function KF(){
+ const W=VW,Hh=VH, a=W/Math.max(1,Hh), m=W<=700, hw=1.8756*a;
+ if(m){ const s=.92; return [
+  [0,  {x:0, y:-.12, z:0, rx:-.08, ry:-.32, rz:.08, s}],
+  [.12,{x:0, y:-.12, z:0, rx:-.08, ry:-.32, rz:.08, s}],
+  [.32,{x:0, y:.5, z:0, rx:0, ry:-Math.PI/2+.06, rz:0, s:s*.85}],
+  [.42,{x:0, y:.5, z:0, rx:0, ry:-Math.PI/2+.06, rz:0, s:s*.85}],
+  [.62,{x:0, y:.5, z:0, rx:.45, ry:-Math.PI, rz:-.5, s:s*.85}],
+  [.7, {x:0, y:.5, z:0, rx:.45, ry:-Math.PI, rz:-.5, s:s*.85}],
+  [.9, {x:0, y:.68, z:0, rx:0, ry:-2*Math.PI, rz:-Math.PI/2, s:s*.82}],
+  [1,  {x:0, y:.68, z:0, rx:0, ry:-2*Math.PI, rz:-Math.PI/2, s:s*.82}]]; }
+ const s=Math.min(1.2,.62*hw), s3=Math.min(s*1.08,.6*hw), x0=Math.max(.25*hw,.5+.03*hw);
+ return [
+  [0,  {x:x0, y:-.38, z:0, rx:-.1, ry:-.38, rz:.1, s}],
+  [.12,{x:x0, y:-.38, z:0, rx:-.1, ry:-.38, rz:.1, s}],
+  [.32,{x:.6*hw, y:0, z:0, rx:0, ry:-Math.PI/2+.06, rz:0, s:s*1.06}],
+  [.42,{x:.6*hw, y:0, z:0, rx:0, ry:-Math.PI/2+.06, rz:0, s:s*1.06}],
+  [.62,{x:.47*hw, y:.3, z:.2, rx:.5, ry:-Math.PI, rz:-.58, s:s*1.08}],
+  [.7, {x:.47*hw, y:.3, z:.2, rx:.5, ry:-Math.PI, rz:-.58, s:s*1.08}],
+  [.9, {x:.47*hw, y:.42, z:0, rx:0, ry:-2*Math.PI, rz:-Math.PI/2, s:s3}],
+  [1,  {x:.47*hw, y:.42, z:0, rx:0, ry:-2*Math.PI, rz:-Math.PI/2, s:s3}]];
+}
+function pose(p){
+ if(!kfs) kfs=KF();
+ let i=0; while(i<kfs.length-2&&p>kfs[i+1][0]) i++;
+ const [p0,a]=kfs[i],[p1,b]=kfs[i+1]; let t=clamp((p-p0)/Math.max(1e-4,p1-p0)); t=RM?(t<.5?0:1):ease(t);
+ const o={}; for(const k in a) o[k]=lerp(a[k],b[k],t); return o;
+}
+function resizeGL(){
+ if(!R) return;
+ const w=stage.clientWidth,h=stage.clientHeight; if(!w||!h) return;
+ R.setSize(w,h,false); cam.aspect=w/h; cam.updateProjectionMatrix(); kfs=null; dirty=true;
+}
+let rT=0; addEventListener('resize',()=>{clearTimeout(rT); rT=setTimeout(()=>{resizeGL(); remeasure();},120);},{passive:true});
+function renderGL(p){
+ const o=pose(p);
+ phone.position.set(o.x,o.y,o.z); phone.scale.setScalar(o.s);
+ phone.rotation.set(o.rx+mouse.y*.1,o.ry+mouse.x*.2,o.rz);
+ const want=p>.5?texSheet:texChat; if(scrMat.map!==want){scrMat.map=want; scrMat.needsUpdate=true;}
+ const done=p>.94; if(done!==sheetDone){ sheetDone=done; drawSheet(texSheet.userData.c.getContext('2d'),done); texSheet.needsUpdate=true; }
+ const k=clamp((p-.74)/.16), sk=ease(k);
+ stand.visible=k>0;
+ if(stand.visible){ const phH=.78*o.s; stand.position.set(o.x,lerp(-3.5,o.y-phH/2-.03,sk),0); stand.scale.setScalar(o.s/1.15); stand.rotation.y=mouse.x*.2; }
+ R.render(scene,cam);
+}
+
+/* ---------- helper orbit ---------- */
+const onodes=$$('#ring .node'), olines=$$('#links line'), pkt=$('#pkt'), pkt2=$('#pkt2'), obar=$$('#obar i');
+let lastAct=-1;
+function orbitTick(y,time){
+ const p=clamp((y-L.orbit.top)/Math.max(1,L.orbit.h-VH));
+ const c=ringW/2, n=onodes.length, act=Math.min(n-1,Math.floor(p*n*1.02));
+ const base=-Math.PI/2-p*Math.PI*0.9+(RM?0:time*0.00006);
+ let ax=c, ay=c;
+ for(let i=0;i<n;i++){ const an=base+i*2*Math.PI/n, x=c+c*Math.cos(an), yy=c+c*Math.sin(an);
+  onodes[i].style.transform=`translate3d(${x.toFixed(1)}px,${yy.toFixed(1)}px,0)`;
+  const Ln=olines[i]; Ln.setAttribute('x1',c); Ln.setAttribute('y1',c); Ln.setAttribute('x2',x.toFixed(1)); Ln.setAttribute('y2',yy.toFixed(1));
+  if(i===act){ax=x;ay=yy;} }
+ if(act!==lastAct){ lastAct=act; onodes.forEach((e,i)=>e.classList.toggle('on',i===act)); olines.forEach((e,i)=>e.classList.toggle('on',i===act)); obar.forEach((e,i)=>e.classList.toggle('on',i<=act));
+  $('#ostep').textContent=String(act+1).padStart(2,'0')+' / 0'+n; $('#oname').textContent=OH[act][2]; $('#odesc').textContent=OH[act][3]; $('#oex').textContent=OH[act][4]; }
+ const t=RM?.5:(time%1300)/1300, t2=RM?.2:((time+650)%1300)/1300;
+ pkt.setAttribute('cx',(c+(ax-c)*t).toFixed(1)); pkt.setAttribute('cy',(c+(ay-c)*t).toFixed(1));
+ pkt2.setAttribute('cx',(ax+(c-ax)*t2).toFixed(1)); pkt2.setAttribute('cy',(ay+(c-ay)*t2).toFixed(1));
+}
+
+/* ---------- main loop: reads come from the cache, writes only on change ---------- */
+const win=(p,a,b,c,d)=>p<a?0:p<b?(p-a)/(b-a):p<=c?1:p<d?1-(p-c)/(d-c):0;
+const lastOp=[1,0,0,0]; let lastY=-1, prevY=0, pillMini=false, lastTs=-1, lastStep=-1;
+const inView=(b,y)=>y+VH>b.top&&y<b.top+b.h;
+function tick(time){
+ if(lenis) lenis.raf(time);
+ const y=curY(), moved=y!==lastY;
+ if(moved){
+  const mini=y>VH*.6&&y>=prevY; if(mini!==pillMini){pillMini=mini; pillEl.classList.toggle('mini',mini); logoEl.classList.toggle('away',mini);} if(Math.abs(y-prevY)>2) prevY=y;
+ }
+ if(view==='home'){
+  if(inView(L.story,y)){
+   const p=clamp((y-L.story.top)/Math.max(1,L.story.h-VH));
+   if(moved){
+    const ops=[win(p,-1,-1,.13,.19),win(p,.22,.27,.4,.46),win(p,.52,.57,.7,.75),win(p,.84,.9,1.1,1.2)];
+    for(let i=0;i<4;i++){ const o=Math.round(ops[i]*100)/100; if(o!==lastOp[i]){ lastOp[i]=o; const s=sceneEls[i]; s.style.opacity=o; s.style.transform=`translate3d(0,${((1-o)*20).toFixed(1)}px,0)`; s.style.visibility=o>0?'visible':'hidden'; } }
+   }
+   if(R){
+    const dx=tmouse.x-mouse.x, dy=tmouse.y-mouse.y, settling=Math.abs(dx)+Math.abs(dy)>.0005;
+    if(settling){ mouse.x+=dx*.08; mouse.y+=dy*.08; }
+    if(moved||settling||dirty){ dirty=false; renderGL(p); }
+   }
+  }
+  if(orbitOn&&inView(L.orbit,y)) orbitTick(y,time);
+  if(moved&&inView(L.lock,y)){
+   const lp=clamp((y-L.lock.top)/Math.max(1,L.lock.h-VH)), e=ease(clamp(lp/.7)), m=VW<700;
+   const ts=Math.round(lerp(m?.6:.3,1,e)*1000)/1000;
+   if(ts!==lastTs){ lastTs=ts; tile.style.setProperty('--ts',ts); tile.style.setProperty('--ty',lerp(m?18:20,0,e).toFixed(2)+'vh'); const f=clamp((e-.04)/.3); lockT.style.opacity=1-f; lockT.style.transform=`translate3d(0,${(-f*50).toFixed(1)}px,0)`; }
+  }
+ }
+ if(moved&&view==='how-it-works'&&L.steps.length){
+  let best=0,bd=1e9; for(let i=0;i<L.steps.length;i++){ const b=L.steps[i]; const d=Math.abs(b.top-y+b.h/2-VH*.55); if(d<bd){bd=d;best=i;} }
+  if(best!==lastStep){ lastStep=best; swEls.forEach((s,i)=>s.classList.toggle('on',i===best)); }
+ }
+ if(moved){
+  for(let j=0;j<rvEls.length;j++){ const el=rvEls[j], b=L.rv[j]; if(!b) continue; const top=b.top-y; if(top+b.h<-50||top>VH+50) continue;
+   const k=clamp((VH*.88-top)/(b.h+VH*.35)), ws=el.children, n=Math.round(k*ws.length);
+   if(n!==el._n){ el._n=n; for(let i=0;i<ws.length;i++) ws[i].classList.toggle('on',i<n); } }
+ }
+ lastY=y;
+ requestAnimationFrame(tick);
+}
+
+/* ---------- boot ---------- */
+try{ initGL(); }catch(e){ document.body.classList.add('nogl'); R=null; }
+resetDemo();
+route(true);
+addEventListener('load',()=>{ if(!location.hash||location.hash==='#home') scrollTo(0,true); remeasure(); });
+if(document.fonts&&R){ document.fonts.ready.then(()=>{ drawChat(texChat.userData.c.getContext('2d')); texChat.needsUpdate=true; drawSheet(texSheet.userData.c.getContext('2d'),sheetDone); texSheet.needsUpdate=true; dirty=true; remeasure(); }); }
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
