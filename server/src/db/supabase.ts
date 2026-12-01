@@ -516,6 +516,10 @@ export class SupabaseStore implements Store {
     const r = must(await this.db.from('email_sends').select(SEND_ROW_COLS).eq('id', id).eq('student_id', studentId).maybeSingle(), 'getEmailSend') as Record<string, unknown> | null;
     return r ? this.sendOut(r) : null;
   }
+  async getEmailSendByApproval(studentId: string, approvalId: string) {
+    const r = must(await this.db.from('email_sends').select(SEND_ROW_COLS).eq('student_id', studentId).eq('idempotency_key', `gmail_send:${approvalId}`).maybeSingle(), 'getEmailSendByApproval') as Record<string, unknown> | null;
+    return r ? this.sendOut(r) : null;
+  }
   async findSendByHash(studentId: string, contentHash: string) {
     const r = must(await this.db.from('email_sends').select(SEND_ROW_COLS).eq('student_id', studentId).eq('content_hash', contentHash).neq('state', 'failed_before_send').order('created_at', { ascending: false }).limit(1).maybeSingle(), 'findSendByHash') as Record<string, unknown> | null;
     return r ? this.sendOut(r) : null;

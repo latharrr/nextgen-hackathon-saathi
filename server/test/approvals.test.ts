@@ -242,7 +242,7 @@ describe('edit flow', () => {
     expect(h.store.approvals[0]!.edit_state).toBe('captured');
     expect(last(h).kind).toBe('interactive');
     await press(h, a, 'yes'); // stale button
-    expect(last(h).body).toBe(LINES.alreadyHandled);
+    expect(last(h).body).toBe(LINES.replaced);
     await press(h, b, 'yes');
     expect(last(h).body).toMatch(/HOD instead/);
   });

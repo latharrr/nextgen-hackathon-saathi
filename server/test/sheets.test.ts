@@ -257,7 +257,7 @@ describe('Sheets write guard', () => {
     expect(await t.press('edit', first)).toBe(LINES.editPrompt);
     const card2 = await t.say('Acme, SDE intern, interview');
     expect(card2.body).toContain('3  interview');
-    expect(await t.press('yes', first)).toBe(LINES.alreadyHandled);
+    expect(await t.press('yes', first)).toBe(LINES.replaced);
     expect(t.grid().length).toBe(2);
     expect(await t.press('yes')).toBe("Done. Added to 'Internship Tracker' row 3: Acme, SDE intern, interview.");
   });

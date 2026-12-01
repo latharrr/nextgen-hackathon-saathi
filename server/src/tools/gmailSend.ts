@@ -16,7 +16,7 @@ import { RLINES } from '../reminders/copy.js';
 import { cleanCell } from '../reminders/extract.js';
 import type { SheetsDeps } from '../sheets/client.js';
 import type { GmailDeps } from '../gmail/client.js';
-import { checkSentFirstLine, GLINES, missingFactLine, SLINES, sendConsentLine } from '../gmail/copy.js';
+import { checkSentFirstLine, GLINES, missingFactLine, notSureSentLine, SLINES, sendConsentLine } from '../gmail/copy.js';
 import { checkEmailDraft, isSingleAddress, resolveRecipient, type TrackerRow } from '../gmail/draftText.js';
 import { exfilProblem } from '../gmail/exfil.js';
 import { readInbox } from '../gmail/inbox.js';
@@ -192,6 +192,14 @@ export function gmailSendTools(d: GmailSendDeps): Tool[] {
     timeoutMs: 60_000,
     audit,
     input: z.object({ approvalId: z.string().uuid(), action: z.literal('send'), target: z.string().max(200).optional(), payload: sendPayload }).strict(),
+    // a second Yes never sends; a doubtful send says so again instead of "already handled"
+    repeatLine: async (ctx, approvalId) => {
+      const row = await ctx.db.getEmailSendByApproval(ctx.studentId, approvalId);
+      if (!row) return null;
+      if (row.state === 'sent') return SLINES.already;
+      if (row.state === 'sending' || row.state === 'unknown') return notSureSentLine(sentFolderLink((await ctx.db.getOAuthTokens(ctx.studentId, 'google'))?.google_email ?? null));
+      return null;
+    },
     describe: (r) => String((r.proof as { line?: string })?.line ?? ''),
     describeFailure: (r) => (r.data as { line?: string } | null)?.line ?? null,
     run: async (ctx, { approvalId, payload }) => {

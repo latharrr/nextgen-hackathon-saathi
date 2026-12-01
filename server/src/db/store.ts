@@ -324,6 +324,8 @@ export interface Store {
   /** Insert a 'drafting' row for this key, or return the row that already exists (created=false). */
   beginEmailSend(studentId: string, s: EmailSendInsert): Promise<{ row: EmailSendRow; created: boolean }>;
   getEmailSend(id: string, studentId: string): Promise<EmailSendRow | null>;
+  /** The send row of one approval (idempotency key gmail_send:<approval id>), if any. */
+  getEmailSendByApproval(studentId: string, approvalId: string): Promise<EmailSendRow | null>;
   /** Newest row with this content in any state except failed_before_send. */
   findSendByHash(studentId: string, contentHash: string): Promise<EmailSendRow | null>;
   /** Only while 'drafting'. */

@@ -39,7 +39,7 @@ describe('send state machine', () => {
     expect(m.headers.subject).toBe(p.subject);
     expect(m.body).toBe(p.body.replace(/\n/g, '\r\n')); // byte for byte the reviewed set
     expect(t.h.store.emailSends[0]).toMatchObject({ state: 'sent', gmail_draft_id: t.gmail.sent[0]!.id, gmail_message_id: t.gmail.sent[0]!.messageId });
-    expect(await t.press('yes')).toBe(LINES.alreadyHandled); // the card is consumed
+    expect(await t.press('yes')).toBe(SLINES.already); // the card is consumed: a second Yes never sends
     expect((await t.runYes(4242, a)).result).toMatchObject({ ok: false });
     expect(t.gmail.sendCalls()).toBe(1);
   });
@@ -91,12 +91,23 @@ describe('send state machine', () => {
     expect(t.h.store.emailSends[0]!.state).toBe('unknown');
     expect(t.gmail.sendCalls()).toBe(1);
     t.gmail.sendMode = 'normal';
-    expect(await t.press('yes')).toBe(LINES.alreadyHandled);
+    expect(await t.press('yes')).toBe(notSureSentLine(SENT)); // 0a: a repeat Yes on an unknown send says so again, no Gmail call
     // the decision job retried: answered from the replay cache, never re-run
     const job = [...t.h.store.toolExecs.entries()].find(([, v]) => v.tool === 'send_email')![0];
     const replay = await t.runYes(Number(job.split(':')[0]));
     expect(replay.result).toMatchObject({ replayed: true, data: { line: notSureSentLine(SENT) } });
     expect(t.gmail.sendCalls()).toBe(1);
+  });
+  it('0a: a repeat Yes on a send left in sending or unknown gives the Not sure line, never "already handled", and no Gmail call', async () => {
+    for (const state of ['sending', 'unknown'] as const) {
+      const t = await sendSetup();
+      await t.say('send email row 3');
+      await t.press('yes');
+      Object.assign(t.h.store.emailSends[0]!, { state, gmail_message_id: null });
+      const calls = t.gmail.calls.length;
+      expect(await t.press('yes'), state).toBe(notSureSentLine(SENT));
+      expect(t.gmail.calls.length, state).toBe(calls);
+    }
   });
   it('a connection reset after writing and a 5xx are unknown; neither is retried, refreshed or re-sent', async () => {
     for (const mode of ['reset', 'error500'] as const) {
@@ -230,7 +241,7 @@ describe('send content', () => {
     expect(second.id).not.toBe(first.id);
     expect(second.tool).toBe('send_email');
     expect(card.body).toContain('I enjoy cleaning messy data.');
-    expect(await t.press('yes', first)).toBe(LINES.alreadyHandled);
+    expect(await t.press('yes', first)).toBe(LINES.replaced);
     await t.press('yes', second);
     expect(t.gmail.sent).toHaveLength(1);
     expect(parseRaw(t.gmail.sent[0]!.raw).body).toContain('I enjoy cleaning messy data.');

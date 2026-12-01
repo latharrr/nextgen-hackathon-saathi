@@ -39,7 +39,9 @@ export async function applyDecision(d: Deps, p: Press): Promise<string> {
   if (!r) {
     const expired = a.status === 'pending' && Date.parse(a.expires_at) <= Date.now();
     await audit(expired ? 'refused: expired' : `refused: already ${a.status}`, false, expired ? 'expired' : 'not_pending', ref);
-    return expired ? LINES.expired : LINES.alreadyHandled;
+    if (expired) return LINES.expired;
+    if (a.status === 'superseded') return LINES.replaced; // an Edit replaced this card: its buttons do nothing
+    return (await d.dispatcher.get(a.tool)?.repeatLine?.({ db: d.store, studentId: p.studentId }, a.id).catch(() => null)) ?? LINES.alreadyHandled;
   }
   if (!r.replayed) await audit(`${a.tool}/${a.action}: ${r.status}`, true, null, ref);
 

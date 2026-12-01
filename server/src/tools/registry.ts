@@ -60,6 +60,8 @@ export interface Tool<I = unknown> {
   requestable?: boolean;
   /** Deterministic proof line for the student after an approved run. */
   describe?(result: ToolResult): string;
+  /** Commit tools: the line for a second press on an approval that was already used (instead of "already handled"). */
+  repeatLine?(ctx: { db: Store; studentId: string }, approvalId: string): Promise<string | null>;
   /** Fixed line for a failed approved run (instead of the generic "That didn't work"). Return null for the default. */
   describeFailure?(result: ToolResult): string | null;
   /**

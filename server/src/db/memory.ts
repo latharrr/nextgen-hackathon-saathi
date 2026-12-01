@@ -683,6 +683,10 @@ export class MemoryStore implements Store {
     const r = this.emailSends.find((x) => x.id === id && x.student_id === studentId);
     return r ? { ...r } : null;
   }
+  async getEmailSendByApproval(studentId: string, approvalId: string) {
+    const r = this.emailSends.find((x) => x.student_id === studentId && x.idempotency_key === `gmail_send:${approvalId}`);
+    return r ? { ...r } : null;
+  }
   async findSendByHash(studentId: string, contentHash: string) {
     const r = [...this.emailSends].reverse().find((x) => x.student_id === studentId && x.content_hash === contentHash && x.state !== 'failed_before_send');
     return r ? { ...r } : null;

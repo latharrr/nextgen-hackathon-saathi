@@ -16,6 +16,7 @@ export const LINES = {
   editPrompt: 'What should I change?',
   expired: 'That request expired. I can ask again if you want.',
   alreadyHandled: 'That one is already handled.',
+  replaced: 'That card was replaced. Use the latest one.',
   whichCard: 'You have more than one request open. Tap the button on the one you mean.',
   verifyFailed: "I couldn't verify that request, so I did nothing.",
   // google connect
