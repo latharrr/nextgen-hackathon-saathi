@@ -135,11 +135,9 @@ describe('tone', () => {
 });
 
 describe('connect done page', () => {
-  it('shows an "Open WhatsApp" button to the fixed wa.me link and opens it after about 2 seconds, with no data in the URL', () => {
+  it('has no WhatsApp number link and no auto-redirect while Saathi is paused; the text stays', () => {
     const src = readFileSync('../web/app/connect/done/page.tsx', 'utf8');
-    expect(src).toContain("const WHATSAPP = 'https://wa.me/919999602901';");
-    expect(src).toMatch(/<a\s[^>]*href=\{WHATSAPP\}[\s\S]*?>\s*Open WhatsApp\s*<\/a>/);
-    expect(src).toContain('<meta httpEquiv="refresh" content={`2;url=${WHATSAPP}`} />');
+    expect(src).not.toMatch(/wa\.me|WHATSAPP|httpEquiv/);
     expect(src).toContain('You can close this page and go back to WhatsApp.'); // the existing text stays
     expect(src).toContain('Go back to WhatsApp and ask Saathi to "connect google" again.');
     expect(src).not.toMatch(/wa\.me\/919999602901[?&#]/); // nothing appended to the link
@@ -151,10 +149,9 @@ describe('public website', () => {
   it('the page title is "Saathi" with the description', () => {
     expect(web('app/layout.tsx')).toContain("export const metadata = { title: 'Saathi', description: 'Your college errands, on WhatsApp.' };");
   });
-  it('the homepage says what Saathi does and links to WhatsApp; no stats, no student data', () => {
+  it('the homepage says what Saathi does with no WhatsApp number link while paused; no stats, no student data', () => {
     const src = web('app/page.tsx');
-    expect(src).toContain("const WHATSAPP = 'https://wa.me/919999602901';");
-    expect(src).toMatch(/<a\s[^>]*href=\{WHATSAPP\}[\s\S]*?>\s*Open WhatsApp\s*<\/a>/);
+    expect(src).not.toMatch(/wa\.me|WHATSAPP/);
     expect(src).toContain('One WhatsApp chat that researches jobs, updates sheets, fills and creates forms, and drafts and sends your emails, only after your approval, with proof.');
     expect(src).toContain('Built for college students.');
     expect(src).not.toMatch(/\d+\s*(?:students|users|emails|forms)|searchParams|fetch\(/);

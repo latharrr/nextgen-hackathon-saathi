@@ -17,7 +17,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
 <style>
 /* Performance notes:
    - One rAF loop. Section positions are measured once (and on resize), never per frame.
@@ -204,7 +203,7 @@ html.loading body{overflow:hidden}
 .trio{display:flex;gap:12px;justify-content:center;align-items:flex-end;height:100%;flex-wrap:wrap}
 .trio>div{display:grid;justify-items:center;gap:10px}
 .trio .phone{--pw:150px}.trio .scr{font-size:10.5px}
-.tag{border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 12px;font-size:12.5px;white-space:nowrap}
+.rank{margin:0;justify-self:start}.rank .tag{white-space:normal;display:inline-block;color:var(--blue);border-color:var(--blue)}.tag{border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 12px;font-size:12.5px;white-space:nowrap}
 .arrowb{position:absolute;right:24px;bottom:24px}
 /* transcripts */
 .tc{width:clamp(280px,30vw,400px);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:grid;gap:14px;align-content:start;background:#fff;box-shadow:var(--sh)}
@@ -438,7 +437,7 @@ fieldset.fld{border:0;padding:0;margin:0}
 <div class="pill" id="pill">
  <button class="ham" id="openMenu" aria-label="Open menu"><svg width="26" height="12" viewBox="0 0 26 12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M1 2h24M1 10h24"/></svg></button>
  <a class="mk" href="#home" aria-label="Saathi home"><svg class="lg" aria-hidden="true"><use href="#lg"/></svg></a>
- <button class="go" data-wa>Start on WhatsApp</button>
+ 
 </div>
 
 <div class="scrim" id="menu" role="dialog" aria-modal="true" aria-label="Menu">
@@ -447,20 +446,12 @@ fieldset.fld{border:0;padding:0;margin:0}
   <nav><a href="#home">Home<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a href="#how-it-works">How it works<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a href="#safety">Safety<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a href="#access">Get access<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></nav>
   <div class="mgrid">
    <div><p class="mlab">Your data</p><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a></div>
-   <div><p class="mlab">Contact</p><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918221016809">+91 82210 16809</a><a href="tel:+918235010569">+91 82350 10569</a><button data-qr>Show QR code</button></div>
+   <div><p class="mlab">Contact</p><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918221016809">+91 82210 16809</a><a href="tel:+918235010569">+91 82350 10569</a></div>
   </div>
-  <button class="dl" data-wa>Start on WhatsApp<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  
  </div>
 </div>
 
-<div class="scrim" id="qrm" role="dialog" aria-modal="true" aria-label="Chat with Saathi">
- <div class="modal">
-  <h3 class="d3" style="font-size:30px">Chat with Saathi</h3>
-  <div class="qr" id="qrbox"></div>
-  <p class="small" id="qrtx" style="text-align:center"></p>
-  <div class="row" style="justify-content:center;margin-top:18px"><a class="btn" id="walink" href="#" target="_blank" rel="noopener" hidden>Open WhatsApp</a><button class="btn alt" data-close>Close</button></div>
- </div>
-</div>
 
 <div class="scrim" id="cardm" role="dialog" aria-modal="true" aria-label="Approval card demo">
  <div class="modal" style="display:grid;justify-items:center;gap:16px">
@@ -485,8 +476,9 @@ fieldset.fld{border:0;padding:0;margin:0}
    <div class="scene sc0" style="opacity:1">
     <h1 class="d1">Not Another App.<br>Just <svg class="glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.6 1h2.8l-.3 8.2 7-4.4 1.4 2.4-7.3 3.8 7.3 3.8-1.4 2.4-7-4.4.3 8.2h-2.8l.3-8.2-7 4.4-1.4-2.4L9.8 11 2.5 7.2l1.4-2.4 7 4.4z"/></svg> One Chat.</h1>
     <div class="bl">
+     <p class="rank"><span class="tag">1st Rank · AI for Education theme · NextGen AI Hackathon 2026</span></p>
      <p class="body">There are a thousand apps already. Saathi is a companion that lives where you already are: on your phone, in WhatsApp, in one chat. It asks before it acts, then shows you proof.</p>
-     <div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button><button class="ib round" data-next aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div>
+     <div class="row"><button class="ib round" data-next aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div>
      <p class="small" style="font-size:12px">No app to install. Free for students.</p>
     </div>
     <div class="br">
@@ -496,7 +488,7 @@ fieldset.fld{border:0;padding:0;margin:0}
    </div>
    <div class="scene sc1"><div class="tx"><h2 class="d1">Never Miss<br>A Deadline</h2><p class="body">Saathi finds dates in your tracker and in what you tell it, then messages you a day before and two hours before. Quiet hours respected.</p></div></div>
    <div class="scene sc2"><div class="tx"><h2 class="d1">Ask First.<br>Act Once.</h2><p class="body">Every write, submit and email waits behind a card with Yes, Edit and No. One Yes runs it exactly once. A doubtful action is never silently retried.</p></div></div>
-   <div class="scene sc3"><div class="tx"><h2 class="d3">Your tracker,<br>kept honest.</h2><p class="body">Leave it on your desk. When Saathi updates a row, it reads the sheet back and tells you the row it checked.</p><div class="row"><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button><button class="ib round" data-next aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div></div></div>
+   <div class="scene sc3"><div class="tx"><h2 class="d3">Your tracker,<br>kept honest.</h2><p class="body">Leave it on your desk. When Saathi updates a row, it reads the sheet back and tells you the row it checked.</p><div class="row"><button class="ib round" data-next aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div></div></div>
   </div>
  </div>
 
@@ -593,7 +585,7 @@ fieldset.fld{border:0;padding:0;margin:0}
  </div>
 
  <section class="sec faq cv">
-  <div style="display:grid;gap:18px;align-content:start"><p class="body" style="color:var(--ink)">Got questions? Here are the common ones. Still curious? Ask Saathi itself.</p><div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button></div></div>
+  <div style="display:grid;gap:18px;align-content:start"><p class="body" style="color:var(--ink)">Got questions? Here are the common ones. Still curious? Ask Saathi itself.</p></div>
   <div>
    <details><summary>Is Saathi free?</summary><p>Yes, for students. Message Saathi on WhatsApp and you can start straight away, no code needed.</p></details>
    <details><summary>Does it ever act without asking?</summary><p>No. Writing to a sheet, submitting a form, drafting or sending an email and adding a calendar event all wait for your Yes on a card. Reading and researching don't need one.</p></details>
@@ -609,7 +601,7 @@ fieldset.fld{border:0;padding:0;margin:0}
 <section data-view="how-it-works" hidden>
  <div class="hero2">
   <h1 class="d1">A Companion,<br><span class="blue">Not Another App</span></h1>
-  <div class="bl"><p class="body" style="color:var(--ink)">Saathi is a companion for the busy half of college: forms, trackers, deadlines and follow-ups. Here's what happens when you message it.</p><div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib round" data-next2 aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div></div>
+  <div class="bl"><p class="body" style="color:var(--ink)">Saathi is a companion for the busy half of college: forms, trackers, deadlines and follow-ups. Here's what happens when you message it.</p><div class="row"><button class="ib round" data-next2 aria-label="Scroll down"><svg><use href="#i-down"/></svg></button></div></div>
  </div>
  <div class="panel"><div class="phone" style="--pw:min(280px,60vw)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m">Hey Riya! What should we sort out today?</p><div class="chips"><span>Forms</span><span>Sheets</span><span>Reminders</span><span>Email</span></div><p class="m me">what's pending?</p><p class="m">2 things: the Nimbus form (due Thu) and Acme's interview slot.</p></div><div class="ib2"><span>Message</span><i></i></div></div></div></div>
  <section class="sec">
@@ -657,7 +649,7 @@ fieldset.fld{border:0;padding:0;margin:0}
   </div>
  </div>
  <div class="plans wrap" id="plans">
-  <div class="plan rd"><h3>Saathi just does it</h3><p>Looking, reading and reminding you. Nothing leaves your account.</p><button class="btn alt" style="justify-self:start" data-wa>Start on WhatsApp</button>
+  <div class="plan rd"><h3>Saathi just does it</h3><p>Looking, reading and reminding you. Nothing leaves your account.</p>
    <ul><li>Read your tracker sheet<span class="ck">✓</span></li><li>Research with sources<span class="ck">✓</span></li><li>Scan a form's questions<span class="ck">✓</span></li><li>List your reminders<span class="ck">✓</span></li><li>Message you before a deadline<span class="ck">✓</span></li></ul></div>
   <div class="plan wr"><h3>Waits for your Yes</h3><p>Anything that writes, submits or sends. One Yes runs it once.</p><button class="btn" style="justify-self:start" data-open-card>See an approval card</button>
    <ul><li>Write or update a sheet row<span class="y">Yes</span></li><li>Submit a form<span class="y">Yes</span></li><li>Create a Gmail draft<span class="y">Yes</span></li><li>Send an email<span class="y">Yes</span></li><li>Add a calendar event<span class="y">Yes</span></li></ul></div>
@@ -686,9 +678,9 @@ fieldset.fld{border:0;padding:0;margin:0}
 <!-- ============ ACCESS ============ -->
 <section data-view="access" hidden>
  <div class="hero2 acc">
-  <div style="display:grid;gap:40px;align-content:space-between;min-height:76vh"><h1 class="d1">Say Hi on<br><span class="blue">WhatsApp</span></h1><div style="display:grid;gap:18px"><p class="body" style="color:var(--ink)">Saathi is open to students. Send a message in the chat and you're in, no code needed.</p><div class="row"><button class="btn" data-wa>Start on WhatsApp</button><button class="ib" data-qr aria-label="Show QR code"><svg><use href="#i-qr"/></svg></button></div></div></div>
+  <div style="display:grid;gap:40px;align-content:space-between;min-height:76vh"><h1 class="d1">Say Hi on<br><span class="blue">WhatsApp</span></h1><div style="display:grid;gap:18px"><p class="body" style="color:var(--ink)">Saathi is not taking new chats right now.</p></div></div>
   <div class="phw"><div class="phone" style="--pw:min(280px,70vw)"><div class="scr"><div class="isl"></div><div class="sb"><b>9:41</b><i></i></div><div class="hd"><span class="av"><svg class="lg"><use href="#lg"/></svg></span><div><b>Saathi</b><small>online</small></div></div><div class="cb"><p class="m me">hi</p><p class="m">Hey, I'm Saathi. I do the boring part of college so you don't have to.</p></div><div class="ib2"><span>Message</span><i></i></div></div></div>
-   <div class="float"><span>Send your code on WhatsApp to start.</span><button class="ib" data-wa aria-label="Open WhatsApp" style="width:40px;height:40px;color:var(--blue)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19l1.5-4A8 8 0 1 1 9 18.5z"/></svg></button></div></div>
+   </div>
  </div>
  <section class="sec" style="text-align:center">
   <p class="lead rv" style="max-width:1000px;margin:auto">Each code works once. It links your WhatsApp number to Saathi, so only you can talk to your agent.</p>
@@ -757,7 +749,7 @@ fieldset.fld{border:0;padding:0;margin:0}
    <a href="mailto:saathi@143.lat"><small>Email</small><b>saathi@143.lat</b></a>
    <a href="tel:+918221016809"><small>Phone</small><b>+91 82210 16809</b></a>
    <a href="tel:+918235010569"><small>Phone (Jay)</small><b>+91 82350 10569</b></a>
-   <a href="https://wa.me/919999602901" target="_blank" rel="noopener"><small>Saathi on WhatsApp</small><b>+91 99996 02901</b></a>
+   
   </div>
  </article>
 </section>
@@ -828,7 +820,7 @@ fieldset.fld{border:0;padding:0;margin:0}
 <section class="cta cv" id="cta">
  <h2>Try Saathi <span class="blue">Today!</span></h2>
  <p>Say hi on WhatsApp and get your first deadline sorted <u>today</u>.</p>
- <div class="row"><button class="btn" data-wa>WhatsApp</button><a class="btn alt" href="#access">Get access</a></div>
+ <div class="row"><a class="btn alt" href="#access">Get access</a></div>
 </section>
 
 <section class="optout cv" id="optout">
@@ -844,10 +836,10 @@ fieldset.fld{border:0;padding:0;margin:0}
 
 <footer class="cv">
  <div class="ft">
-  <div class="qrt"><button data-qr aria-label="Show QR code"><svg width="40" height="40" style="stroke-width:1.4"><use href="#i-qr"/></svg></button><div><p>Scan this QR code<br>to chat with Saathi.</p><button class="small" data-qr style="background:none;border:0;padding:0;cursor:pointer;text-decoration:underline">Click to zoom</button></div></div>
+  
   <div class="fcols">
    <div><a href="#home">Home</a><a href="#how-it-works">How it works</a><a href="#safety">Safety</a><a href="#access">Get access</a></div>
-   <div><button data-wa>WhatsApp +91 99996 02901</button><button data-qr>QR code</button><button data-open-card>Try a card</button></div>
+   <div><button data-open-card>Try a card</button></div>
    <div><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918221016809">+91 82210 16809</a><a href="tel:+918235010569">+91 82350 10569</a></div>
   </div>
   <button class="ib round" id="toTop" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
@@ -858,7 +850,6 @@ fieldset.fld{border:0;padding:0;margin:0}
 
 <!-- Module scripts run after the deferred libraries above, in order. -->
 <script type="module">
-const WA_LINK = "https://wa.me/919999602901?text=hi";
 
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -907,16 +898,7 @@ $('#openMenu').addEventListener('click',()=>open('menu'));
 $('#closeMenu').addEventListener('click',shut);
 $$('.scrim').forEach(s=>s.addEventListener('click',e=>{ if(e.target===s||e.target.closest('[data-close]')||e.target.closest('nav a')||e.target.closest('.mgrid a')) shut(); }));
 addEventListener('keydown',e=>{ if(e.key==='Escape') shut(); });
-let qrDone=false;
-function showQR(){
- const box=$('#qrbox');
- if(!qrDone&&window.QRCode){ box.innerHTML=''; new QRCode(box,{text:WA_LINK,width:172,height:172,colorDark:'#0F1529',colorLight:'#ffffff'}); qrDone=true; }
- $('#qrtx').textContent='Scan with your phone camera to open the chat.'; const a=$('#walink'); a.href=WA_LINK; a.hidden=false;
- shut(); open('qrm');
-}
 document.addEventListener('click',e=>{
- if(e.target.closest('[data-wa]')){ e.preventDefault(); window.open(WA_LINK,'_blank','noopener'); return; }
- if(e.target.closest('[data-qr]')){ e.preventDefault(); showQR(); return; }
  if(e.target.closest('[data-open-card]')){ e.preventDefault(); shut(); resetDemo(); open('cardm'); return; }
  if(e.target.closest('[data-next]')){ const p=clamp((curY()-L.story.top)/Math.max(1,L.story.h-VH)); const stops=[.25,.52,.85,1.04]; const t=stops.find(v=>v>p+.03)??1.04; scrollTo(L.story.top+t*(L.story.h-VH)); return; }
  if(e.target.closest('[data-next2]')){ scrollTo(VH*.85); return; }
@@ -1099,7 +1081,7 @@ function initGL(){
  if(!window.THREE) throw new Error('no three');
  const T=THREE, small=VW<=700;
  R=new T.WebGLRenderer({canvas:cv,antialias:!small,alpha:true,powerPreference:'high-performance'});
- R.setPixelRatio(Math.min(small?1.5:1.5,devicePixelRatio)); R.outputEncoding=T.sRGBEncoding;
+ R.setPixelRatio(Math.min(1.25,devicePixelRatio)); R.outputEncoding=T.sRGBEncoding;
  scene=new T.Scene(); cam=new T.PerspectiveCamera(30,1,.1,50); cam.position.set(0,0,7);
  scene.add(new T.HemisphereLight(0xffffff,0xc9d6ff,.55));
  const key=new T.DirectionalLight(0xffffff,1.1); key.position.set(-3,4,5); scene.add(key);
@@ -1138,6 +1120,8 @@ function initGL(){
   stage.addEventListener('pointermove',e=>{ tmouse.x=e.clientX/VW-.5; tmouse.y=e.clientY/VH-.5; },{passive:true});
   stage.addEventListener('pointerleave',()=>{tmouse.x=0;tmouse.y=0;},{passive:true});
  }
+ // pre-compile every shader and upload both screen textures now, so nothing stalls mid-scroll
+ try{ const mp=scrMat.map, sv=stand.visible; stand.visible=true; scrMat.map=texSheet; scrMat.needsUpdate=true; if(R.initTexture){ R.initTexture(texChat); R.initTexture(texSheet); } R.compile(scene,cam); scrMat.map=mp; scrMat.needsUpdate=true; stand.visible=sv; }catch(e){}
  stage.classList.add('gl');
 }
 function KF(){
@@ -1211,7 +1195,7 @@ const lastOp=[1,0,0,0]; let lastY=-1, prevY=0, pillMini=false, lastTs=-1, lastSt
 const inView=(b,y)=>y+VH>b.top&&y<b.top+b.h;
 function tick(time){
  if(lenis) lenis.raf(time);
- const y=curY(), moved=y!==lastY;
+ const y=curY(), moved=Math.abs(y-lastY)>=.5;
  if(moved){
   const mini=y>VH*.6&&y>=prevY; if(mini!==pillMini){pillMini=mini; pillEl.classList.toggle('mini',mini); logoEl.classList.toggle('away',mini);} if(Math.abs(y-prevY)>2) prevY=y;
  }
@@ -1244,7 +1228,7 @@ function tick(time){
    const k=clamp((VH*.88-top)/(b.h+VH*.35)), ws=el.children, n=Math.round(k*ws.length);
    if(n!==el._n){ el._n=n; for(let i=0;i<ws.length;i++) ws[i].classList.toggle('on',i<n); } }
  }
- lastY=y;
+ if(moved) lastY=y;
  requestAnimationFrame(tick);
 }
 
