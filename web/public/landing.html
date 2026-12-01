@@ -65,16 +65,31 @@ main,footer{position:relative;z-index:1}
 .pill.mini .mk{width:52px;height:34px;--l1:#7EA0FF;--l2:#fff}
 @media (hover:hover){.pill.mini:hover{background:#fff;border-color:var(--line);gap:4px}.pill.mini:hover .ham{width:60px;opacity:1;pointer-events:auto}.pill.mini:hover .go{max-width:220px;padding:0 20px;opacity:1;pointer-events:auto}.pill.mini:hover .mk{width:64px;height:44px;--l1:var(--blue);--l2:var(--ink)}}
 /* menu + modals */
-.scrim{position:fixed;inset:0;z-index:60;background:rgba(15,21,41,.38);display:none;align-items:flex-end;justify-content:center;padding:16px 16px 76px}
+.scrim{position:fixed;inset:0;z-index:60;background:rgba(15,21,41,.42);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;padding:20px;animation:fade .25s ease}
 .scrim.on{display:flex}
-.mcard{width:min(400px,100%);background:#fff;color:var(--ink);border-radius:30px;padding:30px 26px 24px;box-shadow:0 30px 80px rgba(15,21,41,.25);animation:pop .3s cubic-bezier(.2,.8,.2,1)}
-@keyframes pop{from{transform:translateY(16px);opacity:0}}
-.mcard nav a{display:block;font-size:30px;line-height:1.2;text-decoration:none}
+@keyframes fade{from{opacity:0}}
+html.modal .pill{opacity:0;transform:translateX(-50%) translateY(24px);pointer-events:none;transition:opacity .2s,transform .25s}
+html.modal .logo{opacity:0;pointer-events:none}
+.mcard{width:min(460px,100%);max-height:calc(100svh - 40px);overflow:auto;overscroll-behavior:contain;background:#fff;color:var(--ink);border-radius:28px;padding:22px 24px 24px;box-shadow:0 40px 100px rgba(15,21,41,.3);animation:pop .32s cubic-bezier(.2,.8,.2,1)}
+@keyframes pop{from{transform:translateY(18px) scale(.98);opacity:0}}
+.mhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.mbrand{display:flex;align-items:center;gap:8px;font-size:20px;font-weight:500;letter-spacing:-.02em;--l1:var(--blue);--l2:var(--ink)}
+.mbrand .lg{width:18px;height:25px}
+.mx{width:42px;height:42px;border-radius:13px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,border-color .2s}
+.mx:hover{background:var(--bg2);border-color:#c9d0e2}
+.mcard nav{display:grid;margin:6px 0 4px}
+.mcard nav a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;font-size:clamp(26px,3.2vw,32px);line-height:1.1;letter-spacing:-.02em;text-decoration:none;border-bottom:1px solid var(--line);transition:color .2s}
+.mcard nav a svg{width:20px;height:20px;color:var(--mute);transition:transform .25s,color .2s;flex:none}
 .mcard nav a:hover,.mcard nav a[aria-current=page]{color:var(--blue)}
-.mcard .sm{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:20px 0 22px;padding-top:18px;border-top:1px solid var(--line);font-size:14px;color:var(--soft)}
-.mcard .sm a,.mcard .sm button{background:none;border:0;padding:0;text-align:left;cursor:pointer;text-decoration:none;color:inherit}
-.mcard .dl{width:100%;height:50px;border-radius:14px;background:var(--blue);color:#fff;border:0;cursor:pointer;font-size:15px;font-weight:500}
-.close{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:46px;height:46px;border-radius:14px;background:#fff;border:1px solid var(--line);cursor:pointer;z-index:61;display:grid;place-items:center}
+.mcard nav a:hover svg,.mcard nav a[aria-current=page] svg{color:var(--blue);transform:translateX(4px)}
+.mgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:20px 0 22px}
+.mlab{font-size:12px;color:var(--soft);margin-bottom:8px}
+.mgrid a,.mgrid button{display:block;background:none;border:0;padding:0;margin:0 0 7px;text-align:left;cursor:pointer;text-decoration:none;color:var(--ink);font-size:15px}
+.mgrid a:hover,.mgrid button:hover{color:var(--blue)}
+.mcard .dl{width:100%;height:52px;border-radius:15px;background:var(--blue);color:#fff;border:0;cursor:pointer;font-size:16px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 8px 22px rgba(42,92,255,.3);transition:background .2s}
+.mcard .dl:hover{background:var(--blue2)}
+.mcard .dl svg{width:18px;height:18px;flex:none}
+@media (max-width:600px){.scrim{align-items:flex-end;padding:10px}.mcard{border-radius:26px 26px 22px 22px;animation-name:sheet}@keyframes sheet{from{transform:translateY(40px);opacity:0}}}
 .modal{width:min(420px,100%);margin:auto;background:#fff;border-radius:30px;padding:28px;color:var(--ink);box-shadow:0 30px 80px rgba(15,21,41,.25);animation:pop .3s cubic-bezier(.2,.8,.2,1)}
 .qr{width:200px;height:200px;margin:18px auto;border-radius:18px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;padding:14px}
 /* loader: centred, shown from the first paint, fades out once the page is ready */
@@ -428,11 +443,14 @@ fieldset.fld{border:0;padding:0;margin:0}
 
 <div class="scrim" id="menu" role="dialog" aria-modal="true" aria-label="Menu">
  <div class="mcard">
-  <nav><a href="#home">Home</a><a href="#how-it-works">How it works</a><a href="#safety">Safety</a><a href="#access">Get access</a></nav>
-  <div class="sm"><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a><button data-qr>QR code</button><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918221016809">+91 82210 16809</a><a href="tel:+918235010569">+91 82350 10569</a></div>
-  <button class="dl" data-wa>Start on WhatsApp</button>
+  <div class="mhead"><span class="mbrand"><svg class="lg" aria-hidden="true"><use href="#lg"/></svg>saathi</span><button class="mx" id="closeMenu" aria-label="Close menu"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8"><path d="M3 3l10 10M13 3L3 13"/></svg></button></div>
+  <nav><a href="#home">Home<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a href="#how-it-works">How it works<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a href="#safety">Safety<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a href="#access">Get access<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></nav>
+  <div class="mgrid">
+   <div><p class="mlab">Your data</p><a href="#privacy">Privacy</a><a href="#terms">Terms</a><a href="#delete">Delete my data</a></div>
+   <div><p class="mlab">Contact</p><a href="mailto:saathi@143.lat">saathi@143.lat</a><a href="tel:+918221016809">+91 82210 16809</a><a href="tel:+918235010569">+91 82350 10569</a><button data-qr>Show QR code</button></div>
+  </div>
+  <button class="dl" data-wa>Start on WhatsApp<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
  </div>
- <button class="close" id="closeMenu" aria-label="Close menu"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
 </div>
 
 <div class="scrim" id="qrm" role="dialog" aria-modal="true" aria-label="Chat with Saathi">
@@ -873,7 +891,7 @@ const IC={
  insta:'<rect x="3" y="5" width="18" height="15" rx="4"/><circle cx="12" cy="12.5" r="3.6"/>',
  search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>'
 };
-const PL=[['Google Sheets','#0F9D58','sheet',1],['Google Forms','#7248B9','form',1],['Gmail','#EA4335','mail',1],['Google Calendar','#4285F4','cal',1],['Reminders','#2A5CFF','bell',1],['Job search','#0B7A75','search',1],['LPU Live','#F58220','chat',0],['LPU UMS','#C1272D','cap',0],['LinkedIn','#0A66C2','brief',0],['Instagram','#D6249F','insta',0]];
+const PL=[['Google Sheets','#0F9D58','sheet',1],['Google Forms','#7248B9','form',1],['Gmail','#EA4335','mail',1],['Google Calendar','#4285F4','cal',1],['Reminders','#2A5CFF','bell',1],['Job search','#0B7A75','search',1],['LPU Live','#F58220','chat',1],['LPU UMS','#C1272D','cap',0],['LinkedIn','#0A66C2','brief',0],['Instagram','#D6249F','insta',0]];
 const pill=([n,c,i,live])=>`<div class="pa${live?'':' soon'}"><span class="pi" style="--c:${c}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[i]}</svg></span><span><b>${n}</b><small>${live?'Live now':'Coming soon'}</small></span></div>`;
 const row1=PL.map(pill).join(''), row2=[...PL].reverse().map(pill).join('');
 $('#pbar1 .ptrack').innerHTML=row1+row1; $('#pbar2 .ptrack').innerHTML=row2+row2;
@@ -883,11 +901,12 @@ const OH=[["search","Research","Research helper","Reads job pages and keeps only
 $('#ring').insertAdjacentHTML('beforeend',OH.map((o,i)=>`<div class="node" data-i="${i}"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[o[0]]}</svg></span><b>${o[1]}</b></div>`).join(''));
 
 /* ---------- modals, menu, WhatsApp ---------- */
-const open=id=>{$('#'+id).classList.add('on'); if(lenis) lenis.stop();};
-const shut=()=>{$$('.scrim.on').forEach(s=>s.classList.remove('on')); if(lenis) lenis.start();};
+let lastFocus=null;
+const open=id=>{ lastFocus=document.activeElement; const el=$('#'+id); el.classList.add('on'); document.documentElement.classList.add('modal'); if(lenis) lenis.stop(); const f=el.querySelector('nav a,button'); if(f) f.focus({preventScroll:true}); };
+const shut=()=>{ const any=$$('.scrim.on'); if(!any.length) return; any.forEach(s=>s.classList.remove('on')); document.documentElement.classList.remove('modal'); if(lenis) lenis.start(); if(lastFocus&&lastFocus.focus) lastFocus.focus({preventScroll:true}); };
 $('#openMenu').addEventListener('click',()=>open('menu'));
 $('#closeMenu').addEventListener('click',shut);
-$$('.scrim').forEach(s=>s.addEventListener('click',e=>{ if(e.target===s||e.target.closest('[data-close]')||e.target.closest('nav a')||e.target.closest('.sm a')) shut(); }));
+$$('.scrim').forEach(s=>s.addEventListener('click',e=>{ if(e.target===s||e.target.closest('[data-close]')||e.target.closest('nav a')||e.target.closest('.mgrid a')) shut(); }));
 addEventListener('keydown',e=>{ if(e.key==='Escape') shut(); });
 let qrDone=false;
 function showQR(){
