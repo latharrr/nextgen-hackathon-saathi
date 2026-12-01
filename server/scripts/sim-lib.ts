@@ -27,12 +27,14 @@ export type SimOptions = {
   google?: GoogleDeps | null;
   extras?: Extras; // fake Sheets / fake web for the offline runs
   typing?: boolean; // record the read-receipt + typing call in MockSender (off by default, like production mock mode)
+  reactions?: boolean; // record reactions in MockSender (off by default, like production mock mode)
 };
 export type SimResult = {
   url: string;
   posts: { text: string; status: number; replayed: boolean }[];
   replies: { to: string; body: string; kind: string; buttons?: { id: string; title: string }[] }[];
   typing: string[];
+  reactions: { waMessageId: string; emoji: string }[];
 };
 
 /** Google for the simulator: links use PUBLIC_BASE_URL (or a fake one); any call to Google throws. */
@@ -49,7 +51,7 @@ export function simGoogle(env: Env, store: Store): GoogleDeps {
   };
 }
 
-export async function startSim(o: { env: Env; store: Store; log: Log; google?: GoogleDeps | null; port?: number; extras?: Extras; typing?: boolean }) {
+export async function startSim(o: { env: Env; store: Store; log: Log; google?: GoogleDeps | null; port?: number; extras?: Extras; typing?: boolean; reactions?: boolean }) {
   const { env, store, log } = o;
   const google = o.google !== undefined ? o.google : simGoogle(env, store);
   const sender = new MockSender(false);
@@ -58,7 +60,7 @@ export async function startSim(o: { env: Env; store: Store; log: Log; google?: G
   let offsetMs = 0;
   const clock = () => new Date(Date.now() + offsetMs);
   const media = new FakeMedia(); // MOCK WhatsApp media: graph.facebook.com and lookaside.fbsbx.com are never reached
-  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, { ...o.extras, clock }), fakeCommitWithCard], typing: o.typing, clock, mediaFetch: media.fetch, gmail: o.extras?.gmail });
+  const rt = buildRuntime(env, store, log, { sender, google, tools: [...defaultTools(env, google, { ...o.extras, clock }), fakeCommitWithCard], typing: o.typing, reactions: o.reactions, clock, mediaFetch: media.fetch, gmail: o.extras?.gmail });
   await http.listen({ port: o.port ?? 0, host: '127.0.0.1' });
   const addr = http.server.address();
   const base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
@@ -177,7 +179,7 @@ export async function runSimulation(o: SimOptions): Promise<SimResult> {
   } finally {
     await sim.stop();
   }
-  return { url: `${sim.base}/webhook`, posts, replies: sim.sender.sent.map(({ to, body, kind, buttons }) => ({ to, body, kind, buttons })), typing: sim.sender.typing };
+  return { url: `${sim.base}/webhook`, posts, replies: sim.sender.sent.map(({ to, body, kind, buttons }) => ({ to, body, kind, buttons })), typing: sim.sender.typing, reactions: sim.sender.reactions };
 }
 
 async function waitIdle(store: Store) {

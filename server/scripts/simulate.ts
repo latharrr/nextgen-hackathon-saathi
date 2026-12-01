@@ -248,11 +248,12 @@ if (fakes && phase4On) {
 console.log(`MOCK simulate | ${JSON.stringify(configSummary(env))}`);
 if (phase4) console.log(`Phase 4 fakes: GOOGLE_FORMS_BASE_URL=${phase4.forms.base} (fake Forms, MOCK), form ${DEMO_FORM_ID.slice(0, 16)}…, direct submit ${flag('--forms-direct') ? 'ON (MOCK form allow-listed)' : 'off'}, POST mode ${phase4.forms.mode}${flag('--forms-signin') ? ', form requires sign-in' : ''}`);
 if (fakes) console.log(`Phase 3 fakes: GOOGLE_SHEETS_BASE_URL=${fakes.sheetsBase} (fake Sheets API), search=${fakes.web.searchBase} (fake), pages=${fakes.web.base} (MOCK)${flag('--no-sheets-scope') ? ' | stored grant WITHOUT the Sheets scope' : ''}${flag('--sheets-timeout') ? ' | append timeout mode' : ''}`);
-const r = await runSimulation({ env, store, log, phone, steps, replay: flag('--replay'), code, google, extras: phase4?.extras ?? fakes?.extras, typing: flag('--show-typing') });
+const r = await runSimulation({ env, store, log, phone, steps, replay: flag('--replay'), code, google, extras: phase4?.extras ?? fakes?.extras, typing: flag('--show-typing'), reactions: flag('--show-reactions') });
 fakes?.stop();
 phase4?.stop();
 console.log(`POST ${r.url}\n`);
 for (const p of r.posts) console.log(p.status === 0 ? `(${p.text.slice(1, -1)})` : `user ${phone}: ${JSON.stringify(p.text)}${p.replayed ? '  (replayed same wa_message_id)' : ''}  -> HTTP ${p.status}`);
+if (flag('--show-reactions')) console.log(`\n--- reactions (MockSender record, not sent) ---\n${r.reactions.map((x) => `${x.waMessageId.slice(0, 22)}… ${x.emoji || '(removed)'}`).join('\n') || '(none)'}`);
 if (flag('--show-typing')) console.log(`\n--- read receipt + typing (MockSender record, not sent) ---\n${r.typing.map((id) => `markReadAndTyping(${id})`).join('\n') || '(none)'}`);
 console.log('\n--- replies (MockSender) ---');
 if (!r.replies.length) console.log('(no replies)');
