@@ -29,7 +29,11 @@ export type ToolCtx = {
  */
 export type ToolResult = { ok: boolean; data: unknown; proof?: unknown; error?: string; deduplicated?: boolean; replayed?: boolean; approvalId?: string; reply?: string; endTurn?: boolean };
 /** fromVoice: a turn run straight from a voice transcript. Only read-level tools may run; anything else is held for the student's yes. */
-export type RunBase = { studentId: string; signal: AbortSignal; origin?: Origin; waMessageId?: string; editOf?: string | null; fromVoice?: boolean };
+/** fromInbox: a turn that read the inbox. Only read tools that reach no outside address may run (section 5 of Phase 8). */
+export type RunBase = { studentId: string; signal: AbortSignal; origin?: Origin; waMessageId?: string; editOf?: string | null; fromVoice?: boolean; fromInbox?: boolean };
+/** Read tools that still go out to an address the model picks: refused in an inbox-tainted turn (a link in an email is never fetched). */
+export const TAINT_BLOCKED_READS = new Set(['web_search', 'fetch_page', 'search_jobs', 'scan_form']);
+const NOT_STORED = { notStored: true };
 
 export interface Tool<I = unknown> {
   name: string;
@@ -39,6 +43,8 @@ export interface Tool<I = unknown> {
   idempotent: boolean;
   /** Audit text for tools whose input or output must not be summarised (sheet values, page text, query text). */
   audit?(input: unknown, result: ToolResult): { input: string; result: string };
+  /** Never stored in the replay cache (inbox content): a retried job runs the read again instead. */
+  noStore?: boolean;
   /** Result size cap in bytes (default 8 KB). */
   resultCap?: number;
   /** Own timeout (default TOOL_TIMEOUT_MS): a form submit plus its read-back takes longer than a normal tool. */
@@ -103,7 +109,10 @@ export class Dispatcher {
     // Replay cache: a retried job gets the recorded result. If the model took a different path on retry,
     // skip recorded slots so a new call never reuses another call's result or idempotency key.
     for (let rec = await this.db.getToolExecution(jobId, seq); rec; rec = await this.db.getToolExecution(jobId, ++seq)) {
-      if (rec.tool === call.name && rec.input_hash === inputHash(call.input)) return { result: { ...(rec.result as ToolResult), replayed: true }, seq };
+      if (rec.tool === call.name && rec.input_hash === inputHash(call.input)) {
+        if ((rec.result as ToolResult).data && JSON.stringify((rec.result as ToolResult).data) === JSON.stringify(NOT_STORED)) break; // never cached: run it again in this slot
+        return { result: { ...(rec.result as ToolResult), replayed: true }, seq };
+      }
     }
 
     const tool = this.tools.get(call.name);
@@ -117,6 +126,9 @@ export class Dispatcher {
     } else if (base.fromVoice && tool.level !== 'read') {
       result = { ok: false, data: null, error: 'voice_needs_confirm' }; // fail closed: a misheard word never reaches a card or a write
       errorCode = 'voice_needs_confirm';
+    } else if (base.fromInbox && (tool.level !== 'read' || TAINT_BLOCKED_READS.has(tool.name))) {
+      result = { ok: false, data: null, error: 'inbox_tainted' }; // fail closed: nothing an email says reaches a card, a write or a fetch
+      errorCode = 'inbox_tainted';
     } else if (tool.level === 'commit' && base.origin !== 'approval') {
       result = { ok: false, data: null, error: 'approval_required' }; // only the deterministic Yes path may call a commit tool
       errorCode = 'commit_from_model';
@@ -149,7 +161,8 @@ export class Dispatcher {
 
   private async record(studentId: string, jobId: number, seq: number, tool: Tool | undefined, call: { name: string; input: unknown }, r: ToolResult, started: number, errorCode: string | null) {
     const result = capResult(r, tool?.resultCap);
-    const stored = JSON.parse(redactSecrets(result)) as ToolResult; // secrets out, spreadsheet/form ids kept so a replay targets the same thing
+    // secrets out, spreadsheet/form ids kept so a replay targets the same thing; inbox reads keep nothing
+    const stored = tool?.noStore ? ({ ok: result.ok, data: NOT_STORED, ...(result.error ? { error: result.error } : {}) } as ToolResult) : (JSON.parse(redactSecrets(result)) as ToolResult);
     await this.db.saveToolExecution(jobId, studentId, { seq, tool: call.name, input_hash: inputHash(call.input), level: tool?.level ?? 'read', result: stored, ok: result.ok });
     const custom = tool?.audit?.(call.input, result);
     await this.db.insertAudit({

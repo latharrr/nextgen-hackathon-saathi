@@ -6,10 +6,10 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { LINES } from '../copy.js';
 import type { Log } from '../log.js';
 import { randomToken, redeemConnectToken, sha256hex } from './connectTokens.js';
-import { buildAuthUrl, CALENDAR_EVENTS_OWNED, exchangeAndStore, GMAIL_COMPOSE, newVerifier, type GoogleDeps } from './google.js';
+import { buildAuthUrl, CALENDAR_EVENTS_OWNED, exchangeAndStore, GMAIL_COMPOSE, GMAIL_READONLY, newVerifier, type GoogleDeps } from './google.js';
 import { calendarConsent } from '../calendar/copy.js';
 import { issueConnectToken } from './connectTokens.js';
-import { consentLine } from '../gmail/copy.js';
+import { consentLine, inboxConsentLine } from '../gmail/copy.js';
 import { aadFor, decrypt, encrypt } from './tokenCrypto.js';
 
 const STATE_TTL_MS = 10 * 60_000;
@@ -57,6 +57,11 @@ export async function oauthRoutes(app: FastifyInstance, o: { google: GoogleDeps;
       if (r.ok && d.cfg.scopes.includes(CALENDAR_EVENTS_OWNED) && !r.scopes.includes(CALENDAR_EVENTS_OWNED)) {
         const t = await issueConnectToken(d.db, row.student_id, d.cfg.connectTtlMinutes);
         await notify(row.student_id, calendarConsent(`${d.cfg.publicBaseUrl}/connect?t=${t}`));
+      }
+      // the inbox was asked for and unticked: say so with a fresh link (send, drafts, Sheets and Calendar still work)
+      if (r.ok && d.cfg.scopes.includes(GMAIL_READONLY) && !r.scopes.includes(GMAIL_READONLY)) {
+        const t = await issueConnectToken(d.db, row.student_id, d.cfg.connectTtlMinutes);
+        await notify(row.student_id, inboxConsentLine(`${d.cfg.publicBaseUrl}/connect?t=${t}`));
       }
       return done(reply, r.ok);
     } catch (e) {

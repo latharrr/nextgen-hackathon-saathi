@@ -22,6 +22,7 @@ import { bundleTool } from './approvals/bundle.js';
 import { reminderTools, type RemindersDeps } from './tools/reminders.js';
 import { gmailDraftTools } from './tools/gmailDrafts.js';
 import { gmailSendTools } from './tools/gmailSend.js';
+import { gmailInboxTools } from './tools/gmailInbox.js';
 import { jobSearchTools } from './tools/jobSearch.js';
 import type { GmailDeps } from './gmail/client.js';
 import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE, GMAIL_READONLY } from './oauth/google.js';
@@ -132,6 +133,7 @@ export const defaultTools = (env: Env, google: GoogleDeps | null, x: Extras = {}
       gmail, enabled: env.GMAIL_SEND_ENABLED, dailyMax: env.GMAIL_SENDS_PER_STUDENT_DAILY_MAX, now: x.clock ?? (() => new Date()), sheets, readMaxRows: env.SHEETS_READ_MAX_ROWS,
       followups: followupCfg(env),
     }),
+    ...gmailInboxTools({ gmail, enabled: env.GMAIL_INBOX_ENABLED, dailyMax: env.GMAIL_INBOX_READS_PER_STUDENT_DAILY_MAX, now: x.clock ?? (() => new Date()) }),
     ...calendarTools({
       cal: x.calendar !== undefined ? x.calendar : google ? { google, listEnabled: env.CALENDAR_LIST_ENABLED } : null, enabled: env.CALENDAR_ENABLED,
       dailyMax: env.CALENDAR_EVENTS_PER_STUDENT_DAILY_MAX, now: x.clock ?? (() => new Date()),

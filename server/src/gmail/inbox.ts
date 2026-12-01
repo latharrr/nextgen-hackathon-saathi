@@ -32,7 +32,8 @@ export function parseFrom(v: string): { name: string; from: string | null } {
   const raw = sanitize(v, 400);
   const m = /^(.*?)<([^<>]+)>\s*$/.exec(raw);
   const addr = (m ? m[2]! : raw).trim().toLowerCase();
-  const name = sanitize((m ? m[1]! : '').replace(/^"+|"+$/g, ''), 80);
+  if ((raw.match(/@/g) ?? []).length > 1) return { name: sanitize((m ? m[1]! : '').replace(/<[^>]*>|[",]/g, ' '), 80), from: null }; // more than one address: none is used
+  const name = sanitize((m ? m[1]! : '').trim().replace(/^"+|"+$/g, ''), 80);
   return { name, from: isSingleAddress(addr) ? addr.slice(0, 254) : null };
 }
 
@@ -70,7 +71,10 @@ export function htmlToText(html: string): string {
       .replace(/<a\s[^>]*href\s*=\s*["']?([^"'\s>]+)["']?[^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, text: string) => `${text} (${href})`)
       .replace(/<(br|\/p|\/div|\/li|\/tr|\/h\d)\s*\/?>/gi, '\n')
       .replace(/<[^>]+>/g, ' '),
-  );
+  )
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ([.,;:!?)])/g, '$1')
+    .replace(/^ +| +$/gm, '');
 }
 
 /** Walks the MIME tree: the first text/plain part that is not an attachment, else the first text/html part as text. */

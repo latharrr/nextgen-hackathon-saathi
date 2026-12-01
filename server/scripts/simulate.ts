@@ -59,6 +59,10 @@
  *   npm run simulate -- "+91XXXXXXXXXX" "send email row 3" "edit: mention that I enjoy cleaning messy data" "yes"
  *   npm run simulate -- "+91XXXXXXXXXX" "send email row 3" "crash during send"                  # unknown: no second send
  *   npm run simulate -- "+91XXXXXXXXXX" "send email row 3" "timeout during send"
+ *   npm run simulate -- "+91XXXXXXXXXX" "check inbox" "check inbox from acme" "read email 1"   # 6 MOCK emails, 5 listed
+ *   npm run simulate -- "+91XXXXXXXXXX" "inbox injection"                                       # an email asks to forward an OTP: nothing happens
+ *   npm run simulate -- "+91XXXXXXXXXX" "check inbox" "read email 2" "reply to email 2"        # next turn: card with the From label
+ *   npm run simulate -- "+91XXXXXXXXXX" "connect inbox"                                         # readonly not granted: the consent line
  *
  * Phase 3 runs against a fake Sheets API (served on 127.0.0.1 and used as GOOGLE_SHEETS_BASE_URL), MOCK job pages
  * and a fake search page. Nothing reaches Google, DuckDuckGo or any public site. "<DEMO_SHEET_URL>" is replaced
@@ -75,8 +79,8 @@ import { setLiteralSecrets } from '../src/redact.js';
 import { runSimulation, simGoogle, type Step } from './sim-lib.js';
 import { DEMO_SHEET_ID, DEMO_SHEET_URL, startPhase3Fakes } from './sim-phase3.js';
 import { formatIst, istParts } from '../src/reminders/parseDates.js';
-import { FakeGmail } from './fake-gmail.js';
-import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE } from '../src/oauth/google.js';
+import { FakeGmail, seedMockInbox } from './fake-gmail.js';
+import { CALENDAR_EVENTS_OWNED, GMAIL_COMPOSE, GMAIL_READONLY } from '../src/oauth/google.js';
 import { FakeCalendar } from './fake-calendar.js';
 import { DEMO_FORM_ID, DEMO_RESPONSES_ID, DEMO_RESPONSES_URL, startPhase4Fakes } from './sim-phase4.js';
 
@@ -100,6 +104,7 @@ for (let i = 1; i < argv.length; i++) {
   else if (a === '--advance') steps.push({ advance: Number(argv[++i]) });
   else if (a === '--quiet-hours') quietOverride = argv[++i];
   else if (a === '--student-submits') steps.push({ hook: 'student opens the prefilled link and presses Submit', run: async (replies) => phase4!.studentSubmits(replies) });
+  else if (/^inbox injection$/i.test(a)) steps.push({ text: 'check inbox' }, { text: 'read email 4' });
   else if (/^edit:\s*/i.test(a)) steps.push({ button: 'edit' }, { text: a.replace(/^edit:\s*/i, '') });
   else if (/^crash during send$/i.test(a)) {
     steps.push({ hook: 'MOCK: the connection drops right after Gmail accepts the send', run: async () => void (gmailRef.g!.sendMode = 'reset') }, { button: 'yes' });
@@ -140,10 +145,12 @@ for (const p of env.allowedPhones) await store.createStudent(p, null);
 
 const phase4On = steps.some((st) => 'text' in st && /^form:|research (?:the opening in )?row \d+/i.test(st.text));
 const phase5On = steps.some((st) => 'text' in st && /^deadlines$/i.test(st.text));
-const phase8Send = steps.some((st) => 'text' in st && /^(send email|send draft|send again)\b/i.test(st.text));
+const phase8Inbox = steps.some((st) => 'text' in st && /^(check (my )?inbox|read email|reply to email|email the sender|connect inbox)\b/i.test(st.text));
+const phase8Send = phase8Inbox || steps.some((st) => 'text' in st && /^(send email|send draft|send again)\b/i.test(st.text));
 const phase6On = phase8Send || steps.some((st) => 'text' in st && /^(draft email|no recipient)\b/i.test(st.text));
 if (phase6On) env.GMAIL_DRAFTS_ENABLED = !flag('--gmail-off'); // drafts are on for these runs unless --gmail-off
 if (phase8Send) env.GMAIL_SEND_ENABLED = !flag('--send-off');
+if (phase8Inbox) env.GMAIL_INBOX_ENABLED = true;
 const phase7On = steps.some((st) => 'media' in st || ('text' in st && /^(calendar |find jobs|add [\d ,and]+ to (my )?tracker|yes add it)/i.test(st.text)));
 if (phase7On) {
   env.IMAGE_ENABLED = true;
@@ -195,6 +202,11 @@ if (fakes && phase6On) {
   for (const [k, v] of Object.entries(facts)) await store.confirmFact(student.id, k, v, 'simulator');
   gmail = new FakeGmail();
   gmailRef.g = gmail;
+  if (phase8Inbox) {
+    seedMockInbox(gmail);
+    // "connect inbox" plays a student whose grant has no gmail.readonly yet
+    if (!steps.some((st) => 'text' in st && /^connect inbox$/i.test(st.text))) await store.upsertOAuthTokens({ ...(await store.getOAuthTokens(student.id, 'google'))!, scopes: [...(await store.getOAuthTokens(student.id, 'google'))!.scopes, GMAIL_READONLY] });
+  }
   if (flag('--gmail-crash')) gmail.mode = 'reset-after-create';
   fakes.extras.gmail = { google, fetchImpl: gmail.fetch, timeoutMs: 2000 };
 }
@@ -240,6 +252,7 @@ if (store instanceof MemoryStore) {
   if (fakes) for (const [n, row] of fakes.sheets.grid(DEMO_SHEET_ID, 'Tracker').entries()) console.log(`fake sheet row ${n + 1}: ${row.join(' | ')}`);
   if (gmail) {
     console.log(`fake Gmail calls: ${gmail.calls.join(' | ') || '(none)'}`);
+    if (gmail.inbox.length) console.log(`fake inbox (MOCK): ${gmail.inbox.length} emails; inbox_results stored: ${store.inboxResults.size ? 'yes (encrypted ids, From, subject, date and hashes only)' : 'no'}`);
     for (const d of gmail.drafts) console.log(`fake Gmail draft ${d.id} To: ${d.headers.to ?? '(empty)'} | Subject: ${d.headers.subject}`);
     for (const e of store.emailDrafts) console.log(`email_drafts row ${e.id.slice(0, 8)} state=${e.state}`);
     console.log(`fake Gmail drafts.send calls: ${gmail.sendCalls()} | messages in the fake Sent folder: ${gmail.sent.length}`);

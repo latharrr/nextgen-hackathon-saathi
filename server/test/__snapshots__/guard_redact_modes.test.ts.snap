@@ -503,6 +503,18 @@ exports[`tool schemas > every tool schema is a plain object schema > google_disc
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > list_inbox 1`] = `
+{
+  "description": "Reading the inbox is turned off on this server.",
+  "input_schema": {
+    "additionalProperties": {},
+    "properties": {},
+    "type": "object",
+  },
+  "name": "list_inbox",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > list_reminders 1`] = `
 {
   "description": "The student's active reminders with their IST times.",

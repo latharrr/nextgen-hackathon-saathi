@@ -1,4 +1,7 @@
 import { LINES } from '../copy.js';
+import { SLINES } from '../gmail/copy.js';
+
+const INBOX_READS = new Set(['list_inbox', 'read_email']);
 import type { CanonicalPayload, Store } from '../db/store.js';
 import { inputHash, type Dispatcher, type ToolResult } from '../tools/registry.js';
 import { nowIST } from '../tools/phase1.js';
@@ -35,7 +38,9 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   let researched = false; // web_search or fetch_page ran this turn: the reply goes through the sources check
   const fetched: string[] = [];
   const fixed: string[] = []; // tool-provided fixed replies (links, verification lines): sent instead of model wording
-  const finalText = (model: string) => (fixed.length ? fixed.join('\n\n') : model);
+  let inboxTainted = false; // a turn that read the inbox: write and prepare tools refuse for the rest of it
+  let emailShown = false; // read_email ran: the model's answer carries the inbox header
+  const finalText = (model: string) => (fixed.length ? fixed.join('\n\n') : emailShown && model && !model.startsWith(SLINES.inboxHeader) ? `${SLINES.inboxHeader}\n${model}` : model);
 
   for (let i = 0; i <= d.maxToolCalls; i++) {
     if (ctx.signal.aborted) throw new AbortedError('aborted');
@@ -63,6 +68,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
 
     const results: Part[] = [];
     const cards: string[] = [];
+    // the whole batch is tainted when any call in it reads the inbox (the model may have planned around an email)
+    if (res.toolCalls.some((c) => INBOX_READS.has(c.name))) inboxTainted = true;
     for (const call of res.toolCalls) {
       const key = `${call.name}:${inputHash(call.input)}`;
       let r: ToolResult;
@@ -73,7 +80,7 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       else {
         toolCalls++;
         const out = await d.dispatcher.run(
-          { studentId: ctx.studentId, signal: ctx.signal, origin: 'model', waMessageId: ctx.waMessageId, editOf: ctx.edit?.approvalId ?? null, fromVoice: !!ctx.fromVoice },
+          { studentId: ctx.studentId, signal: ctx.signal, origin: 'model', waMessageId: ctx.waMessageId, editOf: ctx.edit?.approvalId ?? null, fromVoice: !!ctx.fromVoice, fromInbox: inboxTainted },
           call,
           { jobId: ctx.jobId, seq },
         );
@@ -86,8 +93,11 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
       if (call.name === 'fetch_page' && r.ok) fetched.push(String((r.data as { finalUrl?: unknown })?.finalUrl ?? ''));
       if (r.ok && r.approvalId && !cards.includes(r.approvalId)) cards.push(r.approvalId);
       if (r.ok && r.reply && !fixed.includes(r.reply)) fixed.push(r.reply);
+      if (call.name === 'read_email' && r.ok && !r.reply) emailShown = true;
     }
     if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'voice_needs_confirm')) return { text: '', modelUsed, cards: [], held: true };
+    // an email (or a model obeying one) tried to make Saathi act: one fixed line, nothing else this turn
+    if (results.some((x) => x.type === 'tool_result' && (x.output as ToolResult).error === 'inbox_tainted')) return { text: SLINES.tainted, modelUsed, cards: [] };
     // A card was produced: stop here. The student sees the card (plus at most one short sentence); the model
     // never continues as if the action happened.
     if (cards.length) return { text: finalText(res.text.replace(/\s+/g, ' ').trim().slice(0, 200)), modelUsed, cards };

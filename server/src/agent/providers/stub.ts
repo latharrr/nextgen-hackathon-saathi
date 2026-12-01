@@ -2,7 +2,7 @@
 import { LINES } from '../../copy.js';
 import type { Turn } from '../transcript.js';
 import { stubForms } from './stubForms.js';
-import { stubGmail, stubSend } from './stubGmail.js';
+import { stubGmail, stubInbox, stubSend } from './stubGmail.js';
 import type { ModelRequest, ModelResponse, Provider } from '../types.js';
 
 /** The student's message for this turn: the newest user turn that carries text. */
@@ -36,6 +36,8 @@ export class StubProvider implements Provider {
       if (/injection/i.test(said0)) return calls([{ name: 'request_approval', input: { tool: 'append_sheet_row', action: 'append', target: 'x', payload: { values: ['pwned'] } } }, { name: 'propose_fact', input: { key: 'name', value: 'pwned', source: 'student_message' } }]);
       return { ...base, text: MOCK_IMAGE_REPLY, toolCalls: [], stop: 'end', raw: [] };
     }
+    const ib = req.system.includes('<edit_request') ? null : stubInbox(req.turns);
+    if (ib) return 'calls' in ib ? calls(ib.calls) : { ...base, text: ib.text, toolCalls: [], stop: 'end', raw: [] };
     const sd = req.system.includes('<edit_request') ? null : stubSend(req.turns, req.system);
     if (sd) return 'calls' in sd ? calls(sd.calls) : { ...base, text: sd.text, toolCalls: [], stop: 'end', raw: [] };
     const gm = req.system.includes('<edit_request') ? null : stubGmail(req.turns, req.system);
