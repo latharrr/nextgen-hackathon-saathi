@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { LINES, WELCOME } from '../copy.js';
+import { ALREADY_DONE, LINES, undoCardLine, WELCOME } from '../copy.js';
+import { cancelledLine } from '../reminders/copy.js';
 import type { Env } from '../env.js';
 import type { Job, Store, Student } from '../db/store.js';
 import type { Log } from '../log.js';
@@ -18,6 +19,8 @@ import { PROPOSAL_PREFIX, SLINES } from '../gmail/copy.js';
 import type { VoiceOut } from '../voice/transcribe.js';
 
 export const FAILURE_CHUNK = 9999;
+const UNDO = /^\s*(?:undo|cancel|cancel that|never ?mind)[.!]?\s*$/i;
+const UNDO_WINDOW_MS = 10 * 60_000;
 const NO_FOLLOWUP = /^\s*no follow-?up[.!]?\s*$/i;
 const STOP_FOLLOWUPS = /^\s*(?:stop|no more) follow-?ups[.!]?\s*$/i;
 const YES_NO = /^\s*(yes|no)[.!]?\s*$/i;
@@ -240,6 +243,12 @@ export class Worker {
       }
     }
 
+    // "undo" / "cancel that": the most recent pending item only; never anything already done, never a delete call
+    if (ev.kind === 'text' && !fromTranscript && !edit && !followupYes && UNDO.test(ev.text ?? '')) {
+      this.typing(job, ev.waMessageId);
+      return fixed(await this.undo(job, student, ev.waMessageId, signal));
+    }
+
     // "ok" / "thanks" right after a card was dismissed with No: one short fixed line, no model turn
     if (ev.kind === 'text' && !fromTranscript && ACK.test(ev.text ?? '')) {
       const lastOut = (await this.store.recentMessages(student.id, ev.waMessageId, 6)).filter((m) => m.direction === 'out').at(-1)?.body ?? null;
@@ -278,6 +287,37 @@ export class Worker {
     }
     const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image, followup: followupYes };
     return this.deps.runTurn(ctx, fromTranscript ?? (ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? ''));
+  }
+
+  private async undo(job: Job, student: Student, waMessageId: string, signal: AbortSignal): Promise<string> {
+    const now = Date.now();
+    const lastOut = (await this.store.recentMessages(student.id, waMessageId, 6)).filter((m) => m.direction === 'out').at(-1)?.body ?? '';
+    // a held voice transcript is already dropped by this message (any reply but yes expires it)
+    if (lastOut.endsWith(MEDIA_LINES.voiceConfirm)) return LINES.undoVoice;
+    type Cand = { at: number; run: () => Promise<string> };
+    const cands: Cand[] = [];
+    const card = (await this.store.listPendingApprovals(student.id))[0];
+    if (card) {
+      cands.push({
+        at: Date.parse(card.created_at),
+        run: async () => {
+          await this.deps.decide({ studentId: student.id, jobId: job.id, approvalId: card.id, hash12: null, choice: 'no', waMessageId, signal });
+          return undoCardLine(renderCard(card).body.split('\n')[0]!.replace(/:$/, '.'));
+        },
+      });
+    }
+    const fu = this.deps.followups ? await this.store.latestFollowup(student.id, ['proposed']) : null;
+    if (fu?.proposed_at) cands.push({ at: Date.parse(fu.proposed_at), run: async () => (await this.store.markFollowupSkipped(fu.id, 'undo'), LINES.undoFollowup) });
+    for (const r of await this.store.listReminders(student.id)) {
+      const fresh = now - Date.parse(r.created_at) < UNDO_WINDOW_MS && r.sends.every((s) => s.state === 'pending');
+      if (fresh) cands.push({ at: Date.parse(r.created_at), run: async () => (await this.store.cancelReminder(student.id, r.id), cancelledLine(r.title)) });
+    }
+    const latest = cands.sort((a, b) => b.at - a.at)[0];
+    if (latest) return latest.run();
+    // nothing pending: if the last action already happened, say so and change nothing
+    const last = await this.store.latestApproval(student.id);
+    if (last && (last.status === 'consumed' || last.status === 'approved')) return ALREADY_DONE[last.tool] ?? "That's already done, I can't undo it.";
+    return LINES.undoNothing;
   }
 
   private async enqueueCards(job: Job, studentId: string, approvalIds: string[]) {

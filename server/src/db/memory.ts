@@ -243,6 +243,10 @@ export class MemoryStore implements Store {
     const a = this.approvals.find((x) => x.id === id && x.student_id === studentId);
     return a ? this.view(a) : null;
   }
+  async latestApproval(studentId: string) {
+    const a = this.approvals.filter((x) => x.student_id === studentId).sort((p, q) => q.created_at.localeCompare(p.created_at))[0];
+    return a ? this.view(a) : null;
+  }
   async listPendingApprovals(studentId: string) {
     return this.approvals
       .filter((x) => x.student_id === studentId && x.status === 'pending' && Date.parse(x.expires_at) > now())

@@ -208,6 +208,8 @@ export interface Store {
   createApproval(a: ApprovalInsert): Promise<string>;
   getApproval(id: string, studentId: string): Promise<ApprovalRow | null>;
   listPendingApprovals(studentId: string): Promise<ApprovalRow[]>; // pending and unexpired, newest first
+  /** The student's newest approval in any status (undo: was the last action already done?). */
+  latestApproval(studentId: string): Promise<ApprovalRow | null>;
   decideApproval(id: string, studentId: string, hash: string, decision: Decision, waMessageId: string): Promise<{ status: string; kind: string; replayed: boolean } | null>;
   markCardShown(approvalId: string, studentId: string, waMessageId: string): Promise<void>;
   lapseStaleEdits(): Promise<number>;

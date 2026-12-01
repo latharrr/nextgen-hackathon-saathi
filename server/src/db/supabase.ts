@@ -161,6 +161,9 @@ export class SupabaseStore implements Store {
   async getApproval(id: string, studentId: string) {
     return must(await this.db.from('approvals').select(APPROVAL_COLS).eq('id', id).eq('student_id', studentId).maybeSingle(), 'getApproval') as ApprovalRow | null;
   }
+  async latestApproval(studentId: string) {
+    return must(await this.db.from('approvals').select(APPROVAL_COLS).eq('student_id', studentId).order('created_at', { ascending: false }).limit(1).maybeSingle(), 'latestApproval') as ApprovalRow | null;
+  }
   async listPendingApprovals(studentId: string) {
     return must(
       await this.db.from('approvals').select(APPROVAL_COLS).eq('student_id', studentId).eq('status', 'pending').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }),

@@ -199,6 +199,15 @@ describe('follow-up proposals', () => {
     expect(fn).not.toMatch(/phone\(\)|randomUUID|now\(\)'?\)/);
     expect(src).toMatch(/const PHASE8_STUDENT = '00000000-0000-4000-8000-0000000c0012'/);
   });
+  it('undo right after a proposal cancels the proposal; the sent email is untouched', async () => {
+    const t = await fuSetup();
+    await t.sendOne();
+    await t.advance(6);
+    expect((await t.sayNow('undo')).body).toBe('Okay, cancelled the follow-up suggestion.');
+    expect(t.h.store.followups[0]).toMatchObject({ state: 'skipped', reason: 'undo' });
+    expect(t.h.store.emailSends[0]!.state).toBe('sent');
+    expect(t.gmail.sendCalls()).toBe(1);
+  });
   it('the proposal line is exact', () => {
     expect(followupProposalLine('a@b.co', 'S', 'Tue, 1 Dec 2026')).toBe('No reply yet from a@b.co to "S" (sent Tue, 1 Dec 2026). Want me to draft a follow-up? Reply yes or no.');
   });

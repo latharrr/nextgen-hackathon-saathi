@@ -17,6 +17,9 @@ export const LINES = {
   expired: 'That card expired, so I dropped it.',
   alreadyHandled: 'That one is already handled.',
   replaced: 'That card was replaced. Use the latest one.',
+  undoNothing: "There's nothing waiting to cancel.",
+  undoVoice: 'Okay, dropped that voice note.',
+  undoFollowup: 'Okay, cancelled the follow-up suggestion.',
   whichCard: 'You have more than one request open. Tap the button on the one you mean.',
   verifyFailed: "I couldn't verify that request, so I did nothing.",
   // google connect
@@ -61,3 +64,15 @@ export const formManualNotFound = (sheet: string) => `I don't see your response 
 export const formSubmittedVerified = (form: string, n: number, sheet: string) => `Done. Submitted '${form}'. Response row ${n} in '${sheet}' matches.`;
 export const formSubmittedConfirmed = (form: string, text: string) => `Done. Submitted '${form}'. Google showed: "${text}".`;
 export const bundlePartial = (k: number, n: number, reason: string, done: string) => `Step ${k} of ${n} failed: ${reason}. I stopped there. Steps before it are done: ${done}.`;
+
+/** Undo after the action already happened: plain, nothing is changed and no delete is ever called. */
+export const ALREADY_DONE: Record<string, string> = {
+  send_email: "That was already sent, I can't undo it.",
+  create_email_draft: "That draft is already in your Gmail, I can't undo it from here.",
+  create_calendar_event: "That event is already in your calendar, I can't undo it from here.",
+  append_sheet_row: "That row is already in the sheet, I can't undo it from here.",
+  update_sheet_range: "That sheet change is already made, I can't undo it from here.",
+  submit_form: "That form was already submitted, I can't undo it.",
+  bundle: "That was already done, I can't undo it.",
+};
+export const undoCardLine = (what: string) => `Okay, cancelled the card: ${what}`;
