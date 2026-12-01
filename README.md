@@ -265,6 +265,7 @@ If `SUPABASE_URL` is empty, the server uses an in-memory store and warns about i
 Approval cards:
 - `APPROVAL_TTL_MINUTES` (default 30) is how long a card stays answerable.
 - `MAX_PENDING_APPROVALS` (default 5) caps open cards per student.
+- **Holding messages** (`HOLDING_MESSAGES_ENABLED`, default `true`): a model turn still running after `HOLDING_MESSAGE_AFTER_MS` (default 10000) gets one short line first ("Digging into this, one sec.", or a task line for LPU Live, email, sheets/Drive or search, never the same line twice in a row for a student), and one "Still working, this one is slow." at `HOLDING_SLOW_AFTER_MS` (default 45000). A fast turn gets only the answer. The lines are queued for the same job just before the answer's chunks, so the answer always comes after them and a retried job never sends them twice; they never enter history, the replay cache or the model's input. Voice notes, card buttons and typed yes/no are not wrapped. A failure after a holding line still sends the usual error line.
 
 Google connect is optional. It stays off, with a log line, unless `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. When it is on:
 - `GOOGLE_REDIRECT_URI` and `PUBLIC_BASE_URL` are needed.

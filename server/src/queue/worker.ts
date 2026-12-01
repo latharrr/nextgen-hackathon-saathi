@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { ALREADY_DONE, LINES, undoCardLine, WELCOME } from '../copy.js';
+import { ALREADY_DONE, HOLDING, holdingLine, LINES, undoCardLine, WELCOME } from '../copy.js';
 import { cancelledLine } from '../reminders/copy.js';
 import type { Env } from '../env.js';
 import type { Job, Store, Student } from '../db/store.js';
@@ -19,6 +19,9 @@ import { PROPOSAL_PREFIX, SLINES } from '../gmail/copy.js';
 import type { VoiceOut } from '../voice/transcribe.js';
 
 export const FAILURE_CHUNK = 9999;
+/** Holding lines go before the reply (chunk 0): the sender sends a job's lower chunks first, and (job, chunk) is unique, so a retry never sends one twice. */
+export const HOLD_CHUNK = -2;
+export const SLOW_CHUNK = -1;
 const UNDO = /^\s*(?:undo|cancel|cancel that|never ?mind)[.!]?\s*$/i;
 const UNDO_WINDOW_MS = 10 * 60_000;
 const NO_FOLLOWUP = /^\s*no follow-?up[.!]?\s*$/i;
@@ -51,7 +54,7 @@ export type VoiceDeps = {
   confirm(studentId: string, typed: string, lastOut: string | null): Promise<string | null>;
 };
 /** react: null/absent = reactions off (mock mode and tests unless a test turns them on). Best effort only. */
-export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null; followups?: boolean; react?: ((to: string, waMessageId: string, emoji: string) => Promise<{ ok: boolean; code?: string }>) | null };
+export type WorkerDeps = { runTurn: RunTurn; decide: Decide; typing?: (waMessageId: string) => Promise<{ ok: boolean; code?: string }>; image?: LoadImage | null; voice?: VoiceDeps | null; followups?: boolean; react?: ((to: string, waMessageId: string, emoji: string) => Promise<{ ok: boolean; code?: string }>) | null; holding?: { afterMs: number; slowMs: number } | null };
 type Cfg = Pick<Env, 'LEASE_SECONDS' | 'JOB_MAX_ATTEMPTS' | 'MAX_INBOUND_AGE_MINUTES' | 'STUDENT_DAILY_TURN_CAP' | 'GLOBAL_DAILY_TURN_CAP' | 'SIGNUP_MAX_ATTEMPTS_PER_DAY' | 'SIGNUP_CODE_PEPPER' | 'PHONE_HASH_PEPPER'>;
 
 export class Worker {
@@ -294,7 +297,8 @@ export class Worker {
       image = { ...got.image, captioned: !!ev.text };
     }
     const ctx = { studentId: student.id, studentName: student.name, jobId: job.id, waMessageId: ev.waMessageId, signal, edit, image, followup: followupYes, onToolStart: () => this.react(job, ev.waMessageId, '👀') };
-    const turn = await this.deps.runTurn(ctx, fromTranscript ?? (ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? ''));
+    const said = fromTranscript ?? (ev.kind === 'image' ? ev.text || DEFAULT_IMAGE_QUESTION : ev.text ?? '');
+    const turn = await this.withHolding(job, student.id, said, () => this.deps.runTurn(ctx, said));
     // ✅ replaces 👀 when the task finished with proof; a failure or a card waiting for Yes removes it
     if (turn.toolOutcome === 'ok') this.react(job, ev.waMessageId, '✅');
     else if (turn.toolOutcome === 'failed' || turn.toolOutcome === 'card') this.react(job, ev.waMessageId, '');
@@ -401,6 +405,35 @@ export class Worker {
     await this.store.scrubPayload(job.id);
     await this.signupAudit(job, outcome, s.id);
     await this.finish(job, 'done', null);
+  }
+
+  /** Last holding line per student, so the next one differs. shortcut: in memory per process; a restart may repeat one once. */
+  private lastHold = new Map<string, string>();
+  /**
+   * A model turn that is still running after HOLDING_MESSAGE_AFTER_MS gets one holding line, and one "still working" at
+   * HOLDING_SLOW_AFTER_MS; a fast turn gets neither (both timers are cleared the moment the answer is ready). The rows
+   * are queued before the answer is (any queue write in flight is awaited), so the answer always comes after them. They
+   * never enter history (historyBody ''), the replay cache or the model's input, and are never an action or approval.
+   */
+  private async withHolding<T>(job: Job, studentId: string, said: string, work: () => Promise<T>): Promise<T> {
+    const h = this.deps.holding;
+    if (!h) return work();
+    const writes: Promise<void>[] = [];
+    const queue = (chunk: number, body: string) =>
+      writes.push(this.store.enqueueOutbox([{ student_id: studentId, job_id: job.id, chunk_index: chunk, to_phone: job.wa_phone, kind: 'text', body, template_params: { historyBody: '' } }]).catch((e: Error) => this.log.warn({ job: job.id, code: e.name }, 'holding line not queued')));
+    const first = setTimeout(() => {
+      const line = holdingLine(said, this.lastHold.get(studentId) ?? null);
+      this.lastHold.set(studentId, line);
+      queue(HOLD_CHUNK, line);
+    }, h.afterMs);
+    const slow = setTimeout(() => queue(SLOW_CHUNK, HOLDING.slow), h.slowMs);
+    try {
+      return await work();
+    } finally {
+      clearTimeout(first);
+      clearTimeout(slow);
+      await Promise.all(writes);
+    }
   }
 
   private signupAudit(job: Job, outcome: string, studentId: string | null) {
