@@ -135,8 +135,8 @@ describe('sheet create', () => {
     expect(t.h.store.approvals).toHaveLength(0);
     expect(t.sheets.calls).toEqual([]);
   });
-  it('the prompt never claims Saathi can create Google Forms', () => {
-    expect(buildSystemPrompt({ name: null, facts: [], tasks: [], nowIST: 'x' })).toContain('Saathi cannot create Google Forms');
+  it('the prompt routes new forms to prepare_form_create (Forms API), not to a sheet', () => {
+    expect(buildSystemPrompt({ name: null, facts: [], tasks: [], nowIST: 'x' })).toContain('A NEW form ("make a feedback form for today\'s class"): call prepare_form_create');
   });
 });
 

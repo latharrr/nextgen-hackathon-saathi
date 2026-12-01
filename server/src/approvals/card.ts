@@ -12,6 +12,7 @@ import { GLINES, SLINES } from '../gmail/copy.js';
 import { CLINES } from '../calendar/copy.js';
 import { DLINES } from '../tools/calendarDelete.js';
 import { SHEET_CREATE_FOOTER } from '../tools/sheetCreate.js';
+import { FLINES } from '../tools/formCreate.js';
 import { whenLabel } from '../calendar/when.js';
 
 export const BODY_MAX = 1024; // WhatsApp interactive body limit
@@ -105,6 +106,12 @@ const RENDERERS: Record<string, Renderer> = {
     const p = obj(a.canonical_payload.payload);
     if (typeof p.title !== 'string' || !Array.isArray(p.headers)) return genericRender(a);
     return ['Create a new Google Sheet in your Drive?', `Title: ${clean(p.title, 100)}`, `Columns: ${p.headers.map((h) => clean(h, 50)).join(' | ')}`, SHEET_CREATE_FOOTER].join('\n');
+  },
+  create_google_form: (a) => {
+    const p = obj(a.canonical_payload.payload);
+    if (typeof p.title !== 'string' || !Array.isArray(p.questions)) return genericRender(a);
+    const kind = (t: unknown) => (t === 'rating' ? 'rating 1-5' : t === 'paragraph' ? 'long answer' : 'short answer');
+    return ['Create this Google Form?', `Title: ${clean(p.title, 120)}`, ...p.questions.map(obj).map((q, k) => `${k + 1}. ${clean(q.title, 150)} (${kind(q.type)}${q.required ? ', required' : ''})`), FLINES.cardFooter].join('\n');
   },
   bundle: (a) => {
     const steps = obj(a.canonical_payload.payload).steps;

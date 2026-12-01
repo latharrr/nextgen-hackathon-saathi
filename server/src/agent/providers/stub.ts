@@ -162,6 +162,11 @@ export class StubProvider implements Provider {
     // calendar delete (MOCK): "delete my 5pm class" (a time, then title words) or "delete my <title words>"
     const del = /^delete (?:my |the )?(?:(\d{1,2}(?::\d{2})?\s*(?:am|pm))\s*)?(.*?)\s*$/i.exec(said.trim());
     if (del && (del[1] || del[2])) return call('prepare_calendar_delete', { ...(del[1] ? { when_text: del[1] } : {}), ...(del[2] ? { title_words: del[2] } : {}) });
+    // form create (MOCK): "make a feedback form for today's class" (defaults) or "make a form <title> | question, question"
+    const fb = /^make a feedback form (?:for )?(.+)$/i.exec(said.trim());
+    if (fb) return call('prepare_form_create', { title: `Feedback: ${fb[1]!}` }, 'Here is the form.');
+    const mf = /^make a form (.+?)\s*\|\s*(.+)$/i.exec(said.trim());
+    if (mf) return call('prepare_form_create', { title: mf[1]!, questions: mf[2]!.split(',').map((x) => ({ title: x.trim(), type: 'short' })) }, 'Here is the form.');
     // sheet create (MOCK): "make a sheet <title> | col, col"
     const mk = /^make a sheet (.+?)\s*\|\s*(.+)$/i.exec(said.trim());
     if (mk) return call('prepare_sheet_create', { title: mk[1]!, headers: mk[2]!.split(',').map((x) => x.trim()) }, 'Here is the sheet.');

@@ -185,6 +185,84 @@ exports[`tool schemas > every tool schema is a plain object schema > connect_lpu
 }
 `;
 
+exports[`tool schemas > every tool schema is a plain object schema > create_google_form 1`] = `
+{
+  "description": "internal: create the approved Google Form",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "const": "create",
+        "type": "string",
+      },
+      "approvalId": {
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "type": "string",
+      },
+      "payload": {
+        "additionalProperties": false,
+        "properties": {
+          "questions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "required": {
+                  "type": "boolean",
+                },
+                "title": {
+                  "maxLength": 300,
+                  "minLength": 1,
+                  "type": "string",
+                },
+                "type": {
+                  "enum": [
+                    "rating",
+                    "paragraph",
+                    "short",
+                  ],
+                  "type": "string",
+                },
+              },
+              "required": [
+                "title",
+                "type",
+                "required",
+              ],
+              "type": "object",
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array",
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "title",
+          "questions",
+        ],
+        "type": "object",
+      },
+      "target": {
+        "const": "Google Forms",
+        "type": "string",
+      },
+    },
+    "required": [
+      "approvalId",
+      "action",
+      "payload",
+    ],
+    "type": "object",
+  },
+  "name": "create_google_form",
+}
+`;
+
 exports[`tool schemas > every tool schema is a plain object schema > create_reminder 1`] = `
 {
   "description": "Create one reminder from what the student asked ("remind me to submit the Acme form on Dec 3 at 5 PM", "... in 2 minutes"). Pass the exact time words in when_text; the server parses them in IST and never guesses.",
@@ -936,6 +1014,54 @@ exports[`tool schemas > every tool schema is a plain object schema > prepare_for
     "type": "object",
   },
   "name": "prepare_form",
+}
+`;
+
+exports[`tool schemas > every tool schema is a plain object schema > prepare_form_create 1`] = `
+{
+  "description": "The student asked for a new Google Form ('make a feedback form for today's class'). Give a short title and the questions (type rating = 1 to 5, paragraph, or short). For class feedback with no questions given, leave questions out: the server uses rating 1-5, what worked, what was confusing, suggestions. Saathi shows a Yes/Edit/No card and creates it only after Yes.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "questions": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string",
+            },
+            "type": {
+              "enum": [
+                "rating",
+                "paragraph",
+                "short",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "title",
+            "type",
+          ],
+          "type": "object",
+        },
+        "maxItems": 20,
+        "type": "array",
+      },
+      "title": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string",
+      },
+    },
+    "required": [
+      "title",
+    ],
+    "type": "object",
+  },
+  "name": "prepare_form_create",
 }
 `;
 

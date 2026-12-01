@@ -26,6 +26,8 @@ export const CALENDAR_EVENTS_OWNED = 'https://www.googleapis.com/auth/calendar.e
 /** Broader calendar scopes Saathi must never ask for. */
 export const FORBIDDEN_CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar', 'https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/calendar.settings.readonly', 'https://www.googleapis.com/auth/calendar.acls'];
 /** Inbox read (Phase 8, only with GMAIL_INBOX_ENABLED): "View your email messages and settings" (restricted). */
+/** Create Google Forms (forms.create / batchUpdate / setPublishSettings); asked for only with FORMS_CREATE_ENABLED. */
+export const FORMS_BODY = 'https://www.googleapis.com/auth/forms.body';
 export const GMAIL_READONLY = 'https://www.googleapis.com/auth/gmail.readonly';
 /** Gmail scopes Saathi must never ask for: gmail.metadata cannot use q; send goes through compose's drafts.send. */
 export const FORBIDDEN_SCOPES = ['https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.metadata', 'https://mail.google.com/'];
