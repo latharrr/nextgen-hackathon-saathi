@@ -1,8 +1,15 @@
 # Saathi
 
+**Saathi is a WhatsApp assistant for students: it tracks deadlines, fills forms, updates Google Sheets and drafts email, and does nothing outward until you tap Yes.**
+
+<!-- screenshots: see docs/screenshots (add after the team picks the final three) -->
+- Live site: https://saathi.143.lat
+- Live: tested on: _(owner to fill in)_
+
+## Details
 A personal agent for students, run from one WhatsApp chat. Over time it will handle named student-admin jobs (research, Sheets, Forms, Gmail, placement applications). It will ask for approval before every outward action and send back proof.
 
-**This repo covers Phase 1a (the core) and Phases 2 to 7 on `main`; Phase 8 lives on the branch `phase8-email` until after judging.**
+**`main` covers Phase 1a (the core) and Phases 2 to 8, plus calendar events (add and delete), creating Google Sheets and Google Forms, and a tone block (`WIT_ENABLED`).**
 - **Phase 1a:** the webhook, a durable queue, the worker, the tool-calling loop, the outbox sender, signup with one-time access codes, the approval schema and the fail-closed commit guard.
 - **Phase 2:** WhatsApp **approval cards** (Yes / Edit / No), a **confirmed-facts profile**, and a **Google connect** page.
 - **Phase 3:** the first two real jobs. **Research with sources** (Job 2) and **Google Sheets read and update** (Job 4), with every sheet write behind an approval card and verified by reading it back.
@@ -12,8 +19,7 @@ A personal agent for students, run from one WhatsApp chat. Over time it will han
 
 - **Phase 6:** **Gmail drafts**. Saathi writes an application or recruiter email into the student's own Gmail **Drafts** behind an approval card and hands back a link. Off unless `GMAIL_DRAFTS_ENABLED=true`. With the Phase 8 flags off (the default) it never sends and never reads the inbox.
 
-- **LPU Live (read only, through Pomerado):** "any new notices?" or "CA2 dates?" reads the student's LPU Live course groups through Pomerado's REST API, shows recent staff posts, and offers grounded deadlines on an "Add these to your tracker?" card (nothing is added without a Yes). Owner only (`OWNER_PHONE`) until `LPU_LIVE_ENABLED_FOR_ALL=true`; see **LPU Live** below.
-- **Phase 8 (branch `phase8-email`, every flag off by default):** **send email** only after a Yes on a send card, exactly once, and a doubtful send is never retried (`GMAIL_SEND_ENABLED`); **inbox read**, at most 5 listed and one opened at a time, all of it treated as untrusted (`GMAIL_INBOX_ENABLED`); **follow-up proposals** when a sent email gets no reply (`FOLLOWUPS_ENABLED`): Saathi asks, and the follow-up itself needs its own card and Yes.
+- **Phase 8 (on `main`, each part behind its own flag, off unless set):** **send email** only after a Yes on a send card, exactly once, and a doubtful send is never retried (`GMAIL_SEND_ENABLED`); **inbox read**, at most 5 listed and one opened at a time, all of it treated as untrusted (`GMAIL_INBOX_ENABLED`); **follow-up proposals** when a sent email gets no reply (`FOLLOWUPS_ENABLED`): Saathi asks, and the follow-up itself needs its own card and Yes.
 
 Placement matching, replies into threads, Cc/Bcc and attachments are not built (deferred).
 
@@ -414,34 +420,6 @@ Safety switches:
 - `LLM_MODE=live` needs `LLM_LIVE_CONFIRM=I_UNDERSTAND_THIS_SPENDS_MONEY` and `ANTHROPIC_API_KEY`.
 - If either confirmation is missing, the server refuses to boot. It never downgrades to mock silently.
 
-### LPU Live
-
-Saathi reads a student's LPU Live (lpulive.lpu.in) course groups, read-only, through **Pomerado** (`https://api.pomerado.ai/v1`, bearer `POMERADO_API_KEY`), which signs in and handles the site's checks. Saathi has no browser login of its own and never touches a CAPTCHA or Turnstile. It never posts, replies, joins, leaves or changes anything on LPU Live.
-
-- **Gate.** `LPU_LIVE_ENABLED_FOR_ALL=false` (default): only `OWNER_PHONE` reads LPU Live, using the login already saved on the owner's Pomerado account (`POMERADO_OWNER_LOGIN_ID`, or found with `GET /v1/logins`). Every other number gets "LPU Live connect is coming soon. I'll tell you when it's ready." and Pomerado is never called for them. With `true`, any student can connect through the link flow. Missing `POMERADO_API_KEY` or `POMERADO_TOOL_LPU_GROUPS`: everyone gets "LPU Live is not available right now." and the bot keeps running.
-- **Connect (students).** "connect LPU Live" → a single-use link (15 minutes) to `/connect/lpu-live`. The page swaps the token for an HttpOnly, SameSite=Strict cookie and drops it from the URL; the ID and password are typed only there (no script on the page, strict CSP, `no-store`, `no-referrer`), posted to `/api/oauth/lpu-live/connect` (under `/api/oauth/` so nginx already routes it), at most 3 tries per student per day. The sign-in takes about 1.5 minutes, so it runs in the background: the student sees "Checking LPU Live, about a minute." and the result comes on WhatsApp.
-- **Credentials.** `POMERADO_LOGIN_MODE=saved` (default): the password goes to Pomerado once as a saved login (`POST /v1/logins`); Saathi stores only the login id, AES-256-GCM with `LPU_LIVE_ENC_KEY` (or `TOKEN_ENC_KEY`), AAD bound to the student. `inline`: Saathi stores the ID and password encrypted the same way and sends them with each run (`login` field, **untested against the real API**); Pomerado uses an inline login only when the site has no saved login, so Saathi refuses inline runs while any saved LPU Live login exists on the account (it would read someone else's groups). The password is never logged, never in an error, never sent to a model. The LPU ID is kept only as a peppered hash (one LPU Live account per Saathi student). **The password is processed by Pomerado**, and the page says so. The Free plan allows one saved login per site, so more students need a paid plan; a plan-limit answer gives "LPU Live is not available right now."
-- **Reads.** Two owner-built Pomerado tools: `POMERADO_TOOL_LPU_GROUPS` (required; returns groups, and may include each group's messages) and `POMERADO_TOOL_LPU_MESSAGES` (optional; input `{group_id, since_days}`). The output is read loosely (`groups`/`data`/`items` arrays; `title`/`name`, `code`, `id`; messages with `text`/`message`, `sent_at`/`date`/`timestamp`, `sender`/`from`; a missing `role` counts as staff because students cannot post in University Groups). Anything else fails closed. Results are cached 5 minutes in memory only. `error=unauthorized`, any Pomerado failure, a challenge or a question from the run (it is cancelled, never answered) → "LPU Live is not available right now."; an expired student login is marked `needs_reconnect`.
-- **Untrusted text.** Posts go to the student under a fixed header with links replaced by `[link]`; they never enter the conversation history (placeholder) or the replay cache, and a turn that read LPU Live is tainted like an inbox read. Deadlines come from a separate Claude call with one tool and a strict schema `{message, course, kind, title, dueDate|null, dateText, sourceMessageDate, confidence}`, then the code check: the date words must be in that post and `parseDates.ts` must read them, against the **post's** IST date, as the same day. Approved deadlines become reminders (`source = 'lpulive'`).
-- **Alerts.** "alert me for new notices" with `LPU_LIVE_ALERTS_ENABLED=true`: at most one check per student every `LPU_LIVE_ALERT_POLL_MINUTES` (min 30), 3 students per tick, nothing in quiet hours (`REMINDER_QUIET_HOURS`, 23-07), `LPU_LIVE_ALERTS_PER_STUDENT_DAILY_MAX` per day, free text only inside the 24-hour window (else the reminder template or nothing), the reminder opt-out respected. The alert has a count and course codes only; the marker stored is a time and a hash.
-- **Disconnect.** "disconnect LPU Live" deletes the row and the Pomerado saved login Saathi made. The owner's hand-saved login is left on Pomerado.
-- **Check with the real API (owner).** Put the variables in `server/.env`, then `npm run check:lpulive`: one owner read through the real API; prints counts, field shapes and timings only.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `LPU_LIVE_ENABLED_FOR_ALL` | `false` | `false`: owner only. `true`: every student can connect |
-| `OWNER_PHONE` | (none) | The owner's WhatsApp number, E.164 |
-| `POMERADO_API_KEY` | (none) | Server-side Pomerado key (`pom_…`). Never in /web (check:web-secrets) |
-| `POMERADO_TOOL_LPU_GROUPS` / `POMERADO_TOOL_LPU_MESSAGES` | (none) | Pomerado tool ids (`tool_` + 32 hex); the messages tool is optional |
-| `POMERADO_LOGIN_MODE` | `saved` | `saved` or `inline` |
-| `POMERADO_OWNER_LOGIN_ID` | (found via `GET /v1/logins`) | The owner's saved LPU Live login id |
-| `POMERADO_TIMEOUT_MS` | 240000 | Wait for one run (a sign-in takes about 1.5 minutes) |
-| `LPU_LIVE_ENC_KEY` | `TOKEN_ENC_KEY` | 32 bytes, base64 |
-| `LPU_LIVE_ALERTS_ENABLED` | `false` | Opt-in new-post alerts |
-| `LPU_LIVE_ALERT_POLL_MINUTES` / `LPU_LIVE_ALERTS_PER_STUDENT_DAILY_MAX` / `LPU_LIVE_READS_PER_STUDENT_DAILY_MAX` | 30 / 4 / 20 | Rate limits |
-
-Migration `0013_lpu_live.sql` adds `lpu_live_connections` (RLS forced, no grants to `anon`/`authenticated`) and allows `reminders.source = 'lpulive'`.
-
 ### Migration
 
 Apply the files in `supabase/migrations/` in order (`0001` … `0009`) to a **dev** Supabase project first. Use the SQL editor, `supabase db push`, or `npm run check:db -- --yes-this-is-dev --migrate`. Never apply them to an existing production project without reviewing the diff.
@@ -703,7 +681,6 @@ Declared as the hackathon rules require. Versions are the exact installed versio
 | Claude API vision (image content blocks) | Phase 7: describe an image and answer the caption | Checked 2026-12-01: platform.claude.com/docs/en/build-with-claude/vision (JPEG, PNG, GIF, WebP; 10 MB base64 per image on the Claude API; `{type: image, source: {type: base64, media_type, data}}`). Not called live. |
 | Google Calendar API v3 (plain `fetch`) | Phase 7: add an event to the student's primary calendar after a card; optional 7-day list; delete an event Saathi created, after a card | Checked 2026-12-01: developers.google.com/workspace/calendar/api/v3/reference/events/insert (`sendUpdates`: all, externalOnly, none), …/events (client ids: base32hex a-v and 0-9, 5-1024 chars), …/events/get, …/events/list, …/events/delete (`sendUpdates`), developers.google.com/workspace/calendar/api/auth (`calendar.events.owned`), support.google.com/cloud/answer/13464325 (restricted list: no Calendar scope). Not called live. |
 | Sarvam Saaras v4 speech to text (plain `fetch` + `FormData`, no SDK) | Phase 7: transcribe voice notes (off by default) | Checked 2026-12-01: docs.sarvam.ai/api-reference-docs/speech-to-text/transcribe, docs.sarvam.ai/api/api-guides-tutorials/models/saaras, docs.sarvam.ai/llms.txt, sarvam.ai/api-pricing. Model `saaras:v4`. Not called live; needs `SARVAM_API_KEY`. |
-| Pomerado REST API (`https://api.pomerado.ai/v1`, plain `fetch`, no SDK) | LPU Live: save a student's login (`POST /logins`), delete it (`DELETE /logins/{id}`), list saved logins (`GET /logins`), run the owner's two read-only LPU Live tools (`POST /runs`, `GET /jobs/{id}`, `POST /jobs/{id}/cancel`) | Checked 2026-12-01: docs.pomerado.ai (introduction, errors, guides/logins/overview, api-reference/runs/run-a-tool, guides/jobs/job-object, api-reference/logins/save-a-login), pomerado.ai privacy policy (subprocessors include OpenAI and Anthropic; passwords masked before any model). Pomerado processes the student's LPU Live password. Called live only by `npm run check:lpulive` (owner). |
 | Google Forms API v1 (plain `fetch`, no `googleapis`) | Create a new form after a card: `forms.create` (`unpublished=true`), `forms.batchUpdate` (`createItem`), `forms.setPublishSettings` | Checked 2026-12-01: developers.google.com/workspace/forms/api/reference/rest/v1/forms/create ("Only the Info.title and Info.document_title fields are copied"; `unpublished` query parameter; scopes drive, drive.file, forms.body), …/forms/batchUpdate, …/forms/setPublishSettings (`publishState.isPublished`, `isAcceptingResponses`, `updateMask`), …/v1/forms (ScaleQuestion, TextQuestion), developers.google.com/workspace/forms/release-notes (2025-04-08: publish via the API). Not called live. |
 | DuckDuckGo HTML search (`html.duckduckgo.com/html/`) | Job 2: free web search, no API key | Unofficial endpoint, no version; markup parsed conservatively. Not called live in this phase (tests and the simulator use a fake). |
 | Google OAuth 2.0 / OpenID Connect (plain `fetch`, no Google SDK) | "Connect Google": web-server flow with PKCE S256; identity scopes only in Phase 2 | Endpoints checked 2026-11-30: developers.google.com/identity/protocols/oauth2/web-server, developers.google.com/identity/openid-connect/openid-connect, accounts.google.com/.well-known/openid-configuration |
