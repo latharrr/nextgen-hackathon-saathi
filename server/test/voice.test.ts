@@ -63,7 +63,7 @@ async function witty() {
 describe('voice: the prompt', () => {
   const prompt = buildSystemPrompt({ name: 'Asha', facts: [], tasks: [], nowIST: 'now' });
   it('asks for the voice, rationed wit, and plain text where it matters', () => {
-    expect(prompt).toContain('Voice: a sharp friend with taste.');
+    expect(prompt).toContain('Voice: a smart friend. Warm, plain and direct.');
     expect(prompt).toMatch(/about one reply in three, never in every reply/);
     expect(prompt).toMatch(/never at the student's ability, marks, background or feelings/);
     expect(prompt).toMatch(/Stay plain, no jokes, for: errors and failed sends, approval cards and the line you send with one, anything about money, missed deadlines, and a student who seems stressed or low/);
@@ -73,7 +73,7 @@ describe('voice: the prompt', () => {
   it('tells the model not to riff on the clock, sleep or the hackathon (inside the Voice section)', () => {
     const voice = prompt.slice(prompt.indexOf('Voice:'), prompt.indexOf('Rules:'));
     expect(voice).toContain('- Never comment on the time of day, sleep, or the hackathon unless the student brings it up.');
-    expect(voice).toContain("- Never mention the time of day, the hour, or the student's feelings or relationships unless they bring it up first.");
+    expect(voice).toContain("- Never mention the time of day, the hour, or the student's mood, feelings or relationships unless they bring it up first.");
     expect(voice).toContain('- Never mention "the system" to the student.');
   });
   it('keeps every rule section and its key rules', () => {

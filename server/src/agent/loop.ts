@@ -1,5 +1,7 @@
 import { LINES } from '../copy.js';
 import { SLINES } from '../gmail/copy.js';
+import { toneFilter } from './tone.js';
+import { helpText } from './help.js';
 
 const INBOX_READS = new Set(['list_inbox', 'read_email']);
 import type { CanonicalPayload, Store } from '../db/store.js';
@@ -22,6 +24,7 @@ export type TurnCtx = { studentId: string; studentName: string | null; jobId: nu
 export type TurnOut = { text: string; modelUsed: string; cards: string[]; held?: boolean; historyText?: string };
 
 export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Promise<TurnOut> {
+  if (/^\s*help[.!?]*\s*$/i.test(userText) && !ctx.image && !ctx.edit) return { text: helpText((n) => !!d.dispatcher.get(n)), modelUsed: 'none', cards: [] };
   const [history, facts, tasks] = await Promise.all([
     d.store.recentMessages(ctx.studentId, ctx.waMessageId, d.historyMessages),
     d.store.confirmedFacts(ctx.studentId),
@@ -45,7 +48,8 @@ export async function runTurn(d: LoopDeps, ctx: TurnCtx, userText: string): Prom
   let emailShown = false; // read_email ran: the model's answer carries the inbox header
   const inboxNotes: string[] = []; // placeholders for history: inbox content never enters it
   const out = (o: TurnOut): TurnOut => (inboxNotes.length ? { ...o, historyText: inboxNotes.join(' ') } : o);
-  const finalText = (model: string) => (fixed.length ? fixed.join('\n\n') : emailShown && model && !model.startsWith(SLINES.inboxHeader) ? `${SLINES.inboxHeader}\n${model}` : model);
+  // fixed tool lines win; model wording goes through the tone backstop (never inbox text the student asked to see)
+  const finalText = (model: string) => (fixed.length ? fixed.join('\n\n') : emailShown && model && !model.startsWith(SLINES.inboxHeader) ? `${SLINES.inboxHeader}\n${model}` : toneFilter(model));
 
   for (let i = 0; i <= d.maxToolCalls; i++) {
     if (ctx.signal.aborted) throw new AbortedError('aborted');

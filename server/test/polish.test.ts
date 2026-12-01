@@ -2,6 +2,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LINES } from '../src/copy.js';
+import { toneFilter } from '../src/agent/tone.js';
+import { helpText } from '../src/agent/help.js';
+import { buildSystemPrompt } from '../src/agent/systemPrompt.js';
 import { ALREADY_DONE } from '../src/copy.js';
 import { MEDIA_LINES } from '../src/media/copy.js';
 import { cancelledLine } from '../src/reminders/copy.js';
@@ -84,5 +87,41 @@ describe('undo / cancel that', () => {
     const worker = readFileSync('src/queue/worker.ts', 'utf8');
     const undo = worker.slice(worker.indexOf('private async undo('), worker.indexOf('private async enqueueCards('));
     expect(undo).not.toMatch(/delete|sendDraft|createDraft|insertEvent|append|submit/i);
+  });
+});
+
+describe('tone', () => {
+  it('the backstop drops "Sure!" style openers and replaces em dashes; plain text is untouched', () => {
+    expect(toneFilter('Sure! Your form is due Friday.')).toBe('Your form is due Friday.');
+    expect(toneFilter('Certainly, here it is.')).toBe('Here it is.');
+    expect(toneFilter('Great question! It closes at 5.')).toBe('It closes at 5.');
+    expect(toneFilter('Two left — both due Friday.')).toBe('Two left, both due Friday.');
+    expect(toneFilter('Done — Next up is Acme.')).toBe('Done. Next up is Acme.');
+    expect(toneFilter('Saved. That was painless.')).toBe('Saved. That was painless.');
+  });
+  it('the prompt asks for English replies, short answers, no openers, no em dashes, no mood or time talk', () => {
+    const p = buildSystemPrompt({ name: 'Asha', facts: [], tasks: [], nowIST: 'x' });
+    for (const line of ['Lead with the answer.', 'Normal replies are 1 to 3 lines.', 'Never open with "Sure!"', 'No em dashes', 'Reply in English. Understand Hinglish and Hindi input', "Never say \"done\", \"sent\", \"added\" or \"saved\" unless the tool result proves it.", 'at most once in a conversation']) expect(p).toContain(line);
+    expect(p).not.toContain('Hinglish in, Hinglish out');
+  });
+  it('outgoing stub replies carry no em dash, opener, time-of-day or mood talk', async () => {
+    const h = await harness();
+    let n = 0;
+    for (const text of ['help', 'what time is it', 'note: buy a notebook', "what's pending?", 'hello', 'profile', 'request: email the TPO']) {
+      await post(h.http, textPayload(STUDENT, text, { id: `wamid.tone.${n++}` }));
+      await h.drain();
+    }
+    const out = h.sender.sent.map((m) => m.body).join('\n');
+    expect(out).not.toMatch(/—|^(Sure|Certainly|Absolutely)\b|Great question|good morning|good night|late night|it's late|you seem (stressed|tired|low)|\btired\b/im);
+  });
+  it('"help" lists only enabled features, at most four', async () => {
+    expect(helpText((t) => ['scan_tracker_deadlines', 'create_reminder', 'web_search'].includes(t))).toBe('I handle the boring side of college for you. Try:\n"Check my tracker for deadlines"\n"Remind me to submit the Nimbus form tomorrow 6pm"\n"What does Zeta ask for in its SDE intern role?"');
+    const h = await harness();
+    await post(h.http, textPayload(STUDENT, 'help', { id: 'wamid.help' }));
+    await h.drain();
+    const body = h.sender.sent.at(-1)!.body;
+    expect(body).not.toMatch(/Find SDE internships|Send the Acme email|calendar|emails from recruiters/); // those flags are off
+    expect(body.split('\n').length).toBeLessThanOrEqual(5);
+    expect(h.stub.calls).toBe(0); // no model call
   });
 });
