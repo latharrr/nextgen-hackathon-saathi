@@ -492,18 +492,20 @@ Codes have 10 or more characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/
 
 ### Web chat (local only)
 
-A browser chat at `/chat` that runs the same pipeline as WhatsApp: a message or a card tap becomes an inbound event on the same queue, and the same worker handles signup, the model turn, tools, caps, cards and decisions. Replies for web students (address `web:<hash of the session id>`) go to an in-process mailbox instead of the WhatsApp sender, so nothing reaches Meta.
+A browser chat at `/chat` that runs the same pipeline as WhatsApp: a message or a card tap becomes an inbound event on the same queue, and the same worker handles the model turn, tools, caps, cards and decisions. Students sign in with Google at `/login`.
 
 ```bash
-cd server && npm run dev:web-chat                               # :3140, in-memory store, mock sends, stub model
-cd web && npm run dev                                           # :3141, open http://127.0.0.1:3141/chat
+cd server && npm run dev:web-chat     # :3140, in-memory store, mock sends, stub model; GOOGLE_CLIENT_ID/SECRET and TOKEN_ENC_KEY come from .env
+cd web && npm run dev                 # :3141, open http://localhost:3141/login (localhost, not 127.0.0.1)
 ```
 
-- `WEB_CHAT_ENABLED` is off by default and refused in production. `dev:web-chat` clears `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` for that run (in-memory store). On a Supabase store, this process's worker and outbox claim any queued row, WhatsApp ones included, so the server only starts with `WEB_CHAT_DB_CONFIRM=THE_WHATSAPP_SERVER_IS_STOPPED`, `WA_SEND_MODE=mock` and reminders, follow-ups and LPU Live alerts off. Stop the WhatsApp server first, and stop this one before starting it again.
-- Sign in: no access code on the web. A new session's first message creates its student row, sends the welcome, and is answered like any other message. The session id lives in the browser's localStorage; the server keeps only a peppered hash. No passwords. WhatsApp still needs a code.
-- Routes: `POST /web-chat {sessionId, text}`, `POST /web-chat/tap {sessionId, buttonId}` (only a well-formed card button id; the hash check, owner check and commit guard run in the worker), `POST /web-chat/poll {sessionId, after}`. Next forwards `/web-chat*` to the server (`SAATHI_SERVER_URL`, default `http://127.0.0.1:3140`).
-- New sessions (new students) are capped per IP per day (`WEB_CHAT_SIGNUP_PER_IP_DAILY`, default 20).
-- Replies are kept in memory: restarting the server loses them and every web student.
+- **Sign-in:** Google authorization code flow with PKCE (S256) and a single-use state, on the existing `GOOGLE_CLIENT_ID`, asking only for `openid email profile`. Add `http://localhost:3141/web-auth/google/callback` (`GOOGLE_LOGIN_REDIRECT_URI`) to the client's Authorized redirect URIs. Google's tokens are read once for the id_token and dropped, never stored.
+- **One student per Google account**, matched on the Google `sub`. If a WhatsApp student connected the same Google account (same `sub`, or the same verified email), the page asks "Link to your WhatsApp Saathi account?" first; No makes a separate web student. Nothing is merged silently. A new web student gets the welcome; new students are capped per IP per day (`WEB_CHAT_SIGNUP_PER_IP_DAILY`, default 20).
+- **Session:** one cookie, `saathi_session`: HttpOnly, Secure, SameSite=Lax, `WEB_SESSION_TTL_HOURS` (default 168). The database keeps only its sha256. `POST /web-auth/logout` revokes it. POSTs must carry the page's own Origin. The page holds no token in JavaScript.
+- **History:** every message, reply and card is a row in `messages` (cards keep their approval id). `GET /web-chat/history` gives the latest 50, `?before=<seq>` the 50 before (scroll up), `?after=<seq>` what is new (polled). A card shows its buttons only while its approval is pending. Web replies never go to WhatsApp, even for a linked student.
+- **Isolation:** the student always comes from the session cookie, never from the body or query. A tap on a card that is not the student's own is refused (404) before anything is queued, and the worker's decision path checks the owner, the hash and the commit guard again.
+- **Routes:** `GET /web-auth/google/start`, `GET /web-auth/google/callback`, `GET|POST /web-auth/link`, `POST /web-auth/logout`, `POST /web-chat {text}`, `POST /web-chat/tap {buttonId}`, `GET /web-chat/history`. Next forwards `/web-chat*` and `/web-auth/*` to the server (`SAATHI_SERVER_URL`, default `http://127.0.0.1:3140`).
+- **Store:** migration `0014_web_login.sql` adds `web_identities`, `web_login_states`, `web_link_offers`, `web_sessions` and `messages.seq`. On the in-memory store everything is lost on restart. `WEB_CHAT_ENABLED` is off by default and refused in production. On a Supabase store, this process's worker and outbox claim any queued row, WhatsApp ones included, so the server only starts with `WEB_CHAT_DB_CONFIRM=THE_WHATSAPP_SERVER_IS_STOPPED`, `WA_SEND_MODE=mock` and reminders, follow-ups and LPU Live alerts off. Run 0014 only on a database the owner approves.
 
 ### Simulator (offline)
 
