@@ -237,7 +237,7 @@ Each step can be repeated safely:
 ```
 server/   Fastify + TypeScript (ESM). src/{whatsapp,queue,agent,tools,db,approvals,profile,oauth,research,sheets,forms}, test/ (fixtures/forms: synthetic viewform pages), scripts/
 supabase/migrations/0001_init.sql, 0002_register_with_code.sql, 0003_phase2.sql, 0004_phase3.sql, 0005_phase4.sql, 0006_form_asks.sql, 0007_form_reviews.sql, 0008_reminders.sql, 0009_email_drafts.sql, 0010_media_voice_calendar.sql, 0011_calendar_event_id_check.sql (fixes the 0010 event-id check: Postgres caps regex repeat counts at 255), 0012_email_sends.sql (Phase 8, branch `phase8-email`; written but not run)
-web/      Next.js App Router: /, /log, /connect, /connect/done (no secrets, no token handling)
+web/      Next.js App Router: /, /chat (local web chat), /connect, /connect/done (no secrets, no token handling)
 deploy/nginx-saathi.conf.example   reference only, never auto-applied
 ecosystem.config.cjs               pm2
 docs/ai-log.md
@@ -489,6 +489,21 @@ SIGNUP_CODES=ABCD-EFGH-JK npm run seed-codes
 Codes have 10 or more characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L). Case, spaces and dashes are ignored. Each unknown number gets at most `SIGNUP_MAX_ATTEMPTS_PER_DAY` code checks per day, and at most one invite or invalid-code line per day.
 
 `ALLOWED_PHONES` pre-registers team phones at boot. It is not an access gate.
+
+### Web chat (local only)
+
+A browser chat at `/chat` that runs the same pipeline as WhatsApp: a message or a card tap becomes an inbound event on the same queue, and the same worker handles signup, the model turn, tools, caps, cards and decisions. Replies for web students (address `web:<hash of the session id>`) go to an in-process mailbox instead of the WhatsApp sender, so nothing reaches Meta.
+
+```bash
+cd server && SIGNUP_CODES=ABCD-EFGH-JK23 npm run dev:web-chat   # :3140, in-memory store, mock sends, stub model
+cd web && npm run dev                                           # :3141, open http://127.0.0.1:3141/chat
+```
+
+- `WEB_CHAT_ENABLED` is off by default. The server refuses to start with it on in production or with `SUPABASE_URL` set, so local web chat never touches a shared database. `dev:web-chat` clears `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` for that run.
+- Sign in: the first message is a one-time signup code, as on WhatsApp. With the in-memory store, `SIGNUP_CODES` are loaded at boot (hashes only). The session id lives in the browser's localStorage; the server keeps only a peppered hash. No passwords.
+- Routes: `POST /web-chat {sessionId, text}`, `POST /web-chat/tap {sessionId, buttonId}` (only a well-formed card button id; the hash check, owner check and commit guard run in the worker), `POST /web-chat/poll {sessionId, after}`. Next forwards `/web-chat*` to the server (`SAATHI_SERVER_URL`, default `http://127.0.0.1:3140`).
+- Messages from sessions that are not signed in are capped per IP per day (`WEB_CHAT_SIGNUP_PER_IP_DAILY`, default 20).
+- Replies are kept in memory: restarting the server loses them and every web student.
 
 ### Simulator (offline)
 
