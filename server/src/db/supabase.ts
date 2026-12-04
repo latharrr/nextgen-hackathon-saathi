@@ -5,6 +5,7 @@ import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
   CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, EmailSendInsert, EmailSendRow, FollowupRow, FollowupState, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
   LpuConnection,
+  ChatRow, WebLinkOffer,
 } from './store.js';
 
 // PostgREST moves bytea as '\x<hex>' strings.
@@ -353,6 +354,70 @@ export class SupabaseStore implements Store {
   }
   async clearFormAsks(studentId: string, publicId: string) {
     must(await this.db.from('form_asks').delete().eq('student_id', studentId).eq('form_public_id', publicId), 'clearFormAsks');
+  }
+  async chatHistory(studentId: string, o: { before?: number; after?: number; limit: number }) {
+    let q = this.db.from('messages').select('seq, direction, kind, body, meta, at').eq('student_id', studentId);
+    if (o.after !== undefined) q = q.gt('seq', o.after).order('seq', { ascending: true });
+    else {
+      if (o.before !== undefined) q = q.lt('seq', o.before);
+      q = q.order('seq', { ascending: false });
+    }
+    const rows = must(await q.limit(o.limit), 'chatHistory') as ChatRow[];
+    return o.after !== undefined ? rows : rows.reverse();
+  }
+  async insertWebLoginState(stateHash: string, verifierEnc: Buffer, expiresAt: string) {
+    must(await this.db.from('web_login_states').insert({ state_hash: stateHash, code_verifier_enc: toBytea(verifierEnc), expires_at: expiresAt }), 'insertWebLoginState');
+  }
+  async redeemWebLoginState(stateHash: string) {
+    const r = (await this.rpc<{ code_verifier_enc: string }[]>('redeem_web_login_state', { p_hash: stateHash }))?.[0];
+    return r ? { code_verifier_enc: fromBytea(r.code_verifier_enc)! } : null;
+  }
+  async findWebIdentity(googleSub: string) {
+    return must(await this.db.from('web_identities').select('student_id').eq('google_sub', googleSub).maybeSingle(), 'findWebIdentity') as { student_id: string } | null;
+  }
+  async insertWebIdentity(googleSub: string, studentId: string, email: string) {
+    must(await this.db.from('web_identities').insert({ google_sub: googleSub, student_id: studentId, email }), 'insertWebIdentity');
+  }
+  async findLinkCandidate(googleSub: string, email: string | null) {
+    const pick = async (rows: { student_id: string }[]) => {
+      for (const r of rows) {
+        const taken = must(await this.db.from('web_identities').select('student_id').eq('student_id', r.student_id).maybeSingle(), 'findLinkCandidate');
+        if (!taken) return r.student_id;
+      }
+      return null;
+    };
+    const bySub = must(await this.db.from('oauth_tokens').select('student_id').eq('provider', 'google').eq('google_sub', googleSub), 'findLinkCandidate') as { student_id: string }[];
+    const hit = await pick(bySub);
+    if (hit || !email) return hit;
+    // ilike for a case-insensitive exact match: escape its wildcards
+    const byEmail = must(await this.db.from('oauth_tokens').select('student_id').eq('provider', 'google').ilike('google_email', email.replace(/[\\%_]/g, '\\$&')), 'findLinkCandidate') as { student_id: string }[];
+    return pick(byEmail);
+  }
+  async insertWebLinkOffer(tokenHash: string, o: WebLinkOffer, expiresAt: string) {
+    must(await this.db.from('web_link_offers').insert({ token_hash: tokenHash, ...o, expires_at: expiresAt }), 'insertWebLinkOffer');
+  }
+  async peekWebLinkOffer(tokenHash: string) {
+    return must(
+      await this.db.from('web_link_offers').select('google_sub, email, name, candidate_student_id').eq('token_hash', tokenHash).is('used_at', null).gt('expires_at', new Date().toISOString()).maybeSingle(),
+      'peekWebLinkOffer',
+    ) as WebLinkOffer | null;
+  }
+  async redeemWebLinkOffer(tokenHash: string) {
+    const r = (await this.rpc<WebLinkOffer[]>('redeem_web_link_offer', { p_hash: tokenHash }))?.[0];
+    return r ? { google_sub: r.google_sub, email: r.email, name: r.name, candidate_student_id: r.candidate_student_id } : null;
+  }
+  async insertWebSession(tokenHash: string, studentId: string, expiresAt: string) {
+    must(await this.db.from('web_sessions').insert({ token_hash: tokenHash, student_id: studentId, expires_at: expiresAt }), 'insertWebSession');
+  }
+  async webSessionStudent(tokenHash: string) {
+    const r = must(
+      await this.db.from('web_sessions').select('student_id').eq('token_hash', tokenHash).is('revoked_at', null).gt('expires_at', new Date().toISOString()).maybeSingle(),
+      'webSessionStudent',
+    ) as { student_id: string } | null;
+    return r?.student_id ?? null;
+  }
+  async revokeWebSession(tokenHash: string) {
+    must(await this.db.from('web_sessions').update({ revoked_at: new Date().toISOString() }).eq('token_hash', tokenHash).is('revoked_at', null), 'revokeWebSession');
   }
   async messageText(studentId: string, waMessageId: string) {
     const r = must(await this.db.from('messages').select('body').eq('student_id', studentId).eq('wa_message_id', waMessageId).eq('direction', 'in').maybeSingle(), 'messageText') as { body: string | null } | null;

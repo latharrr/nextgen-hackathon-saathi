@@ -47,6 +47,9 @@ export type MessageInsert = {
   at?: string;
 };
 export type HistoryMessage = { direction: 'in' | 'out'; body: string };
+/** One row of a student's chat as the web page shows it; seq orders and pages it. */
+export type ChatRow = { seq: number; direction: 'in' | 'out'; kind: string; body: string | null; meta: Record<string, unknown> | null; at: string };
+export type WebLinkOffer = { google_sub: string; email: string; name: string | null; candidate_student_id: string };
 
 export type AuditInsert = {
   student_id: string | null;
@@ -395,4 +398,21 @@ export interface Store {
   deleteLpuConnection(studentId: string): Promise<boolean>;
   /** Body of one of the student's inbound messages (the text of the current turn). */
   messageText(studentId: string, waMessageId: string): Promise<string | null>;
+
+  // web sign-in with Google (only hashes of states, offers and session tokens are stored)
+  /** The student's chat, newest `limit` rows before `before`, or every row after `after`; always oldest first. */
+  chatHistory(studentId: string, o: { before?: number; after?: number; limit: number }): Promise<ChatRow[]>;
+  insertWebLoginState(stateHash: string, verifierEnc: Buffer, expiresAt: string): Promise<void>;
+  redeemWebLoginState(stateHash: string): Promise<{ code_verifier_enc: Buffer } | null>;
+  findWebIdentity(googleSub: string): Promise<{ student_id: string } | null>;
+  insertWebIdentity(googleSub: string, studentId: string, email: string): Promise<void>;
+  /** A WhatsApp student (no web identity yet) whose Google connect has this sub, or else this verified email. */
+  findLinkCandidate(googleSub: string, email: string | null): Promise<string | null>;
+  insertWebLinkOffer(tokenHash: string, o: WebLinkOffer, expiresAt: string): Promise<void>;
+  peekWebLinkOffer(tokenHash: string): Promise<WebLinkOffer | null>;
+  redeemWebLinkOffer(tokenHash: string): Promise<WebLinkOffer | null>;
+  insertWebSession(tokenHash: string, studentId: string, expiresAt: string): Promise<void>;
+  /** The student of a live (not revoked, not expired) session. */
+  webSessionStudent(tokenHash: string): Promise<string | null>;
+  revokeWebSession(tokenHash: string): Promise<void>;
 }

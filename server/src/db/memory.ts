@@ -8,7 +8,7 @@ import type { InboundEvent } from '../whatsapp/parse.js';
 import type {
   Approval, ApprovalInsert, ApprovalRow, AuditInsert, Decision, Fact, HistoryMessage, Job, JobStatus, MessageInsert, ModelUsage,
   CalendarEventInsert, CalendarEventRow, EmailDraftInsert, EmailDraftRow, EmailSendInsert, EmailSendRow, FollowupRow, FollowupState, DeadlineScan, ReminderRow, ScanCandidate, SendRow, FormReview, FormRow, FormSubmission, SubmissionInsert, SubmissionPatch, OAuthTokens, OutboxInsert, SheetRow, OutboxPatch, OutboxRow, Store, Student, Task, ToolExecution,
-  LpuConnection,
+  LpuConnection, ChatRow, WebLinkOffer,
 } from './store.js';
 
 type JobRow = Job & { available_at: number; lease_expires_at: number | null; locked_by: string | null; last_error: string | null };
@@ -28,7 +28,11 @@ export class MemoryStore implements Store {
   students: Student[] = [];
   codes = new Map<string, { max: number; used: number }>();
   counters = new Map<string, number>();
-  messages: (MessageInsert & { id: string })[] = [];
+  messages: (MessageInsert & { id: string; seq: number })[] = [];
+  webLoginStates = new Map<string, { code_verifier_enc: Buffer; expires_at: number; used_at: number | null }>();
+  webIdentities = new Map<string, { student_id: string; email: string }>();
+  webLinkOffers = new Map<string, WebLinkOffer & { expires_at: number; used_at: number | null }>();
+  webSessions = new Map<string, { student_id: string; expires_at: number; revoked_at: number | null }>();
   turnStates = new Map<number, { student_id: string; reply_text: string; model_used: string; card_approval_ids: string[] }>();
   toolExecs = new Map<string, ToolExecution & { student_id: string }>();
   audit: AuditInsert[] = [];
@@ -151,7 +155,7 @@ export class MemoryStore implements Store {
 
   async insertMessage(m: MessageInsert) {
     if (m.wa_message_id && this.messages.some((x) => x.wa_message_id === m.wa_message_id)) return;
-    this.messages.push({ ...m, id: randomUUID(), at: m.at ?? new Date().toISOString() });
+    this.messages.push({ ...m, id: randomUUID(), seq: this.messages.length + 1, at: m.at ?? new Date().toISOString() });
   }
   async recentMessages(studentId: string, excludeWaMessageId: string, limit: number): Promise<HistoryMessage[]> {
     return this.messages
@@ -499,6 +503,56 @@ export class MemoryStore implements Store {
   }
   async clearFormAsks(studentId: string, publicId: string) {
     this.formAsks = this.formAsks.filter((x) => !(x.student_id === studentId && x.form_public_id === publicId));
+  }
+  async chatHistory(studentId: string, o: { before?: number; after?: number; limit: number }): Promise<ChatRow[]> {
+    const mine = this.messages.filter((m) => m.student_id === studentId && (o.after === undefined || m.seq > o.after) && (o.before === undefined || m.seq < o.before));
+    return (o.after !== undefined ? mine.slice(0, o.limit) : mine.slice(-o.limit)).map((m) => ({ seq: m.seq, direction: m.direction, kind: m.kind, body: m.body, meta: m.meta ?? null, at: m.at ?? '' }));
+  }
+  async insertWebLoginState(stateHash: string, verifierEnc: Buffer, expiresAt: string) {
+    this.webLoginStates.set(stateHash, { code_verifier_enc: verifierEnc, expires_at: Date.parse(expiresAt), used_at: null });
+  }
+  async redeemWebLoginState(stateHash: string) {
+    const s = this.webLoginStates.get(stateHash);
+    if (!s || s.used_at !== null || s.expires_at <= now()) return null;
+    s.used_at = now();
+    return { code_verifier_enc: s.code_verifier_enc };
+  }
+  async findWebIdentity(googleSub: string) {
+    const i = this.webIdentities.get(googleSub);
+    return i ? { student_id: i.student_id } : null;
+  }
+  async insertWebIdentity(googleSub: string, studentId: string, email: string) {
+    if (this.webIdentities.has(googleSub) || [...this.webIdentities.values()].some((i) => i.student_id === studentId)) throw new Error('web identity exists');
+    this.webIdentities.set(googleSub, { student_id: studentId, email });
+  }
+  async findLinkCandidate(googleSub: string, email: string | null) {
+    const linked = new Set([...this.webIdentities.values()].map((i) => i.student_id));
+    const free = this.oauthTokens.filter((t) => !linked.has(t.student_id));
+    const hit = free.find((t) => t.google_sub === googleSub) ?? (email ? free.find((t) => t.google_email?.toLowerCase() === email.toLowerCase()) : undefined);
+    return hit?.student_id ?? null;
+  }
+  async insertWebLinkOffer(tokenHash: string, o: WebLinkOffer, expiresAt: string) {
+    this.webLinkOffers.set(tokenHash, { ...o, expires_at: Date.parse(expiresAt), used_at: null });
+  }
+  async peekWebLinkOffer(tokenHash: string) {
+    const o = this.webLinkOffers.get(tokenHash);
+    return o && o.used_at === null && o.expires_at > now() ? { google_sub: o.google_sub, email: o.email, name: o.name, candidate_student_id: o.candidate_student_id } : null;
+  }
+  async redeemWebLinkOffer(tokenHash: string) {
+    const o = await this.peekWebLinkOffer(tokenHash);
+    if (o) this.webLinkOffers.get(tokenHash)!.used_at = now();
+    return o;
+  }
+  async insertWebSession(tokenHash: string, studentId: string, expiresAt: string) {
+    this.webSessions.set(tokenHash, { student_id: studentId, expires_at: Date.parse(expiresAt), revoked_at: null });
+  }
+  async webSessionStudent(tokenHash: string) {
+    const s = this.webSessions.get(tokenHash);
+    return s && s.revoked_at === null && s.expires_at > now() ? s.student_id : null;
+  }
+  async revokeWebSession(tokenHash: string) {
+    const s = this.webSessions.get(tokenHash);
+    if (s && s.revoked_at === null) s.revoked_at = now();
   }
   async messageText(studentId: string, waMessageId: string) {
     return this.messages.find((m) => m.student_id === studentId && m.wa_message_id === waMessageId && m.direction === 'in')?.body ?? null;
