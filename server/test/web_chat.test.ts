@@ -6,7 +6,6 @@ import { webAddress } from '../src/web/routes.js';
 import { baseEnv, harness } from './helpers.js';
 
 type H = Awaited<ReturnType<typeof harness>> & { web: WebSender };
-const CODE = 'ABCD-EFGH-JK23';
 const S1 = 'a'.repeat(32) + '-session-one';
 const S2 = 'b'.repeat(32) + '-session-two';
 
@@ -27,10 +26,7 @@ const tap = async (h: H, sessionId: string, buttonId: string) => {
   return r;
 };
 const inbox = async (h: H, sessionId: string, after = 0) => (await call(h, '/poll', { sessionId, after })).json().messages as WebMessage[];
-const signUp = async (h: H, sessionId: string) => {
-  await h.addCode(CODE);
-  await say(h, sessionId, CODE);
-};
+const signUp = (h: H, sessionId: string) => say(h, sessionId, 'hi');
 const lastCard = async (h: H, sessionId: string) => (await inbox(h, sessionId)).filter((m) => m.kind === 'card').at(-1)!;
 
 describe('web chat route', () => {
@@ -49,19 +45,20 @@ describe('web chat route', () => {
     expect(() => loadEnv({ ...ok, WA_SEND_MODE: 'live', WA_TOKEN: 't', WA_LIVE_CONFIRM: WA_CONFIRM })).toThrow(/WA_SEND_MODE/);
   });
 
-  it('signs up with a one-time code, like WhatsApp, and never calls the WhatsApp sender', async () => {
+  it('needs no access code: the first message makes the student, gets the welcome and a reply, and never calls the WhatsApp sender', async () => {
     const h = await setup();
     expect((await say(h, S1, 'hello')).statusCode).toBe(202);
-    expect((await inbox(h, S1)).map((m) => m.body)).toEqual([LINES.invite]);
-    await signUp(h, S1);
-    expect((await inbox(h, S1)).map((m) => m.body).slice(1)).toEqual([...WELCOME]);
+    const bodies = (await inbox(h, S1)).map((m) => m.body);
+    expect(bodies.slice(0, 3)).toEqual([...WELCOME]);
+    expect(bodies.length).toBeGreaterThan(3); // the message itself still gets a model reply
+    expect(bodies).not.toContain(LINES.invite);
     const student = await h.store.findActiveStudentByPhone(webAddress(h.env.PHONE_HASH_PEPPER, S1));
     expect(student).not.toBeNull();
     expect(student!.wa_phone).toMatch(/^web:[0-9a-f]{32}$/);
     expect(JSON.stringify(h.store, (_k, v) => (v instanceof Map ? [...v] : v))).not.toContain(S1.slice(0, 32)); // only a hash of the session id is kept
-    // the code is used up: a second session cannot reuse it
-    await say(h, S2, CODE);
-    expect((await inbox(h, S2)).map((m) => m.body)).toEqual([LINES.badCode]);
+    await say(h, S1, 'again'); // the welcome comes once per session
+    expect((await inbox(h, S1)).filter((m) => m.body === WELCOME[0])).toHaveLength(1);
+    expect(h.store.students.filter((s) => s.wa_phone.startsWith('web:'))).toHaveLength(1);
     expect(h.sender.sent).toEqual([]);
   });
 
@@ -85,7 +82,7 @@ describe('web chat route', () => {
     expect((await call(h, '/poll', { sessionId: S1, after: -1 })).statusCode).toBe(400);
   });
 
-  it('caps unregistered messages per IP per day, so new session ids cannot brute-force codes', async () => {
+  it('caps new sessions per IP per day, so a script cannot make endless students', async () => {
     const h = await setup({ WEB_CHAT_SIGNUP_PER_IP_DAILY: '2' });
     const sid = (i: number) => `${'c'.repeat(32)}-${i}`;
     expect((await call(h, '', { sessionId: sid(1), text: 'AAAA-BBBB-CC' }, '10.0.0.9')).statusCode).toBe(202);
@@ -148,8 +145,7 @@ describe('web chat approval tap', () => {
     await signUp(h, S1);
     await say(h, S1, 'remember: college=LPU');
     const yes = (await lastCard(h, S1)).buttons![0]!.id;
-    await h.addCode('MNPQ-RSTU-VW23');
-    await say(h, S2, 'MNPQ-RSTU-VW23');
+    await signUp(h, S2);
     await tap(h, S2, yes);
     expect((await inbox(h, S2)).at(-1)!.body).toBe(LINES.alreadyHandled);
     expect(h.store.approvals.at(-1)!.status).toBe('pending');

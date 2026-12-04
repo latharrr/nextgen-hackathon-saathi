@@ -77,7 +77,7 @@ export default function Chat() {
     <main style={{ maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', height: 'calc(100dvh - 32px)' }}>
       <h1 style={{ fontSize: 20, margin: '0 0 8px' }}>Saathi</h1>
       <div role="log" aria-live="polite" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 0' }}>
-        {lines.length === 0 && <p style={{ color: '#555', margin: 0 }}>Send your access code to start.</p>}
+        {lines.length === 0 && <p style={{ color: '#555', margin: 0 }}>Say hi to start.</p>}
         {lines.map((m) => (
           <div key={m.key} style={{ alignSelf: m.mine ? 'flex-end' : 'flex-start', maxWidth: '85%', background: m.mine ? '#dcf5e6' : '#f1f1f1', borderRadius: 10, padding: '8px 12px' }}>
             <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.body}</div>

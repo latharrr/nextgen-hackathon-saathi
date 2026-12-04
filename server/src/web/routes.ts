@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { parseButtonId } from '../approvals/inbound.js';
+import { WELCOME } from '../copy.js';
 import type { Store } from '../db/store.js';
 import type { Log } from '../log.js';
 import { istDay } from '../queue/worker.js';
@@ -37,10 +38,13 @@ export async function webChatRoutes(app: FastifyInstance, o: Opts) {
     const text = b.data.text.trim();
     if (!text) return reply.code(400).send({ error: 'empty message' });
     const address = webAddress(o.pepper, b.data.sessionId);
-    // signup attempts from new sessions are free to make, so they are capped per IP on top of the worker's per-address cap
+    // No access code on the web: a new session's first message makes its student and gets the welcome. New sessions
+    // are free to make, so new students are capped per IP per day.
     if (!(await o.store.findActiveStudentByPhone(address))) {
       const ok = await o.store.bumpDailyCounter(istDay(), 'web_unregistered', hashPhone(o.pepper, `ip:${req.ip}`), o.signupPerIpDaily);
       if (!ok) return reply.code(429).send({ error: 'too many attempts today' });
+      await o.store.createStudent(address, null);
+      for (const body of WELCOME) await o.web.sendText(address, body, { outboxId: 'web.welcome', kind: 'signup' });
     }
     await enqueue(address, { kind: 'text', text: text.slice(0, MAX_TEXT), ...(text.length > MAX_TEXT ? { truncated: true } : {}) });
     return reply.code(202).send({ ok: true });

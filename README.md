@@ -495,14 +495,14 @@ Codes have 10 or more characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/
 A browser chat at `/chat` that runs the same pipeline as WhatsApp: a message or a card tap becomes an inbound event on the same queue, and the same worker handles signup, the model turn, tools, caps, cards and decisions. Replies for web students (address `web:<hash of the session id>`) go to an in-process mailbox instead of the WhatsApp sender, so nothing reaches Meta.
 
 ```bash
-cd server && SIGNUP_CODES=ABCD-EFGH-JK23 npm run dev:web-chat   # :3140, in-memory store, mock sends, stub model
+cd server && npm run dev:web-chat                               # :3140, in-memory store, mock sends, stub model
 cd web && npm run dev                                           # :3141, open http://127.0.0.1:3141/chat
 ```
 
 - `WEB_CHAT_ENABLED` is off by default and refused in production. `dev:web-chat` clears `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` for that run (in-memory store). On a Supabase store, this process's worker and outbox claim any queued row, WhatsApp ones included, so the server only starts with `WEB_CHAT_DB_CONFIRM=THE_WHATSAPP_SERVER_IS_STOPPED`, `WA_SEND_MODE=mock` and reminders, follow-ups and LPU Live alerts off. Stop the WhatsApp server first, and stop this one before starting it again.
-- Sign in: the first message is a one-time signup code, as on WhatsApp. With the in-memory store, `SIGNUP_CODES` are loaded at boot (hashes only). The session id lives in the browser's localStorage; the server keeps only a peppered hash. No passwords.
+- Sign in: no access code on the web. A new session's first message creates its student row, sends the welcome, and is answered like any other message. The session id lives in the browser's localStorage; the server keeps only a peppered hash. No passwords. WhatsApp still needs a code.
 - Routes: `POST /web-chat {sessionId, text}`, `POST /web-chat/tap {sessionId, buttonId}` (only a well-formed card button id; the hash check, owner check and commit guard run in the worker), `POST /web-chat/poll {sessionId, after}`. Next forwards `/web-chat*` to the server (`SAATHI_SERVER_URL`, default `http://127.0.0.1:3140`).
-- Messages from sessions that are not signed in are capped per IP per day (`WEB_CHAT_SIGNUP_PER_IP_DAILY`, default 20).
+- New sessions (new students) are capped per IP per day (`WEB_CHAT_SIGNUP_PER_IP_DAILY`, default 20).
 - Replies are kept in memory: restarting the server loses them and every web student.
 
 ### Simulator (offline)
