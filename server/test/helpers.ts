@@ -12,6 +12,7 @@ import { hashCode } from '../src/redact.js';
 import type { Tool } from '../src/tools/registry.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { MockSender } from '../src/whatsapp/send.js';
+import type { WebSender } from '../src/web/sender.js';
 
 export const SECRET = 'test-app-secret-123';
 export const PHONE_ID = 'PHONE_ID_1';
@@ -30,7 +31,7 @@ export const baseEnv = {
 export const testEnv = (over: Record<string, string> = {}) => loadEnv({ ...baseEnv, ...over });
 export const silent = pino({ level: 'silent' });
 
-export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps; extras?: (s: MemoryStore, g: GoogleDeps | null) => Extras; typing?: boolean; reactions?: boolean; sender?: MockSender; clock?: () => Date; mediaFetch?: typeof fetch; lpu?: (s: MemoryStore) => LpuKit; extract?: ExtractFn } = {}) {
+export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Record<string, string>; google?: (s: MemoryStore) => GoogleDeps; extras?: (s: MemoryStore, g: GoogleDeps | null) => Extras; typing?: boolean; reactions?: boolean; sender?: MockSender; clock?: () => Date; mediaFetch?: typeof fetch; lpu?: (s: MemoryStore) => LpuKit; extract?: ExtractFn; web?: WebSender } = {}) {
   const env = testEnv(o.env);
   const store = new MemoryStore();
   const sender = o.sender ?? new MockSender(false);
@@ -38,8 +39,8 @@ export async function harness(o: { tools?: Tool[]; provider?: Provider; env?: Re
   const google = o.google ? o.google(store) : null;
   const lpu = o.lpu?.(store) ?? null;
   const extras = { ...o.extras?.(store, google), ...(lpu ? { lpu } : {}), ...(o.extract ? { extract: o.extract } : {}) };
-  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...extras, ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, reactions: o.reactions, clock: o.clock, mediaFetch: o.mediaFetch, gmail: extras?.gmail, lpu });
-  const http = buildHttp(env, store, silent, google, lpu);
+  const rt = buildRuntime(env, store, silent, { sender, providers: { primary: stub, fallback: null }, tools: o.tools ?? [...defaultTools(env, google, { ...extras, ...(o.clock ? { clock: o.clock } : {}) }), fakeCommitWithCard], google, typing: o.typing, reactions: o.reactions, clock: o.clock, mediaFetch: o.mediaFetch, gmail: extras?.gmail, lpu, web: o.web });
+  const http = buildHttp(env, store, silent, google, lpu, o.web ?? null);
   await http.ready();
   const student = await store.createStudent(STUDENT, 'Asha');
   const drain = async () => {

@@ -4,7 +4,8 @@ import { MemoryStore } from './db/memory.js';
 import { SupabaseStore } from './db/supabase.js';
 import type { Store } from './db/store.js';
 import { log } from './log.js';
-import { setLiteralSecrets } from './redact.js';
+import { hashCode, looksLikeCode, normalizeCode, setLiteralSecrets } from './redact.js';
+import { WebSender } from './web/sender.js';
 
 export function loadDotEnv() {
   try {
@@ -39,10 +40,18 @@ async function main() {
 
   const store = makeStore(env);
   for (const phone of env.allowedPhones) await store.createStudent(phone, null);
+  if (store instanceof MemoryStore && env.SIGNUP_CODES) {
+    // the in-memory store has no seed-codes path: load SIGNUP_CODES at boot (hashes only, as seed-codes does)
+    const codes = env.SIGNUP_CODES.split(',').map((c) => c.trim()).filter((c) => looksLikeCode(normalizeCode(c)));
+    await store.insertSignupCodes(codes.map((c) => hashCode(env.SIGNUP_CODE_PEPPER, c)));
+    log.info({ codes: codes.length }, 'signup codes loaded into the in-memory store');
+  }
 
   const lpu = makeLpu(env, store, log); // one source and runner for the connect page and the tools (one task per student)
-  const http = buildHttp(env, store, log, undefined, lpu);
-  const rt = buildRuntime(env, store, log, { lpu });
+  const web = env.WEB_CHAT_ENABLED ? new WebSender() : null; // one mailbox shared by the outbox and the /web-chat routes
+  const http = buildHttp(env, store, log, undefined, lpu, web);
+  const rt = buildRuntime(env, store, log, { lpu, web });
+  if (web) log.info('web chat on: /web-chat (local only, replies stay in this process)');
   await http.listen({ port: env.PORT, host: env.HOST });
   log.info({ host: env.HOST, port: env.PORT }, 'saathi server listening');
   rt.worker.start();

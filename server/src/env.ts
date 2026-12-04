@@ -64,6 +64,11 @@ const schema = z
     HOLDING_MESSAGE_AFTER_MS: int(10000),
     HOLDING_SLOW_AFTER_MS: int(45000),
 
+    // Web chat (/web-chat routes): local only, on the in-memory store. Unregistered web messages are capped per IP per day
+    // because a new session id costs nothing (a WhatsApp number does).
+    WEB_CHAT_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    WEB_CHAT_SIGNUP_PER_IP_DAILY: int(20),
+
     // Google connect (all optional; Google features are off unless id, secret and redirect are all set)
     GOOGLE_CLIENT_ID: opt,
     GOOGLE_CLIENT_SECRET: opt,
@@ -185,6 +190,8 @@ const schema = z
     for (const k of ['POMERADO_TOOL_LPU_GROUPS', 'POMERADO_TOOL_LPU_MESSAGES'] as const) need(!e[k] || /^tool_[0-9a-f]{32}$/.test(e[k]!), k, 'a Pomerado tool id (tool_ + 32 hex)');
     need(!e.LPU_LIVE_ENC_KEY || Buffer.from(e.LPU_LIVE_ENC_KEY, 'base64').length === 32, 'LPU_LIVE_ENC_KEY', 'must be 32 bytes, base64 (openssl rand -base64 32)');
     need(e.NODE_ENV !== 'production' || e.POMERADO_BASE_URL.replace(/\/$/, '') === 'https://api.pomerado.ai/v1', 'POMERADO_BASE_URL', 'must be https://api.pomerado.ai/v1 in production (overrides are for tests)');
+    need(!e.WEB_CHAT_ENABLED || e.NODE_ENV !== 'production', 'WEB_CHAT_ENABLED', 'web chat is local only, never in production');
+    need(!e.WEB_CHAT_ENABLED || !e.SUPABASE_URL, 'WEB_CHAT_ENABLED', 'web chat runs on the in-memory store only: set SUPABASE_URL= (empty) for local web chat');
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
     need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
     for (const s of ['gmail.readonly', 'gmail.modify', 'gmail.send', 'https://mail.google.com/']) need(!e.GOOGLE_SCOPES.includes(s), 'GOOGLE_SCOPES', 'must not include inbox or send scopes (gmail.readonly, gmail.modify, gmail.send, mail.google.com)');
@@ -222,6 +229,7 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     SEARCH_PROVIDER: e.SEARCH_PROVIDER,
     FORMS_DIRECT_SUBMIT: e.FORMS_DIRECT_SUBMIT ? `on for ${e.formsAllowlist.length} form(s)` : 'off (prefilled links only)',
     WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
+    WEB_CHAT: e.WEB_CHAT_ENABLED ? `on (local, in-memory store, ${e.WEB_CHAT_SIGNUP_PER_IP_DAILY} unregistered messages per IP per day)` : 'off',
     GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? (e.GMAIL_SEND_ENABLED ? 'on' : 'on (drafts only, never send)') : 'off',
     GMAIL_SEND: e.GMAIL_SEND_ENABLED ? `on (card only, ${e.GMAIL_SENDS_PER_STUDENT_DAILY_MAX}/day, never retried)` : 'off',
     GMAIL_INBOX: e.GMAIL_INBOX_ENABLED ? `on (read only, max 5 listed, ${e.GMAIL_INBOX_READS_PER_STUDENT_DAILY_MAX}/day)` : 'off',
