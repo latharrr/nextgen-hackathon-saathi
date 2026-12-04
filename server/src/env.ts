@@ -7,6 +7,8 @@ const opt = z.string().optional().transform((v) => (v ? v : undefined));
 
 export const WA_CONFIRM = 'I_UNDERSTAND_THIS_SENDS_REAL_MESSAGES';
 export const LLM_CONFIRM = 'I_UNDERSTAND_THIS_SPENDS_MONEY';
+/** Web chat on a Supabase store shares its queue with the WhatsApp server: only while that server is stopped. */
+export const WEB_CHAT_DB_CONFIRM = 'THE_WHATSAPP_SERVER_IS_STOPPED';
 
 const schema = z
   .object({
@@ -68,6 +70,7 @@ const schema = z
     // because a new session id costs nothing (a WhatsApp number does).
     WEB_CHAT_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
     WEB_CHAT_SIGNUP_PER_IP_DAILY: int(20),
+    WEB_CHAT_DB_CONFIRM: opt,
 
     // Google connect (all optional; Google features are off unless id, secret and redirect are all set)
     GOOGLE_CLIENT_ID: opt,
@@ -191,7 +194,12 @@ const schema = z
     need(!e.LPU_LIVE_ENC_KEY || Buffer.from(e.LPU_LIVE_ENC_KEY, 'base64').length === 32, 'LPU_LIVE_ENC_KEY', 'must be 32 bytes, base64 (openssl rand -base64 32)');
     need(e.NODE_ENV !== 'production' || e.POMERADO_BASE_URL.replace(/\/$/, '') === 'https://api.pomerado.ai/v1', 'POMERADO_BASE_URL', 'must be https://api.pomerado.ai/v1 in production (overrides are for tests)');
     need(!e.WEB_CHAT_ENABLED || e.NODE_ENV !== 'production', 'WEB_CHAT_ENABLED', 'web chat is local only, never in production');
-    need(!e.WEB_CHAT_ENABLED || !e.SUPABASE_URL, 'WEB_CHAT_ENABLED', 'web chat runs on the in-memory store only: set SUPABASE_URL= (empty) for local web chat');
+    if (e.WEB_CHAT_ENABLED && e.SUPABASE_URL) {
+      // this process's worker and outbox claim any row on that queue, WhatsApp ones included
+      need(e.WEB_CHAT_DB_CONFIRM === WEB_CHAT_DB_CONFIRM, 'WEB_CHAT_DB_CONFIRM', 'web chat on a Supabase store needs the exact confirmation phrase (stop the WhatsApp server first), or set SUPABASE_URL= (empty)');
+      need(e.WA_SEND_MODE === 'mock', 'WA_SEND_MODE', 'must be mock when web chat runs on a Supabase store');
+      need(!e.REMINDERS_ENABLED && !e.FOLLOWUPS_ENABLED && !e.LPU_LIVE_ALERTS_ENABLED, 'WEB_CHAT_ENABLED', 'reminders, follow-ups and LPU Live alerts must be off when web chat runs on a Supabase store');
+    }
     for (const p of csv(e.ALLOWED_PHONES)) need(E164.test(p), 'ALLOWED_PHONES', 'every entry must be E.164 like +919812345678');
     need(e.NODE_ENV !== 'production' || e.GOOGLE_FORMS_BASE_URL.replace(/\/$/, '') === 'https://docs.google.com', 'GOOGLE_FORMS_BASE_URL', 'must be https://docs.google.com in production (overrides are for tests and the simulator)');
     for (const s of ['gmail.readonly', 'gmail.modify', 'gmail.send', 'https://mail.google.com/']) need(!e.GOOGLE_SCOPES.includes(s), 'GOOGLE_SCOPES', 'must not include inbox or send scopes (gmail.readonly, gmail.modify, gmail.send, mail.google.com)');
@@ -229,7 +237,7 @@ export function configSummary(e: Env): Record<string, string | number | boolean>
     SEARCH_PROVIDER: e.SEARCH_PROVIDER,
     FORMS_DIRECT_SUBMIT: e.FORMS_DIRECT_SUBMIT ? `on for ${e.formsAllowlist.length} form(s)` : 'off (prefilled links only)',
     WA_TYPING_INDICATOR: e.WA_TYPING_INDICATOR,
-    WEB_CHAT: e.WEB_CHAT_ENABLED ? `on (local, in-memory store, ${e.WEB_CHAT_SIGNUP_PER_IP_DAILY} unregistered messages per IP per day)` : 'off',
+    WEB_CHAT: e.WEB_CHAT_ENABLED ? `on (local, ${e.SUPABASE_URL ? 'SUPABASE store: WhatsApp server must be stopped' : 'in-memory store'}, ${e.WEB_CHAT_SIGNUP_PER_IP_DAILY} unregistered messages per IP per day)` : 'off',
     GMAIL_DRAFTS: e.GMAIL_DRAFTS_ENABLED ? (e.GMAIL_SEND_ENABLED ? 'on' : 'on (drafts only, never send)') : 'off',
     GMAIL_SEND: e.GMAIL_SEND_ENABLED ? `on (card only, ${e.GMAIL_SENDS_PER_STUDENT_DAILY_MAX}/day, never retried)` : 'off',
     GMAIL_INBOX: e.GMAIL_INBOX_ENABLED ? `on (read only, max 5 listed, ${e.GMAIL_INBOX_READS_PER_STUDENT_DAILY_MAX}/day)` : 'off',

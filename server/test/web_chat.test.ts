@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LINES, WELCOME } from '../src/copy.js';
-import { loadEnv } from '../src/env.js';
+import { loadEnv, WA_CONFIRM, WEB_CHAT_DB_CONFIRM } from '../src/env.js';
 import { WebSender, type WebMessage } from '../src/web/sender.js';
 import { webAddress } from '../src/web/routes.js';
 import { baseEnv, harness } from './helpers.js';
@@ -39,9 +39,14 @@ describe('web chat route', () => {
     expect((await h.http.inject({ method: 'POST', url: '/web-chat', payload: { sessionId: S1, text: 'hi' } })).statusCode).toBe(404);
   });
 
-  it('refuses to boot with a Supabase store or in production', () => {
-    expect(() => loadEnv({ ...baseEnv, WEB_CHAT_ENABLED: 'true', SUPABASE_URL: 'https://x.supabase.co', SUPABASE_SERVICE_KEY: 'k' })).toThrow(/WEB_CHAT_ENABLED/);
+  it('refuses production, and a Supabase store without the confirmation, mock sends and the schedulers off', () => {
+    const db = { ...baseEnv, WEB_CHAT_ENABLED: 'true', SUPABASE_URL: 'https://x.supabase.co', SUPABASE_SERVICE_KEY: 'k' };
     expect(() => loadEnv({ ...baseEnv, WEB_CHAT_ENABLED: 'true', NODE_ENV: 'production' })).toThrow(/WEB_CHAT_ENABLED/);
+    expect(() => loadEnv(db)).toThrow(/WEB_CHAT_DB_CONFIRM/);
+    const ok = { ...db, WEB_CHAT_DB_CONFIRM: WEB_CHAT_DB_CONFIRM };
+    expect(loadEnv(ok).WEB_CHAT_ENABLED).toBe(true);
+    expect(() => loadEnv({ ...ok, REMINDERS_ENABLED: 'true' })).toThrow(/WEB_CHAT_ENABLED/);
+    expect(() => loadEnv({ ...ok, WA_SEND_MODE: 'live', WA_TOKEN: 't', WA_LIVE_CONFIRM: WA_CONFIRM })).toThrow(/WA_SEND_MODE/);
   });
 
   it('signs up with a one-time code, like WhatsApp, and never calls the WhatsApp sender', async () => {

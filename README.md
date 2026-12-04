@@ -499,7 +499,7 @@ cd server && SIGNUP_CODES=ABCD-EFGH-JK23 npm run dev:web-chat   # :3140, in-memo
 cd web && npm run dev                                           # :3141, open http://127.0.0.1:3141/chat
 ```
 
-- `WEB_CHAT_ENABLED` is off by default. The server refuses to start with it on in production or with `SUPABASE_URL` set, so local web chat never touches a shared database. `dev:web-chat` clears `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` for that run.
+- `WEB_CHAT_ENABLED` is off by default and refused in production. `dev:web-chat` clears `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` for that run (in-memory store). On a Supabase store, this process's worker and outbox claim any queued row, WhatsApp ones included, so the server only starts with `WEB_CHAT_DB_CONFIRM=THE_WHATSAPP_SERVER_IS_STOPPED`, `WA_SEND_MODE=mock` and reminders, follow-ups and LPU Live alerts off. Stop the WhatsApp server first, and stop this one before starting it again.
 - Sign in: the first message is a one-time signup code, as on WhatsApp. With the in-memory store, `SIGNUP_CODES` are loaded at boot (hashes only). The session id lives in the browser's localStorage; the server keeps only a peppered hash. No passwords.
 - Routes: `POST /web-chat {sessionId, text}`, `POST /web-chat/tap {sessionId, buttonId}` (only a well-formed card button id; the hash check, owner check and commit guard run in the worker), `POST /web-chat/poll {sessionId, after}`. Next forwards `/web-chat*` to the server (`SAATHI_SERVER_URL`, default `http://127.0.0.1:3140`).
 - Messages from sessions that are not signed in are capped per IP per day (`WEB_CHAT_SIGNUP_PER_IP_DAILY`, default 20).
