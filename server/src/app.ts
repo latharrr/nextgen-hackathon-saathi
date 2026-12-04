@@ -38,6 +38,7 @@ import { LiveSender, MockSender, type WhatsAppSender } from './whatsapp/send.js'
 import { webhookRoutes } from './whatsapp/webhook.js';
 import { RoutingSender, type WebSender } from './web/sender.js';
 import { webChatRoutes } from './web/routes.js';
+import { webAuthRoutes, type WebLoginCfg } from './web/auth.js';
 import { loadImage } from './vision/describeImage.js';
 import { loadVoice } from './voice/transcribe.js';
 import { fakeProvider, sarvamProvider, type SttProvider } from './voice/stt.js';
@@ -82,14 +83,27 @@ export function makeGoogle(env: Env, store: Store): GoogleDeps | null {
   };
 }
 
-export function buildHttp(env: Env, store: Store, log: Log, google: GoogleDeps | null = makeGoogle(env, store), lpu: LpuKit | null = makeLpu(env, store, log), web: WebSender | null = null) {
+/** Web chat sign-in on the existing Google client (only openid email profile); null when web chat is off. */
+export function makeWebLogin(env: Env, fetchImpl?: typeof fetch): WebLoginCfg | null {
+  if (!env.WEB_CHAT_ENABLED) return null;
+  return {
+    clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET!, redirectUri: env.GOOGLE_LOGIN_REDIRECT_URI!, origin: new URL(env.GOOGLE_LOGIN_REDIRECT_URI!).origin,
+    key: parseKey(env.TOKEN_ENC_KEY!), pepper: env.PHONE_HASH_PEPPER, sessionTtlHours: env.WEB_SESSION_TTL_HOURS, newStudentsPerIpDaily: env.WEB_CHAT_SIGNUP_PER_IP_DAILY, fetchImpl,
+  };
+}
+
+export function buildHttp(env: Env, store: Store, log: Log, google: GoogleDeps | null = makeGoogle(env, store), lpu: LpuKit | null = makeLpu(env, store, log), web: WebSender | null = null, loginFetch?: typeof fetch) {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 }); // no request logging: never log webhook headers/bodies or OAuth query strings
   app.get('/healthz', async () => ({ ok: true }));
   app.register(webhookRoutes, { store, log, appSecret: env.WA_APP_SECRET, verifyToken: env.WA_VERIFY_TOKEN, phoneId: env.WA_PHONE_ID });
   if (google) app.register(oauthRoutes, { google, log }); // absent -> /api/oauth/* is a 404
   const link = lpuLink(env);
   if (lpu && link) app.register(lpuLiveRoutes, { db: store, source: lpu.source, runner: lpu.runner, forAll: env.LPU_LIVE_ENABLED_FOR_ALL, publicBaseUrl: link.publicBaseUrl, ttlMinutes: link.ttlMinutes, log }); // not configured -> 404
-  if (env.WEB_CHAT_ENABLED && web) app.register(webChatRoutes, { store, log, web, pepper: env.PHONE_HASH_PEPPER, phoneId: env.WA_PHONE_ID, signupPerIpDaily: env.WEB_CHAT_SIGNUP_PER_IP_DAILY }); // off -> 404
+  const login = web ? makeWebLogin(env, loginFetch) : null;
+  if (login) { // off -> /web-chat* and /web-auth/* are a 404
+    app.register(webAuthRoutes, { store, log, cfg: login });
+    app.register(webChatRoutes, { store, log, phoneId: env.WA_PHONE_ID, origin: login.origin });
+  }
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     log.error({ err: err.message }, 'request error');
     reply.code(err.statusCode && err.statusCode < 500 ? err.statusCode : 500).send({ error: 'request failed' });

@@ -1,43 +1,32 @@
 import { randomUUID } from 'node:crypto';
 import type { Button, SendCtx, SendResult, TypingResult, WhatsAppSender } from '../whatsapp/send.js';
 
-/** Web chat students have addresses like `web:<hash>` in the wa_phone column; WhatsApp numbers always start with +. */
+/**
+ * Web chat addresses start with `web:`; WhatsApp numbers always start with +. A signed-in page sends as
+ * `web:<student id>` (set by the server from the session, never by the page); a web-only student's own wa_phone is
+ * `web:<hash>`, so reminders and notices sent to it are web replies too.
+ */
 export const WEB_PREFIX = 'web:';
 export const isWebAddress = (to: string) => to.startsWith(WEB_PREFIX);
-
-export type WebMessage = { seq: number; id: string; kind: 'text' | 'card'; body: string; buttons?: Button[] };
-
-const KEEP_PER_ADDRESS = 200;
+const STUDENT_ADDRESS = /^web:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+export const webStudentAddress = (studentId: string) => `${WEB_PREFIX}${studentId}`;
+/** The student id in a `web:<student id>` address, or null. */
+export const studentOfAddress = (address: string) => STUDENT_ADDRESS.exec(address)?.[1] ?? null;
 
 /**
- * Delivers outbox rows for web chat students into a mailbox the page polls. Never touches the network.
- * shortcut: in memory per process (a restart loses unread replies); move to a table if web chat ever runs beyond local.
+ * "Delivers" a web reply: the outbox stores every sent row in messages, and the page reads its history from there,
+ * so there is nothing to hand over here. Never touches the network.
  */
 export class WebSender implements WhatsAppSender {
-  private boxes = new Map<string, WebMessage[]>();
-  private seq = 0;
-
-  private put(to: string, kind: WebMessage['kind'], body: string, buttons?: Button[]): SendResult {
-    const id = `web.out.${randomUUID()}`;
-    const box = this.boxes.get(to) ?? [];
-    box.push({ seq: ++this.seq, id, kind, body, ...(buttons ? { buttons } : {}) });
-    this.boxes.set(to, box.slice(-KEEP_PER_ADDRESS));
-    return { kind: 'sent', waMessageId: id };
+  private sent = (): SendResult => ({ kind: 'sent', waMessageId: `web.out.${randomUUID()}` });
+  async sendText(_to: string, _body: string, _ctx: SendCtx) {
+    return this.sent();
   }
-
-  /** Messages for one address with seq above `after`, oldest first. */
-  read(to: string, after: number): WebMessage[] {
-    return (this.boxes.get(to) ?? []).filter((m) => m.seq > after);
+  async sendInteractive(_to: string, _body: string, _buttons: Button[], _ctx: { outboxId: string }) {
+    return this.sent();
   }
-
-  async sendText(to: string, body: string, _ctx: SendCtx) {
-    return this.put(to, 'text', body);
-  }
-  async sendInteractive(to: string, body: string, buttons: Button[], _ctx: { outboxId: string }) {
-    return this.put(to, 'card', body, buttons);
-  }
-  async sendTemplate(to: string, _name: string, _lang: string, params: string[], _ctx: { outboxId: string }) {
-    return this.put(to, 'text', params.join('\n')); // no 24-hour window on the web: the template's values as plain text
+  async sendTemplate(_to: string, _name: string, _lang: string, _params: string[], _ctx: { outboxId: string }) {
+    return this.sent(); // no 24-hour window on the web
   }
   async markReadAndTyping(): Promise<TypingResult> {
     return { ok: true };

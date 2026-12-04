@@ -7,7 +7,7 @@
   "scripts": {
     "test": "vitest run",
     "dev": "tsx watch src/index.ts",
-    "dev:web-chat": "SUPABASE_URL= SUPABASE_SERVICE_KEY= WEB_CHAT_ENABLED=true WA_SEND_MODE=mock LLM_MODE=stub tsx watch src/index.ts",
+    "dev:web-chat": "NODE_ENV=development SUPABASE_URL= SUPABASE_SERVICE_KEY= WEB_CHAT_ENABLED=true GOOGLE_LOGIN_REDIRECT_URI=http://localhost:3141/web-auth/google/callback WA_SEND_MODE=mock LLM_MODE=stub tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.check.json",

@@ -14,9 +14,9 @@ import { sendSetup } from './gmail_helpers.js';
 const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));
 
 describe('no unprompted check-ins', () => {
-  it('only these paths queue a message: replies (worker), OAuth results, reminders the student set, follow-up proposals, LPU Live results the student asked for and opt-in LPU Live alerts', () => {
+  it('only these paths queue a message: replies (worker), OAuth results, reminders the student set, follow-up proposals, LPU Live results the student asked for, opt-in LPU Live alerts and the welcome after a web sign-up', () => {
     const queuing = files('src').filter((f) => !f.includes(`${join('src', 'db')}`) && /\.enqueueOutbox\(/.test(readFileSync(f, 'utf8'))).sort();
-    expect(queuing).toEqual([join('src', 'gmail', 'followups.ts'), join('src', 'lpulive', 'alerts.ts'), join('src', 'oauth', 'routes.ts'), join('src', 'queue', 'worker.ts'), join('src', 'reminders', 'scheduler.ts'), join('src', 'tools', 'lpuLive.ts')]);
+    expect(queuing).toEqual([join('src', 'gmail', 'followups.ts'), join('src', 'lpulive', 'alerts.ts'), join('src', 'oauth', 'routes.ts'), join('src', 'queue', 'worker.ts'), join('src', 'reminders', 'scheduler.ts'), join('src', 'tools', 'lpuLive.ts'), join('src', 'web', 'auth.ts')]);
     for (const f of files('src')) expect(readFileSync(f, 'utf8'), f).not.toMatch(/daily summary|good morning|check-in message|morning message/i);
   });
 });

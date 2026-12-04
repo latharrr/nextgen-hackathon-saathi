@@ -69,15 +69,15 @@ async function postForm(d: GoogleDeps, url: string, body: Record<string, string>
 }
 
 /** Claims we rely on. The token came straight from Google's token endpoint over TLS, so the signature check is not repeated here. */
-export function checkIdToken(idToken: string, clientId: string, nowSec = Date.now() / 1000): { sub: string; email: string } {
+export function checkIdToken(idToken: string, clientId: string, nowSec = Date.now() / 1000): { sub: string; email: string; emailVerified: boolean; name: string | null } {
   const part = idToken.split('.')[1];
   if (!part) throw new Error('id_token malformed');
-  const c = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as { iss?: string; aud?: string; exp?: number; sub?: string; email?: string };
+  const c = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as { iss?: string; aud?: string; exp?: number; sub?: string; email?: string; email_verified?: boolean | string; name?: string };
   if (!c.iss || !ISSUERS.has(c.iss)) throw new Error('id_token iss');
   if (c.aud !== clientId) throw new Error('id_token aud');
   if (!c.exp || c.exp <= nowSec) throw new Error('id_token expired');
   if (!c.sub || !c.email) throw new Error('id_token missing sub/email');
-  return { sub: c.sub, email: c.email };
+  return { sub: c.sub, email: c.email, emailVerified: c.email_verified === true || c.email_verified === 'true', name: typeof c.name === 'string' ? c.name : null };
 }
 
 export type ExchangeOutcome = { ok: true; scopes: string[] } | { ok: false; reason: 'token_exchange' | 'no_refresh_token' | 'scope_missing' | 'id_token' };

@@ -5,6 +5,7 @@ import { cancelledLine } from '../reminders/copy.js';
 import type { Env } from '../env.js';
 import type { Job, Store, Student } from '../db/store.js';
 import type { Log } from '../log.js';
+import { studentOfAddress } from '../web/sender.js';
 import { hashCode, hashPhone, looksLikeCode, maskPhone, normalizeCode, redactText } from '../redact.js';
 import type { InboundEvent } from '../whatsapp/parse.js';
 import { messageParts } from '../whatsapp/limits.js';
@@ -115,12 +116,14 @@ export class Worker {
   private async process(job: Job, signal: AbortSignal) {
     let student: Student | null = null;
     try {
-      const found = await this.store.findActiveStudentByPhone(job.wa_phone);
+      const webId = studentOfAddress(job.wa_phone); // a signed-in web page: the server put the student id there
+      const found = webId ? await this.store.getStudent(webId).then((s) => (s?.status === 'active' ? s : null)) : await this.store.findActiveStudentByPhone(job.wa_phone);
       // This job's code already registered the student (crash after the atomic redeem): finish the signup, never run the model on the code.
       if (found && found.signup_wa_message_id === job.wa_message_id) return void (await this.completeSignup(job, found, 'registered_resumed'));
       const ev = job.payload as InboundEvent;
       if (!ev.waMessageId) return void (await this.finish(job, 'dropped', 'empty payload'));
       student = found;
+      if (!student && webId) return void (await this.finish(job, 'dropped', 'web student not active'));
       if (!student) return void (await this.handleUnregistered(job, ev));
 
       const studentId = student.id;
