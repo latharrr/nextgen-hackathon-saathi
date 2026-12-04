@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt } from '../src/agent/systemPrompt.js';
 import type { ModelRequest, ModelResponse, Provider } from '../src/agent/types.js';
-import { buttonId, renderCard, shortRef } from '../src/approvals/card.js';
+import { buttonId, renderCard } from '../src/approvals/card.js';
 import { defaultTools } from '../src/app.js';
 import { LINES } from '../src/copy.js';
 import { enforceSources } from '../src/research/cite.js';
