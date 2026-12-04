@@ -52,7 +52,9 @@ export default function Chat() {
     };
   }, []);
 
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [lines]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' }); // braces: newer browsers return a Promise here, and an effect may only return a cleanup
+  }, [lines]);
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
